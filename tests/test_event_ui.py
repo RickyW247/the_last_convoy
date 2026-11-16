@@ -6,8 +6,8 @@ from unittest import mock
 import pygame
 
 from game import event_data
-import event_ui
 import main
+from ui import event_ui
 
 from tests.helpers import make_game, surface
 

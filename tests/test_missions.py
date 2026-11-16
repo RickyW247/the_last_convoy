@@ -178,6 +178,13 @@ def open_mission(manager, game, mission_id):
     assert manager.accept_mission(game, mission_id)
 
 
+def plain_state(mission):
+    """The state dict MissionManager keeps for a mission without stages: "data" is the view the screens read,
+    "mission" the full definition (the same dict here) and "stage" the index of the current stage."""
+    return {"data": mission, "mission": mission, "stage": 0, "status": "Active",
+            "progress": [0] * len(mission["objectives"])}
+
+
 class StockpileDataTests(unittest.TestCase):
     def test_there_are_stockpile_missions(self):
         self.assertTrue(stockpile_objectives())
@@ -310,16 +317,14 @@ class StockpileBehaviourTests(unittest.TestCase):
     def test_a_reward_can_complete_another_stockpile_mission(self):
         """Mission A's reward leaves the convoy holding what mission B asks for: B completes without waiting for
         some other change."""
-        self.manager.missions["bonus_a"] = {
-            "data": {"id": "bonus_a", "title": "A", "prerequisites": [], "failure_conditions": [],
-                     "objectives": [{"type": "collection", "resource": "scrap", "target": 1}],
-                     "rewards": [{"type": "resource", "resource": "food", "amount": 10}]},
-            "status": "Active", "progress": [0]}
-        self.manager.missions["bonus_b"] = {
-            "data": {"id": "bonus_b", "title": "B", "prerequisites": [], "failure_conditions": [],
-                     "objectives": [{"type": "stockpile", "resource": "food", "target": 10}],
-                     "rewards": []},
-            "status": "Active", "progress": [0]}
+        self.manager.missions["bonus_a"] = plain_state({
+            "id": "bonus_a", "title": "A", "prerequisites": [], "failure_conditions": [],
+            "objectives": [{"type": "collection", "resource": "scrap", "target": 1}],
+            "rewards": [{"type": "resource", "resource": "food", "amount": 10}]})
+        self.manager.missions["bonus_b"] = plain_state({
+            "id": "bonus_b", "title": "B", "prerequisites": [], "failure_conditions": [],
+            "objectives": [{"type": "stockpile", "resource": "food", "target": 10}],
+            "rewards": []})
         self.manager.on_resource_collected(self.game, "scrap", 1)
         self.assertEqual(self.status("bonus_a"), "Completed")
         self.assertEqual(self.status("bonus_b"), "Completed")
@@ -405,6 +410,17 @@ class StageDataTests(unittest.TestCase):
         self.assertEqual(len(used), len(set(used)), "an event is the objective of two stages")
         self.assertEqual(set(used), mission_event_ids(), "a mission event no stage uses, or a stage naming no event")
 
+    def test_every_mission_event_offers_not_now_and_something_else(self):
+        """A convoy that cannot afford anything is never stuck: each mission event has a "declines_mission" choice,
+        and at least one choice that does count."""
+        for event in event_data.EVENTS:
+            if event.get("trigger") != "mission":
+                continue
+            with self.subTest(event=event["id"]):
+                declining = [c for c in event["choices"] if c.get("declines_mission")]
+                self.assertEqual(len(declining), 1)
+                self.assertGreater(len(event["choices"]), len(declining))
+
     def test_a_stage_has_at_most_one_event_objective(self):
         for mission in MISSIONS:
             for group in objective_groups(mission):
@@ -449,51 +465,77 @@ class StageBehaviourTests(unittest.TestCase):
         return self.manager.missions[mission_id]
 
     def test_accepting_shows_the_first_stage(self):
+        open_mission(self.manager, self.game, "last_broadcast")
+        data = self.state("last_broadcast")["data"]
+        mission = next(m for m in MISSIONS if m["id"] == "last_broadcast")
+        self.assertEqual((data["stage"], data["stage_count"]), (1, 2))
+        self.assertEqual(data["objectives"], mission["stages"][0]["objectives"])
+        self.assertEqual(data["stage_title"], mission["stages"][0]["title"])
+        self.assertEqual(len(self.state("last_broadcast")["progress"]), 2)
+
+    def test_a_mission_with_one_stage_shows_stage_one_of_one(self):
         open_mission(self.manager, self.game, "clear_the_road")
         data = self.state("clear_the_road")["data"]
-        self.assertEqual((data["stage"], data["stage_count"]), (1, 2))
-        self.assertEqual(data["objectives"], MISSIONS[[m["id"] for m in MISSIONS].index("clear_the_road")]
-                         ["stages"][0]["objectives"])
-        self.assertEqual(len(self.state("clear_the_road")["progress"]), 2)
+        self.assertEqual((data["stage"], data["stage_count"]), (1, 1))
+        self.assertEqual(len(self.state("clear_the_road")["progress"]), 2)   # collect 10 scrap, then the event
 
     def test_the_event_waits_until_the_other_objectives_are_met(self):
         open_mission(self.manager, self.game, "clear_the_road")
         self.assertEqual(self.manager.pending_event_ids(self.game), [])
-        self.manager.on_resource_collected(self.game, "scrap", 10)
-        self.assertEqual(self.manager.pending_event_ids(self.game), ["construction_yard"])
+        self.manager.on_resource_collected(self.game, "scrap", 9)
+        self.assertEqual(self.manager.pending_event_ids(self.game), [])
+        self.manager.on_resource_collected(self.game, "scrap", 1)
+        self.assertEqual(self.manager.pending_event_ids(self.game), ["heavy_machinery"])
 
-    def test_resolving_the_event_finishes_the_stage_and_pays_its_reward_once(self):
+    def test_resolving_the_event_of_a_single_stage_mission_completes_it_and_pays_once(self):
         open_mission(self.manager, self.game, "clear_the_road")
         self.manager.on_resource_collected(self.game, "scrap", 10)
-        self.manager.on_event_resolved(self.game, "construction_yard")
-        state = self.state("clear_the_road")
-        self.assertEqual((state["data"]["stage"], state["status"]), (2, "Active"))
-        self.assertEqual(self.game.fuel, 8)                         # the stage's reward
-        self.manager.on_event_resolved(self.game, "construction_yard")
-        self.assertEqual(self.game.fuel, 8)                         # nothing is paid twice
-
-    def test_an_event_of_a_later_stage_counts_for_nothing_yet(self):
-        open_mission(self.manager, self.game, "clear_the_road")
-        self.manager.on_event_resolved(self.game, "heavy_machinery")
-        self.assertEqual(self.state("clear_the_road")["progress"], [0, 0])
-
-    def test_the_last_stage_completes_the_mission_and_pays_the_mission_reward(self):
-        accept_stage(self.manager, self.game, "clear_the_road", 1)
-        self.game.vehicles = owned("Excavator")
-        self.manager.on_resources_changed(self.game)
         self.manager.on_event_resolved(self.game, "heavy_machinery")
         self.assertEqual(self.state("clear_the_road")["status"], "Completed")
-        self.assertEqual((self.game.scrap, self.game.fuel), (12, 10))
+        self.assertEqual((self.game.scrap, self.game.fuel), (12, 10))           # the mission's reward
+        self.manager.on_event_resolved(self.game, "heavy_machinery")
+        self.assertEqual((self.game.scrap, self.game.fuel), (12, 10))           # nothing is paid twice
+
+    def test_resolving_the_event_finishes_the_stage_and_pays_its_reward_once(self):
+        position = self.game.position = 4        # City 4: the stage's destination is already reached
+        open_mission(self.manager, self.game, "last_broadcast")
+        self.assertEqual(self.state("last_broadcast")["progress"][0], 1)
+        self.assertEqual(self.manager.pending_event_ids(self.game), ["news_van_signal"])
+        self.manager.on_event_resolved(self.game, "news_van_signal")
+        state = self.state("last_broadcast")
+        self.assertEqual((state["data"]["stage"], state["status"]), (2, "Active"))
+        self.assertEqual(self.game.scrap, 5)                                    # the stage's reward
+        self.manager.on_event_resolved(self.game, "news_van_signal")
+        self.assertEqual(self.game.scrap, 5)                                    # nothing is paid twice
+        self.assertEqual(self.game.position, position)
+
+    def test_an_event_of_a_later_stage_counts_for_nothing_yet(self):
+        open_mission(self.manager, self.game, "last_broadcast")
+        self.manager.on_event_resolved(self.game, "tv_broadcast")
+        self.assertEqual(self.state("last_broadcast")["progress"], [0, 0])
+        self.assertEqual(self.state("last_broadcast")["data"]["stage"], 1)
+
+    def test_the_last_stage_completes_the_mission_and_pays_the_mission_reward(self):
+        accept_stage(self.manager, self.game, "sweet_tooth", 1)
+        self.game.vehicles = owned("Ice Cream Van")
+        self.game.water = 15
+        self.manager.on_resources_changed(self.game)
+        self.assertEqual(self.state("sweet_tooth")["status"], "Active")         # the event is still to come
+        self.manager.on_event_resolved(self.game, "ice_cream_van")
+        self.assertEqual(self.state("sweet_tooth")["status"], "Completed")
+        self.assertEqual((self.game.food, self.game.water), (10, 15 + 6))
 
     def test_a_vehicle_objective_is_a_level(self):
-        accept_stage(self.manager, self.game, "clear_the_road", 1)
-        self.assertEqual(self.state("clear_the_road")["progress"][0], 0)
-        self.game.vehicles = owned("Excavator")
+        accept_stage(self.manager, self.game, "last_broadcast", 1)
+        self.game.fuel = 20                                           # the fuel stockpile is met
+        self.assertEqual(self.state("last_broadcast")["progress"][0], 0)
+        self.game.vehicles = owned("TV Broadcasting Van")
         self.manager.on_resources_changed(self.game)
-        self.assertEqual(self.state("clear_the_road")["progress"][0], 1)
-        self.game.vehicles = []                                       # the excavator is lost
+        self.assertEqual(self.state("last_broadcast")["progress"][:2], [1, 20])
+        self.assertEqual(self.manager.pending_event_ids(self.game), ["tv_broadcast"])
+        self.game.vehicles = []                                       # the van is lost
         self.manager.on_resources_changed(self.game)
-        self.assertEqual(self.state("clear_the_road")["progress"][0], 0)
+        self.assertEqual(self.state("last_broadcast")["progress"][0], 0)
         self.assertEqual(self.manager.pending_event_ids(self.game), [])
 
     def test_travel_only_counts_with_the_vehicle(self):
@@ -571,7 +613,7 @@ class StageGameTests(unittest.TestCase):
         return self.game.event_manager.current_event["id"]
 
     def test_the_event_opens_once_the_stage_is_ready(self):
-        self.assertEqual(self.open_event(), "construction_yard")
+        self.assertEqual(self.open_event(), "heavy_machinery")
 
     def test_nothing_opens_mid_journey_or_while_another_popup_is_open(self):
         self.game.journey = {"dest": 1, "days": 2, "day": 1}
@@ -580,7 +622,7 @@ class StageGameTests(unittest.TestCase):
         self.game.screen = "map"
         self.assertFalse(self.manager.open_stage_event(self.game))
         self.game.screen = "convoy"
-        self.assertEqual(self.open_event(), "construction_yard")
+        self.assertEqual(self.open_event(), "heavy_machinery")
         self.assertFalse(self.manager.open_stage_event(self.game))   # one is open already
 
     def test_not_now_defers_the_event_to_the_next_stop_and_awards_nothing(self):
@@ -588,46 +630,43 @@ class StageGameTests(unittest.TestCase):
         index = next(i for i, c in enumerate(self.game.event_manager.current_event["choices"]) if c.get("declines_mission"))
         self.game.resolve_event_choice(index)
         self.game.dismiss_event_result()
-        self.assertEqual(self.manager.missions["clear_the_road"]["data"]["stage"], 1)
+        self.assertEqual(self.manager.missions["clear_the_road"]["status"], "Active")
+        self.assertEqual(self.manager.missions["clear_the_road"]["progress"][1], 0)   # "not now" is not done
         self.assertFalse(self.manager.open_stage_event(self.game))   # same stop: not again
         self.game.travel_count += 1                                  # the convoy reached another stop
-        self.assertEqual(self.open_event(), "construction_yard")
+        self.assertEqual(self.open_event(), "heavy_machinery")
 
     def test_the_whole_mission_ends_in_the_heavy_machinery_achievement(self):
         game = self.game
-        with mock.patch("game.effect_handler.has_spare_driver", return_value=True):   # a driver for the new vehicle
-            self.assertEqual(self.open_event(), "construction_yard")
-            game.scrap = 15
-            game.resolve_event_choice(0)                              # pay 8 scrap for the excavator
-            game.dismiss_event_result()
-            self.assertIn("Excavator", [v.vehicle_type for v in game.vehicles])
-            self.assertEqual(self.manager.missions["clear_the_road"]["data"]["stage"], 2)
-            self.assertEqual(self.open_event(), "heavy_machinery")
-            game.resolve_event_choice(0)                              # dig through with the excavator
-            game.dismiss_event_result()
+        self.assertEqual(self.open_event(), "heavy_machinery")
+        with mock.patch("random.random", return_value=0.0):          # the risky choices succeed
+            game.resolve_event_choice(0)                              # clear it by hand and winch
+        game.dismiss_event_result()
         self.assertEqual(self.manager.missions["clear_the_road"]["status"], "Completed")
         self.assertTrue(game.achievements.is_complete("heavy_machinery"))
         self.assertIn("Excavator", game.achievements.unlocked_vehicles())
 
     def test_the_stage_is_saved_and_loaded(self):
         import savegame
-        self.manager.on_event_resolved(self.game, "construction_yard")          # now at stage two
+        open_mission(self.manager, self.game, "last_broadcast")
+        self.assertTrue(self.manager.restore_stage("last_broadcast", 1))          # now at stage two
         data = json.loads(json.dumps(savegame.to_dict(self.game)))
-        self.assertEqual(data["missions"]["clear_the_road"]["stage"], 1)
+        self.assertEqual(data["state"]["missions"]["last_broadcast"]["stage"], 1)   # to_dict nests the run under "state"
         fresh = Game(music=NullAudio(), sound=NullAudio())
         savegame.load_into(fresh, data)
-        state = fresh.mission_manager.missions["clear_the_road"]
+        state = fresh.mission_manager.missions["last_broadcast"]
         self.assertEqual((state["stage"], state["data"]["stage"]), (1, 2))
         self.assertEqual(len(state["progress"]), len(state["data"]["objectives"]))
 
     def test_an_old_save_without_a_stage_loads_at_the_first_stage(self):
         import savegame
+        open_mission(self.manager, self.game, "last_broadcast")
         data = json.loads(json.dumps(savegame.to_dict(self.game)))
-        for saved in data["missions"].values():
+        for saved in data["state"]["missions"].values():
             saved.pop("stage", None)
         fresh = Game(music=NullAudio(), sound=NullAudio())
         savegame.load_into(fresh, data)
-        self.assertEqual(fresh.mission_manager.missions["clear_the_road"]["stage"], 0)
+        self.assertEqual(fresh.mission_manager.missions["last_broadcast"]["stage"], 0)
 
 
 if __name__ == "__main__":

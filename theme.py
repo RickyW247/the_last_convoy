@@ -82,16 +82,20 @@ DISABLED_BG, DISABLED_TEXT = _PALETTE["DISABLED_BG"], _PALETTE["DISABLED_TEXT"]
 
 HORDE_STATE_COLORS = {"Distant": GREEN, "Approaching": YELLOW, "Close": ORANGE, "Overrun": RED}
 
-ACCESS = {"high_contrast": False, "colorblind": False}   # the accessibility options currently on
+ACCESS = {"high_contrast": False, "colorblind": False, "reduce_motion": False}   # the accessibility options currently on
+# reduce_motion is not a palette: it switches the convoy scene's animations off (ui/convoy.py animation_time, vehicle_bounce,
+# draw_dust, the scroll; ui/weather.py; the wheels), so nothing moves except what the game itself changes.
 
 
-def set_accessibility(high_contrast=None, colorblind=None):
-    """Turn the high-contrast and colour-blind palettes on or off (None leaves an option as it is) and recolour the
-    shared colour objects in place. Returns ACCESS."""
+def set_accessibility(high_contrast=None, colorblind=None, reduce_motion=None):
+    """Turn the high-contrast and colour-blind palettes and the reduce-motion option on or off (None leaves an option as
+    it is) and recolour the shared colour objects in place. Returns ACCESS."""
     if high_contrast is not None:
         ACCESS["high_contrast"] = bool(high_contrast)
     if colorblind is not None:
         ACCESS["colorblind"] = bool(colorblind)
+    if reduce_motion is not None:
+        ACCESS["reduce_motion"] = bool(reduce_motion)
     colours = dict(_NORMAL)
     if ACCESS["colorblind"]:
         colours.update(_COLORBLIND)

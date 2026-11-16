@@ -23,7 +23,7 @@ _DEFAULT_SOUND_DIR = Path(__file__).resolve().parent / "assets" / "sound_effects
 # ---------------------------------------------------------------------------------------------------------------
 BUTTON_CLICK_SOUNDS = {
     "click5.wav": [
-        "SCAVENGE", "REPAIR", "TRAVEL", "MISSIONS", "SURVIVORS", "VEHICLES", "HISTORY",
+        "SCAVENGE", "REPAIR", "TRAVEL", "MISSIONS", "SURVIVORS", "VEHICLES", "HISTORY", "BACKGROUND",
     ],
     "click9.wav": [
         "PLAY", "LOAD GAME", "CONTINUE", "START GAME", "PLAY AGAIN", "SETTINGS", 
@@ -42,10 +42,12 @@ BUTTON_CLICK_SOUNDS = {
     "click15.wav": [
         "YES", "OK", "BACK", "NO", "CANCEL",
         "SAVE", "LOAD", "DELETE", "CONFIRM",
-        "EASY", "NORMAL", "HARD", "SANDBOX: ON", "SANDBOX: OFF",  "ON", "OFF", "TEXT SIZE",
+        "EASY", "NORMAL", "HARD", "EXTRA HARD", "SANDBOX: ON", "SANDBOX: OFF",  "ON", "OFF", "TEXT SIZE",
     ],
 }
 
+
+BUTTON_CLICK_SOUNDS["click35.wav"] = ["EXTRA HARD UNLOCK"]   # only the 5th click on HARD, the one that turns it into EXTRA HARD (buttons._pick_difficulty)
 
 DEFAULT_CLICK = "click14.wav"   # for every button that is in no list above
 

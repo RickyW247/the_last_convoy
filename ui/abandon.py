@@ -1,8 +1,9 @@
 """The "which vehicles to abandon?" popup of THE LAST CONVOY (a convoy with more vehicles than adults to drive them).
 All the vehicles that must go are ticked in this one popup. Drawing only; the rules are Game.abandon_pick_needed /
 abandon_need / select_abandon / abandon_ready / abandon_picked_vehicle (game/convoy.py)."""
+from config import ABANDON_LINE_GAP
 from layout.popups import abandon_popup_layout
-from textscale import text_k
+from textscale import text_k, tpx
 from theme import HEAD_FONTS, MUTED, PANEL, WHITE, YELLOW
 from widgets import (PIX, draw_frame, draw_heading, draw_lines, draw_panel, fit_paragraph, fit_variants, screen_fonts,
                      text_in_rect)
@@ -44,8 +45,9 @@ def draw_abandon_popup(surface, game, buttons):
     message = ("Not enough adult drivers. Pick 1 vehicle to leave behind." if need == 1 else
                f"Not enough adult drivers. Pick {need} vehicles to leave behind ({len(picked)}/{need}).")
     mx, my, mw, mh = g["message"]
-    font, lines = fit_paragraph(message, (body, medium, small, tiny), mw, mh, line_gap=2)
-    draw_lines(surface, lines, (mx, my, mw, mh), font, WHITE, "center", 2)
+    gap = tpx(ABANDON_LINE_GAP, text_k(*size))   # config.ABANDON_LINE_GAP
+    font, lines = fit_paragraph(message, (body, medium, small, tiny), mw, mh, line_gap=gap)
+    draw_lines(surface, lines, (mx, my, mw, mh), font, WHITE, "center", gap)
 
     for i, vehicle in enumerate(vehicles):
         buttons[i].draw(surface, selected=(i in picked))

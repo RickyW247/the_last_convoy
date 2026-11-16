@@ -14,7 +14,13 @@ import pygame
 
 # Source pixels per art pixel, measured with an autocorrelation of each image's edges (assets/): the vehicles are about
 # 4, the zombie 8.5 (set to 10.6 on purpose: a smaller, about 43x42 sprite), the convoy background 5.3 and the map 10.75. Change a value here if the art is redrawn.
-ART_BLOCK = {"vehicle": 4.0, "zombie": 10.6, "background": 5.3, "map": 10.75}
+# The four scenery backgrounds are AI-made art with no regular pixel grid (most colour changes are 1 px apart), so no
+# measured value is "right" for them: BACKGROUND_BLOCK is a chosen chunkiness, shared so every scenery looks equally
+# pixelated. Higher = chunkier. 4.0 divides the 2172 x 724 PNGs exactly (a 543 x 181 grid with perfectly even cells).
+BACKGROUND_BLOCK = 3.5 #5.3
+ART_BLOCK = {"vehicle": 4.0, "zombie": 10.6, "background": BACKGROUND_BLOCK, "map": 10.75,
+             "background_city": BACKGROUND_BLOCK, "background_coast": BACKGROUND_BLOCK,
+             "background_desert": BACKGROUND_BLOCK}
 
 COARSE = 2   # the coarse vehicle sprite merges 2 x 2 art pixels: chunkier, but whole-number scales fill a small scene
 

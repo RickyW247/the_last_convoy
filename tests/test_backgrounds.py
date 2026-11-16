@@ -1,6 +1,7 @@
 """Tests of the player background abilities (game/background_rules.py; the numbers are in background_data.py)."""
 import random
 import unittest
+import zlib
 
 import background_data as bd
 from game.event_data import EVENTS
@@ -25,6 +26,26 @@ class BackgroundRulesTest(unittest.TestCase):
     def test_every_background_has_an_ability_key(self):
         for name, data in bd.BACKGROUNDS.items():
             self.assertTrue(data.get("ability_key"), name)
+
+    def test_a_run_starts_with_the_backgrounds_vehicles(self):
+        for name in bd.BACKGROUNDS:
+            with self.subTest(background=name):
+                game = make_game(name)
+                self.assertEqual(sorted(v.vehicle_type for v in game.vehicles), sorted(bd.starting_vehicles(name)))
+
+    def test_the_flags_the_rules_look_for_exist_in_the_event_data(self):
+        """Police and Criminal abilities do nothing unless some real event carries their flag."""
+        self.assertTrue(any(e.get("emergency") for e in EVENTS))
+        self.assertTrue(any(e.get("settlement") for e in EVENTS))
+
+    def test_military_vehicle_list_matches_vehicle_data(self):
+        """One list of military vehicles: vehicle_data.MILITARY_VEHICLES is the source of truth (it also decides where
+        they can be recovered), and the Military Logistics ability must cover exactly the same vehicles."""
+        import vehicle_data
+        self.assertEqual(set(bd.MILITARY_VEHICLE_TYPES), set(vehicle_data.MILITARY_VEHICLES))
+        self.assertIn("Military Humvee", vehicle_data.MILITARY_VEHICLES)   # the vehicle the other tests rely on
+        for name in vehicle_data.MILITARY_VEHICLES:
+            self.assertIn(name, vehicle_data.VEHICLE_SPECS)
 
     def test_repair_costs(self):
         base = make_game("Police").repair_cost()   # Police has no repair discount
@@ -120,7 +141,10 @@ class BackgroundRulesTest(unittest.TestCase):
         random.seed(7)
         game = make_game("Criminal")
         choice = next(c for c in event("family_in_need")["choices"] if c["label"] == "Bring the family aboard")
-        self.assertGreaterEqual(game.convoy_stats()["passengers"] - game.survivors, 3)   # room for the whole family
+        seats = game.convoy_stats()["passengers"]
+        self.assertGreaterEqual(seats, 3, "the starting convoy needs 3 seats for this test")
+        game.survivors = seats - 3                      # room for exactly the whole family
+        game.survivor_manager.sync_count(game.survivors)
         seen = set()
         for _ in range(200):
             effects, _note = fitted_effects(game, choice)
@@ -151,7 +175,7 @@ class SmokeTest(unittest.TestCase):
     def test_a_random_run_for_every_background_never_crashes(self):
         """Scavenge, repair and drive at random with each background; every event is resolved with a random choice."""
         for name in bd.BACKGROUNDS:
-            random.seed(hash(name) % 1000)
+            random.seed(zlib.crc32(name.encode()) % 1000)   # hash() of a str differs every run
             game = make_game(name)
             game.scrap, game.fuel = 60, 60
             for _ in range(300):

@@ -12,8 +12,8 @@ MISSION_TITLE = "1. Your Mission"
 MISSION = [
     "The world has fallen to a zombie apocalypse. You lead a convoy of survivors trying to escape the horde and reach the Pacific Coast, where you can escape by ship.",
     "Your mission is to travel west, gather supplies, keep your vehicles running, protect your survivors, and stay ahead of the approaching zombie horde.",
-    "You win by reaching the Pacific Coast alive.",
-    "You lose if the horde catches your convoy, all survivors leave, all your vehicles are lost, or your convoy's total health reaches zero.",
+    "You win by reaching the Pacific Coast and escaping aboard the last ship with at least one survivor.",
+    "You lose if no survivor is left (the horde attacks every day once it catches your convoy), all your vehicles are lost, or your convoy's total health reaches zero.",
 ]
 
 CONTROLS_TITLE = "2. Keyboard Controls"
@@ -80,7 +80,7 @@ SURVIVAL_CONTINUED_TITLE = "5. Final Advice"
 SURVIVAL_OUTRO = [
     "The HUD, map, minimap, and event log provide information to help you make decisions. Pay attention to warnings and adapt your strategy as the situation changes.",
     "Your objective is simple: keep the convoy alive and reach the Pacific Coast before the horde catches you.",
-    "When the game ends, press 1 for PLAY AGAIN or 2 for TITLE SCREEN. You can also navigate the buttons and confirm with ENTER or SPACE.",
+    "When the game ends, choose PLAY AGAIN, HISTORY or TITLE SCREEN: move between the buttons with TAB or the arrow keys and confirm with ENTER or SPACE.",
 ]
 
 PAGE_COUNT = 5

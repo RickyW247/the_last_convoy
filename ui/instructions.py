@@ -5,7 +5,8 @@ import pygame
 from widgets import draw_panel
 
 import instructions_data as text
-from .common import draw_paragraph, SCREEN_BG
+from .common import draw_paragraph as _draw_paragraph, SCREEN_BG
+from config import INSTRUCTIONS_LINE_GAP
 import textscale
 from layout import instructions_layout, LINE_H
 from textscale import text_k, tpx
@@ -28,6 +29,11 @@ def _layout_instructions(surface, page, body, rect, columns,
     limit = rect.bottom if limit is None else limit
 
     FONT, gap, k = ctx if ctx is not None else (body, max(5, body.get_linesize() // 2), 1.0)   # FONT: the heading
+    line_gap = tpx(INSTRUCTIONS_LINE_GAP, k)   # config.INSTRUCTIONS_LINE_GAP: extra pixels between the lines of a paragraph
+
+    def draw_paragraph(surface, string, x, y, width, color, font, limit=None):
+        """Every paragraph of the page (drawn and measured alike) gets the configured line spacing."""
+        return _draw_paragraph(surface, string, x, y, width, color, font, limit, line_gap)
     line = body.get_linesize()
     x, width = rect.x, rect.w
 
@@ -240,16 +246,19 @@ def draw_instructions_screen(surface, game, buttons):
     title = pygame.Rect(g["title"])
     tiny = scaled_font(size, 13)
     small = scaled_font(size, 15)
+    medium = scaled_font(size, 17)   # 13 and 15 logical are both 8 px in the pixel font; 17 gives 16 px
     heading_font = pick_font(heading_fonts(size), ["INSTRUCTIONS"], title.w, title.h)
     text_in_rect(surface, "INSTRUCTIONS", title, WHITE, heading_font)
     room = title.w - heading_font.size("INSTRUCTIONS")[0] - 16
     if over:
-        for hint in ("Up / Down: change page    PgUp / PgDn: scroll", "PgUp / PgDn: scroll"):
-            if tiny.size(hint)[0] <= room:
-                text_in_rect(surface, hint, title, YELLOW, tiny, "right")
+        hints = ("Up / Down: change page    PgUp / PgDn: scroll", "PgUp / PgDn: scroll")
+        for hint_font in (medium, tiny):   # the 16 px font first, when its line fits the title row
+            hint = next((h for h in hints if hint_font.size(h)[0] <= room and hint_font.get_linesize() <= title.h), None)
+            if hint:
+                text_in_rect(surface, hint, title, YELLOW, hint_font, "right")
                 break
     page_label = f"Page {page + 1} / {text.PAGE_COUNT}"
-    text_in_rect(surface, page_label, g["page"], MUTED, pick_font((small, tiny), [page_label], g["page"][2], g["page"][3]), "right")
+    text_in_rect(surface, page_label, g["page"], MUTED, pick_font((medium, small, tiny), [page_label], g["page"][2], g["page"][3]), "right")
 
     old_clip = surface.get_clip()
     surface.set_clip(pygame.Rect(body_rect))

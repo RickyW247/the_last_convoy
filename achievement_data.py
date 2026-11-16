@@ -27,19 +27,24 @@ Each achievement is a dict:
                                      "vehicles_recovered" (RECOVER VEHICLE uses, see AchievementTracker.on_vehicle_recovered)
                  screens_visited     {"screens": (Game.screen values,)}: every one of those screens has been shown at least once
                                      (all runs together; AchievementTracker.screens_seen, kept in achievements.json)
+                 mission_complete    {"mission": mission id (mission_data.py)}: that mission was completed (MissionManager calls
+                                     Game._achieve("on_mission", id) when it pays out; a mission that ends the run, like the_package,
+                                     completes just after the victory)
   unlocks_vehicle  optional: the bonus vehicle (vehicle_data.BONUS_VEHICLES), or a tuple of them, completing it unlocks
                for the vehicles screen (AchievementTracker.unlocked_vehicles). Sandbox mode lists every bonus vehicle anyway.
   unlocks_events   optional: an event group name (event dicts carry "group"), completing it unlocks that group of events
                (AchievementTracker.unlocked_event_groups; effect_handler.event_available hides the group until then).
                Sandbox mode allows every group anyway.
-  reward       PLACEHOLDER text. achievements.apply_reward does nothing yet; nothing is unlocked by it.
+  reward_short optional: a shorter reward text the achievements screen uses when the full one does not fit the card (narrow window).
+  reward       the reward text the achievements screen shows. The reward itself is given by unlocks_vehicle / unlocks_events above
+               (achievements.apply_reward has nothing to do).
 """
 from config import (COLLECTOR_VEHICLE_TYPES, RECOVERED_VEHICLES_TARGET, SPEED_RUN_DAYS, WINS_FOR_LONG_ROAD,
                     DIFFICULTY_ORDER, SPECIAL_EVENTS_GROUP, SCREENS_TO_VISIT)
 
 CONDITION_KINDS = ("wins", "vehicle_types_seen", "run_stat", "event", "arrive_with_vehicle", "defeat",
                    "win_with_survivors", "win_with_stat", "win_without_stat", "lifetime_counter", "win_within_days",
-                   "win_on_difficulty", "win_with_convoy", "screens_visited")
+                   "win_on_difficulty", "win_with_convoy", "screens_visited", "mission_complete")
 
 # Event ids and vehicle names must match event_data.EVENTS and vehicle_data.VEHICLE_SPECS. The six achievements that used
 # to be "placeholder" (Heavy Machinery, Broadcast from the End, Sweet Survival, One Last Laugh, Presidential Protection,
@@ -59,7 +64,8 @@ ACHIEVEMENTS = (
      "description": "Complete the Heavy Machinery event.",
      "condition": {"kind": "event", "events": ("heavy_machinery",)},
      "unlocks_vehicle": ("Excavator", "Bulldozer",  "Crane Truck", "Wrecking Ball Truck"),
-     "reward": "Unlock the Excavator, Bulldozer, Crane Truck and Wrecking Ball Truck"},
+     "reward": "Unlock the Excavator, Bulldozer, Crane Truck and Wrecking Ball Truck",
+     "reward_short": "Unlock 4 construction vehicles"},
     {"id": "broadcast_from_the_end", "name": "Broadcast from the End", "secret": False,
      "description": "Complete the television broadcasting event.",
      "condition": {"kind": "event", "events": ("tv_broadcast",)},
@@ -81,8 +87,8 @@ ACHIEVEMENTS = (
      "unlocks_vehicle": "Clown Car",
      "reward": "Unlock the Clown Car"},
     {"id": "presidential_protection", "name": "Presidential Protection", "secret": True,
-     "description": "Complete the Presidential Escort event.",
-     "condition": {"kind": "event", "events": ("presidential_escort",)},
+     "description": "Complete The Package: get President Donald Trump onto the last ship alive.",
+     "condition": {"kind": "mission_complete", "mission": "the_package"},
      "unlocks_vehicle": "Presidential Limo",
      "reward": "Unlock the Presidential Limo"},
     {"id": "armoured_convoy", "name": "Armoured Convoy", "secret": False,
@@ -127,9 +133,10 @@ ACHIEVEMENTS = (
      "description": "Reach the end of the road with only 1 survivor.",
      "condition": {"kind": "win_with_survivors", "survivors": 1},
      "unlocks_vehicle": ("Motorcycle", "Dirt Bike", "Scooter"),
-     "reward": "Unlock the Motorcycle, Dirt Bike and Scooter"},
+     "reward": "Unlock the Motorcycle, Dirt Bike and Scooter",
+     "reward_short": "Unlock 3 bikes"},
     {"id": "scrap_baron", "name": "Scrap Baron", "secret": False,
-     "description": "Have 50 scrap in the convoy at once.",
+     "description": "Have 50 scraps in the convoy at once.",
      "condition": {"kind": "run_stat", "stat": "scrap", "count": 50},
      "unlocks_vehicle": "Armored Cash Truck",
      "reward": "Unlock the Armored Cash Truck"},

@@ -6,8 +6,9 @@ a small bounded cache (text_surface), so the same string is not rendered again e
 """
 import pygame
 
+from game.history_log import Marked
 from textscale import LADDER_BASE, text_k, text_px
-from theme import (ACCESS, ANTIALIAS, BLUE, BORDER, DARK, DISABLED_BG, DISABLED_TEXT, FONT, PANEL_LIGHT, SMALL,
+from theme import (ACCESS, ANTIALIAS, BLUE, BORDER, DARK, DISABLED_BG, DISABLED_TEXT, FONT, GREEN, PANEL_LIGHT, RED, SMALL,
                    TEXT_FONTS, TEXT_SIZES, TINY, TITLE, WHITE, YELLOW)
 
 # ---- Pixel-art building blocks -----------------------------------------------------------------------------------
@@ -222,6 +223,91 @@ def draw_dim(surface, alpha=205):
 
 def draw_text(surface, text, x, y, color=WHITE, font=FONT):
     surface.blit(text_surface(text, font, color), (x, y))
+
+
+def colored_parts(text, base):
+    """[(piece, colour)] for one message: the parts its `marks` call good are GREEN, the bad ones RED (history_log.Marked;
+    the rules set them when the message is written), the rest `base`. A plain str has no marks and is all `base`. (GREEN / RED
+    are theme colours, so the colour-blind palette recolours them too.)"""
+    parts, last = [], 0
+    for start, end, tone in sorted(getattr(text, "marks", ())):
+        if start < last:
+            continue
+        if start > last:
+            parts.append((str(text)[last:start], base))
+        parts.append((str(text)[start:end], GREEN if tone == "good" else RED))
+        last = end
+    if last < len(text):
+        parts.append((str(text)[last:], base))
+    return parts or [("", base)]
+
+
+def fit_marked(text, font, max_width):
+    """fit_text that keeps the good / bad marks of a Marked message (cut at the end, so the marks only get clipped)."""
+    cut = fit_text(text, font, max_width)
+    if cut == text:
+        return text
+    keep = len(cut) - 3 if cut.endswith("...") else len(cut)
+    return Marked(cut, [(a, min(b, keep), tone) for a, b, tone in getattr(text, "marks", ()) if a < keep])
+
+
+def draw_spans(surface, spans, x, y, base, font):
+    """Draw [(piece, colour)] one after the other from (x, y); a colour of None means `base`."""
+    for piece, color in spans:
+        if piece:
+            draw_text(surface, piece, x, y, base if color is None else color, font)
+            x += font.size(piece)[0]
+
+
+def draw_colored_text(surface, text, x, y, base, font):
+    """Draw one line of text with its good / bad parts coloured (see colored_parts); the rest of
+    the line is `base`. For text that is wrapped over several lines use wrap_colored + draw_spans instead, so a name on one
+    line and its number on the next keep their colour."""
+    draw_spans(surface, colored_parts(text, None), x, y, base, font)
+
+
+def wrap_colored(text, font, max_width):
+    """[(line, spans)]: `text` wrapped like wrap_pixels, each line with its coloured pieces [(piece, colour)] (colour None =
+    the caller's base colour). The colours are worked out on the WHOLE text first and then cut into lines, so "Horde gap"
+    at the end of one line and "-4 km" at the start of the next are both still red."""
+    if not isinstance(text, str):
+        text = str(text)
+    marks = []   # the colour of every character of `text`
+    for piece, color in colored_parts(text, None):
+        marks.extend([color] * len(piece))
+    out, pos = [], 0
+    for line in wrap_pixels(text, font, max_width):
+        chars = []   # (character, colour) of this line
+        for word in line.split():
+            start = text.index(word, pos)
+            if chars:
+                before, after = chars[-1][1], marks[start]
+                chars.append((" ", before if before == after else None))   # a space between two same-coloured words stays coloured
+            chars.extend(zip(word, marks[start:start + len(word)]))
+            pos = start + len(word)
+        spans = []
+        for char, color in chars:
+            if spans and spans[-1][1] == color:
+                spans[-1] = (spans[-1][0] + char, color)
+            else:
+                spans.append((char, color))
+        out.append((line, spans))
+    return out
+
+
+def skip_spans(spans, count):
+    """`spans` without their first `count` characters and without leading spaces (to drop a label drawn separately)."""
+    out = []
+    for piece, color in spans:
+        if count >= len(piece):
+            count -= len(piece)
+            continue
+        piece, count = piece[count:], 0
+        if not out:
+            piece = piece.lstrip()
+        if piece:
+            out.append((piece, color))
+    return out
 
 
 def text_in_rect(surface, string, rect, color, font, align="left"):

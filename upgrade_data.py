@@ -112,10 +112,10 @@ STAT_LABELS = {"health": "HP", "defense": "DEF", "speed": "SPD", "cargo": "CARGO
                "fuel_capacity": "FCAP", "fuel_consumption": "FUSE"}
 STAT_FLOORS = {"speed": 1, "fuel_consumption": 1}   # no stat goes below 0, and these two never below 1
 
-# How an upgraded vehicle is drawn in the convoy scene, by sprite name (see Vehicle.sprite_type): the label under it and
-# where it kicks up dust (x of the back edge of each wheel on the road, as a fraction of the sprite's width).
+# How an upgraded vehicle is drawn in the convoy scene, by sprite name (see Vehicle.sprite_type): the label under it.
+# Its wheels and the dust they kick up are in ui/wheels.py (VEHICLE_WHEELS, VEHICLE_DUST_POINTS).
 UPGRADE_LOOKS = {
-    "Semi-Truck Trailer": {"label": "SEMI + TRAILER", "dust": (0.16, 0.48, 0.55, 0.895, 0.96)},
+    "Semi-Truck Trailer": {"label": "SEMI + TRAILER"},
 }
 
 # Size factor of each towed trailer in the convoy scene, the same idea as vehicle_data.VEHICLE_SCENE_SIZE: 1.0 is about a
@@ -125,15 +125,6 @@ TRAILER_SCENE_SIZE = {
     "Flatbed Trailer": 1.0,
     "Travel Trailer": 1.4,
 }
-
-# Towed trailers (the `trailer` of an upgrade): where each one kicks up dust, as the x of the back edge of each wheel
-# on the road, as a fraction of the trailer sprite's own width. Estimated from the PNGs: re-measure if the dust looks off.
-TRAILER_DUST = {
-    "Utility Trailer": (0.68, 0.80),
-    "Flatbed Trailer": (0.67, 0.80),
-    "Travel Trailer": (0.67, 0.78),
-}
-
 
 def get_upgrade(upgrade_id):
     """The upgrade with this id, or None."""

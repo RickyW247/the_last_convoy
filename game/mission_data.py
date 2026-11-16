@@ -32,9 +32,15 @@ Supported objective types:
 - event: a dedicated mission event ("event_id", an event of mission_event_data.py). It opens at the next stop once every
   other objective of the stage is met, and is done when the player resolves it with a choice that is not
   "declines_mission". Declining ("not now") brings it back at the next stop.
+  An event objective may add "escorts": a special survivor key the event brings aboard. Once that objective is met, the
+  mission fails at once if the survivor leaves, even before the stage with the escort objective starts.
 - stockpile: HOLD at least "target" of a resource ("resource": fuel, food, water or scrap) in the convoy at the same
   time as every other objective of the mission. Not cumulative: progress is the amount currently held (capped at the
   target), so it falls again when the resource is spent, and spending what was collected does not count.
+- escort: keep the special survivor "special" (a key of survivor_data.SPECIAL_SURVIVORS) in the convoy until the run ends.
+  The mission FAILS the moment that survivor is no longer aboard (left, died or was lost), and the objective is met only
+  when the run ends with the survivor still aboard (MissionManager.on_run_ended: the Pacific evacuation succeeded). It never
+  blocks the stage's "event" objective from opening (MissionManager.pending_event_ids ignores it).
 """
 
 MISSIONS = [
@@ -249,7 +255,7 @@ MISSIONS = [
         "id": "scrap_reserve",
         "title": "Scrap Reserve",
         "description": (
-            "Upgrades and repairs eat scrap. Build a reserve of 20 scrap "
+            "Upgrades and repairs eat scrap. Build a reserve of 20 scraps "
             "and keep it in the cargo hold."
         ),
         "prerequisites": ["reach_safe_haven"],
@@ -258,7 +264,7 @@ MISSIONS = [
                 "type": "stockpile",
                 "resource": "scrap",
                 "target": 20,
-                "description": "Hold 20 scrap",
+                "description": "Hold 20 scraps",
             }
         ],
         "rewards": [
@@ -287,10 +293,18 @@ MISSIONS = [
         "prerequisites": ["reach_safe_haven"],
         "stages": [
             {
-                "title": "A Wall of Wrecks",
-                "description": "Scrap and fuel are the price of cutting through a collapsed overpass. Stock up, then push on until the road is blocked.",
+                "title": "The Machinery Yard",
+                "description": "Machines that can shift wreckage are worth a lot of scrap, and the road west is only getting worse. Push on until you find a contractor's yard.",
                 "objectives": [
-                    {"type": "collection", "resource": "scrap", "target": 10, "description": "Collect 10 scrap"},
+                    {"type": "travel", "target": 1, "description": "Complete a journey"},
+                    {"type": "event", "event_id": "machinery_yard", "target": 1, "description": "Visit the machinery yard"},
+                ],
+            },
+            {
+                "title": "A Wall of Wrecks",
+                "description": "Scrap and fuel are the price of cutting through a collapsed overpass, with machinery or without. Stock up, then push on until the road is blocked.",
+                "objectives": [
+                    {"type": "collection", "resource": "scrap", "target": 10, "description": "Collect 10 scraps"},
                     {"type": "event", "event_id": "heavy_machinery", "target": 1,
                      "description": "Clear the blocked road"},
                 ],
@@ -422,7 +436,17 @@ MISSIONS = [
                     {"type": "vehicle", "vehicle": "Presidential Limo", "target": 1, "description": "Keep the limousine"},
                     {"type": "travel", "vehicle": "Presidential Limo", "target": 2,
                      "description": "Complete 2 journeys with the limousine"},
-                    {"type": "event", "event_id": "presidential_escort", "target": 1, "description": "Escort the VIP"},
+                    {"type": "event", "event_id": "presidential_escort", "target": 1, "description": "Escort the VIP",
+                     "escorts": "donald_trump"},   # once met, losing him fails the mission at once (before Safe Passage)
+                ],
+            },
+            {
+                "title": "Safe Passage",
+                "description": "President Donald Trump is aboard. Keep him alive all the way to the Pacific and onto the "
+                               "ship. If he leaves the convoy or misses the boat, the mission is lost.",
+                "objectives": [
+                    {"type": "escort", "special": "donald_trump", "target": 1,
+                     "description": "Get President Trump onto the ship alive"},
                 ],
             },
         ],

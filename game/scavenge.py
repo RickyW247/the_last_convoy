@@ -3,7 +3,9 @@ survivors that can be found.
 """
 import random
 
-from config import (VEHICLE_FIND_CHANCE_SCALE, VEHICLE_FIND_HEALTH, VEHICLE_SCAVENGE_ENABLED, people)
+from .history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
+from config import (SCAVENGE_CREW_BASELINE, SCAVENGE_CREW_MAX, SCAVENGE_CREW_MIN, SCAVENGE_CREW_STEP,
+                    VEHICLE_FIND_CHANCE_SCALE, VEHICLE_FIND_HEALTH, VEHICLE_SCAVENGE_ENABLED, people, scraps)
 from .event_manager import changes, snapshot
 from map_data import RARE_FUEL, SITE_VEHICLES, SITES, SURVIVOR_FINDS
 from vehicle_data import BONUS_VEHICLES
@@ -25,7 +27,7 @@ class ScavengeMixin:
         if not (self.vehicle_scavenging and VEHICLE_SCAVENGE_ENABLED) or kind not in SITE_VEHICLES:
             return
         chance, types = SITE_VEHICLES[kind]
-        if random.random() >= chance * VEHICLE_FIND_CHANCE_SCALE * self.diff()["scavenge"]:
+        if random.random() >= chance * VEHICLE_FIND_CHANCE_SCALE * self.diff()["scavenge"] * self.local_knowledge_factor():   # Local Knowledge (the Postal Van)
             return
         owned = self.owned_vehicle_types()
         # A bonus vehicle (vehicle_data.BONUS_VEHICLES) can only turn up once an achievement has unlocked it
@@ -38,10 +40,10 @@ class ScavengeMixin:
         vehicle_type = random.choice(options)
         site = SITES[kind]["name"].lower()
         if self.adult_count() <= len(self.vehicles):
-            self.say(f"Found a {vehicle_type} at the {site}, but there is no spare adult to drive it.")
+            self.say(compose(f"Found a {vehicle_type} at the {site}, but ", ("there is no spare adult to drive it", "bad"), "."))
             return
         self.found_vehicle = (vehicle_type, kind)
-        self.say(f"Found an abandoned {vehicle_type} at the {site}!")
+        self.say(compose((f"Found an abandoned {vehicle_type}", "good"), f" at the {site}!"))
 
     def _offer_found_vehicle(self):
         """Ask whether to take the vehicle the search found (YES / NO popup, the same one the day-cost question uses)."""
@@ -63,7 +65,7 @@ class ScavengeMixin:
         if self.status != "playing" or vehicle_type in self.owned_vehicle_types():
             return False
         if self.adult_count() <= len(self.vehicles):
-            self.say(f"No spare adult survivor to drive the {vehicle_type}: it was left behind.")
+            self.say(compose((f"No spare adult survivor to drive the {vehicle_type}: it was left behind.", "bad")))
             return False
         vehicle = Vehicle(vehicle_type, self.vehicle_upgrades.get(vehicle_type, ()))
         low, high = VEHICLE_FIND_HEALTH
@@ -72,7 +74,7 @@ class ScavengeMixin:
         self.vehicles_recovered += 1
         self.selected_vehicle_type = vehicle_type
         self.assign_survivors_to_vehicles()
-        self.say(f"The {vehicle_type} joined the convoy.")
+        self.say(compose((f"The {vehicle_type} joined the convoy.", "good")))
         self._achieve("on_vehicle_recovered")
         return True
 
@@ -93,24 +95,19 @@ class ScavengeMixin:
 
     def find_survivors(self, chance, smallest, largest):
         """Maybe find a group of survivors. Returns True if a group was found."""
-        if random.random() >= chance * self.recruit_chance_factor():   # Untrusted Reputation (background_rules.py)
+        if random.random() >= chance * self.recruit_chance_factor() * self.local_knowledge_factor():   # Untrusted Reputation (background_rules.py); Local Knowledge (the Postal Van)
             return False
         group = random.randint(smallest, largest)
         joined = self.recruit_survivors(group)   # seats, survivor records, vehicle assignment, mission credit
         left = group - joined
 
         if joined and left:
-            self.say(
-                f"{people(joined)} joined; {left} more had to be "
-                "left behind: no free seats."
-            )
+            self.say(compose((f"{people(joined)} joined", "good"), "; ",
+                             (f"{left} more had to be left behind: no free seats.", "bad")))
         elif joined:
-            self.say(f"{people(joined)} joined the convoy!")
+            self.say(compose((f"{people(joined)} joined the convoy!", "good")))
         else:
-            self.say(
-                f"A group of {people(group)} wanted to join, "
-                "but the convoy has no free seats."
-            )
+            self.say(compose(f"A group of {people(group)} wanted to join, but ", ("the convoy has no free seats", "bad"), "."))
 
         return True
 
@@ -160,13 +157,25 @@ class ScavengeMixin:
             return
         before = snapshot(self)
         found = self._capture(self._search_site, kind)
-        upkeep = self._capture(self.advance_time, 1)
+        upkeep = self._capture(self.advance_time, 1, True)   # a rest day (Rest Stop)
         if self.status != "playing":
             return   # the horde caught the convoy (or everyone left): the ending popup says why
         name = SITES.get(kind, {}).get("name", "the site")
         self.event_manager.show_result(f"Scavenged: {name}", "", " ".join(found + upkeep) or "Nothing was found.",
                                        changes(before, self))
         self._offer_found_vehicle()   # a vehicle turned up: ask the player whether to take it
+
+    def crew_factor(self):
+        """Multiplier on what a search finds, from the number of survivors in the convoy (config.SCAVENGE_*): more people
+        searching means more is carried back. 1.0 at the starting 8 survivors."""
+        factor = 1 + (self.survivors - SCAVENGE_CREW_BASELINE) * SCAVENGE_CREW_STEP
+        return max(SCAVENGE_CREW_MIN, min(SCAVENGE_CREW_MAX, factor))
+
+    def crew_scaled(self, amount):
+        """A found amount times crew_factor(), rounded (never rounds a real find down to nothing)."""
+        if amount <= 0:
+            return 0
+        return max(1, int(amount * self.crew_factor() + 0.5))
 
     def _rare_fuel(self, kind):
         """The small chance of fuel at a site that mostly gives something else (map_data.RARE_FUEL); says so when it
@@ -176,10 +185,10 @@ class ScavengeMixin:
         chance, smallest, largest = RARE_FUEL[kind]
         if random.random() >= chance:
             return 0
-        amount = self.scaled_yield(random.randint(smallest, largest))
+        amount = self.crew_scaled(self.scaled_yield(random.randint(smallest, largest)))
         if amount <= 0:
             return 0
-        self.say("Found a little spare fuel.")
+        self.say(compose(("Found a little spare fuel", "good"), "."))
         return self.gain("fuel", amount)
 
     def _search_site(self, kind):
@@ -194,16 +203,37 @@ class ScavengeMixin:
         left_behind = 0
         fuel = scaled(rand(*finds["fuel"])) if "fuel" in finds else 0
         cargo = {resource: scaled(rand(*span)) for resource, span in finds.items() if resource != "fuel"}
+        fuel = self.crew_scaled(fuel)   # crew size: more survivors, bigger finds (the flat vehicle bonuses below are not scaled)
+        cargo = {resource: self.crew_scaled(amount) for resource, amount in cargo.items()}
         fuel, cargo = self.background_scavenge_bonus(fuel, cargo, kind)   # Resource Coordination / Underworld Connections
+        fuel_extra = self.fuel_reserve_fuel() if fuel > 0 else 0   # Fuel Reserve (the Fuel Tanker)
+        fuel += fuel_extra
+        cold_food = self.cold_storage_food() if cargo.get("food", 0) > 0 else 0   # Cold Storage (the Refrigerated Truck)
+        if cold_food:
+            cargo["food"] += cold_food
+        pure_water = self.water_purification_water() if cargo.get("water", 0) > 0 else 0   # Water Purification (the Mobile Laboratory)
+        if pure_water:
+            cargo["water"] += pure_water
         if fuel > 0:
             left_behind += self.gain("fuel", fuel)
         if cargo:
             left_behind += self.gain_cargo(cargo)
+        extra_scrap = self.supply_run_scrap() if (fuel > 0 or cargo) else 0   # Supply Run (the Military Cargo Truck), Military Base only
+        if extra_scrap:
+            left_behind += self.gain_cargo({"scrap": extra_scrap})
         if site.get("message"):
             self.say(site["message"])
+        if extra_scrap:
+            self.say(compose(("Supply Run: ", "good"), (f"+{scraps(extra_scrap)}", "good"), "."))
+        if fuel_extra:
+            self.say(compose(("Fuel Reserve: ", "good"), (f"+{fuel_extra} fuel", "good"), "."))
+        if cold_food:
+            self.say(compose(("Cold Storage: ", "good"), (f"+{cold_food} food", "good"), "."))
+        if pure_water:
+            self.say(compose(("Water Purification: ", "good"), (f"+{pure_water} water", "good"), "."))
         left_behind += self._rare_fuel(kind)
         if left_behind > 0:
-            self.say(f"Convoy is full: {left_behind} units left behind.")
+            self.say(compose((f"Convoy is full: {left_behind} units left behind.", "bad")))
         found_group = kind in SURVIVOR_FINDS and self.find_survivors(*SURVIVOR_FINDS[kind])
         if not found_group and site.get("no_survivors"):
             self.say(site["no_survivors"])

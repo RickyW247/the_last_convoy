@@ -9,20 +9,34 @@ import story_data
 from tests.helpers import read_sources
 
 
+CONTROLS = instructions_data.CONTROLS_LEFT + instructions_data.CONTROLS_RIGHT   # both key columns of the controls page
+
+
 class InstructionsTextTests(unittest.TestCase):
     def test_instructions_text_is_complete(self):
         self.assertGreaterEqual(instructions_data.PAGE_COUNT, 2)
-        self.assertTrue(all(instructions_data.MISSION))
-        for key, action in instructions_data.CONTROLS:
+        self.assertTrue(instructions_data.MISSION and all(instructions_data.MISSION))
+        for key, action in CONTROLS:
             self.assertTrue(key and action)
-        for label, description in instructions_data.HOW_TO_PLAY:
-            self.assertTrue(label and description)
-        self.assertTrue(instructions_data.HOW_TO_PLAY_OUTRO)
+        for section in (instructions_data.HOW_TO_PLAY, instructions_data.SURVIVAL_GUIDE):
+            self.assertTrue(section)
+            for label, description in section:
+                self.assertTrue(label and description)
+        self.assertTrue(instructions_data.CONTROLS_NOTE)
+        self.assertTrue(instructions_data.SURVIVAL_OUTRO and all(instructions_data.SURVIVAL_OUTRO))
+        for title in ("MISSION_TITLE", "CONTROLS_TITLE", "HOW_TO_PLAY_TITLE", "SURVIVAL_TITLE", "SURVIVAL_CONTINUED_TITLE"):
+            self.assertTrue(getattr(instructions_data, title), title)
 
     def test_instructions_do_not_mention_removed_controls(self):
-        text = " ".join(key + action for key, action in instructions_data.CONTROLS)
+        text = " ".join(key + action for key, action in CONTROLS)
         self.assertNotIn("0–5", text)
         self.assertNotIn("settings", text.lower())
+
+    def test_instructions_do_not_mention_the_numbered_ending_buttons(self):
+        """The ending screen's buttons are no longer numbered (the 1 / 2 keys went in v1.81)."""
+        text = " ".join(instructions_data.SURVIVAL_OUTRO)
+        self.assertNotIn("press 1", text.lower())
+        self.assertNotIn("press 2", text.lower())
 
     def test_every_documented_key_is_handled_somewhere_in_the_game(self):
         code = read_sources()

@@ -4,6 +4,8 @@
 import random
 import uuid
 
+from config import CHILD_JOIN_CHANCE
+
 from .survivor_data import (
     MALE_FIRST_NAMES,
     FEMALE_FIRST_NAMES,
@@ -85,8 +87,8 @@ def generate_child(last_name):
     return _build_person(first_name, last_name, age, gender)
 
 
-def generate_family(size):
-    """Generate a family containing adults and potentially children."""
+def generate_family(size, child_chance=CHILD_JOIN_CHANCE):
+    """Generate a family containing adults and potentially children (each extra member is a child with child_chance)."""
 
     if size < 2:
         raise ValueError(
@@ -105,8 +107,7 @@ def generate_family(size):
     # Generate the remaining family members.
     for _ in range(size - 1):
 
-        # 40% chance of generating a child.
-        if random.random() < 0.4:
+        if random.random() < child_chance:
             family.append(
                 generate_child(last_name=family_name)
             )

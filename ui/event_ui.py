@@ -8,13 +8,19 @@ import pygame
 
 from widgets import PIX, draw_frame, draw_panel
 
-from game.effect_handler import (affordable_flags, defended_loss, is_payment, resource_costs, shortfalls,
+from game.effect_handler import (affordable_flags, ambush_scaled, command_adjusted, defended_loss, is_payment, resource_costs, shortfalls,
                             unmet_requirement_notes, vehicle_to_lose)
+from config import EVENT_LINE_GAP, RESULT_LINE_GAP, RESULT_SECTION_GAP, scraps
 from layout import LINE_H, popup_layout
 from textscale import tpx
-from theme import GREEN, MEDIUM, MUTED, PANEL, RED, SMALL, TINY, WHITE, YELLOW
+from theme import DISABLED_TEXT, GREEN, MEDIUM, MUTED, PANEL, RED, SMALL, TINY, WHITE, YELLOW
 from widgets import (Button, draw_heading, draw_lines, ellipsize, fit_paragraph, fit_text, fit_variants, pick_font,
                      scaled_font, text_in_rect, text_ladder, wrap_pixels)
+
+
+def _amount(count, field):
+    """"3 food", "1 scrap", "4 scraps": an amount of a resource for a cost note."""
+    return scraps(count) if field == "scrap" else f"{count} {field}"
 
 
 def _effect_notes(game, choice):
@@ -43,23 +49,29 @@ def _effect_notes(game, choice):
     return notes
 
 
-def _choice_text(index, choice, game, flags):
+def _choice_text(index, choice, game, flags, event=None):
     """(label, note) of a choice's button. A choice that spends supplies shows its cost, "[-3 scrap]", a penalty
     "[lose up to 5 fuel]"; what else it does is added (see _effect_notes). A choice the convoy cannot take (greyed out)
     shows what is missing instead: "[need 3 scrap, have 1]" or what it requires ("[needs 2+ vehicles]"). Without a
-    `game` only the cost and the effects are shown."""
+    `game` only the cost and the effects are shown. With the `event` of a road ambush the losses shown are the ones the
+    difficulty will really apply (effect_handler.ambush_scaled), and survivor losses show what Tactical Command leaves of them
+    (effect_handler.command_adjusted); what a payment costs is never scaled."""
     label = f"{index + 1}.  {choice.get('label', 'Continue')}"
+    if event is not None and game is not None and not is_payment(choice):
+        choice = dict(choice, effects=ambush_scaled(game, event, choice.get("effects")))
+    if game is not None:   # Tactical Command (Mobile Command Vehicle): the survivors it spares, as resolve_choice applies them
+        choice = dict(choice, effects=command_adjusted(game, choice.get("effects"))[0])
     costs = resource_costs(choice)
     parts = []
     if game is not None and not flags[index]:
         parts += unmet_requirement_notes(game, choice)
         if is_payment(choice):
-            parts += [f"need {need} {field}, have {have}" for field, need, have in shortfalls(game, choice)]
+            parts += [f"need {_amount(need, field)}, have {have}" for field, need, have in shortfalls(game, choice)]
     else:
         if costs and is_payment(choice):
-            parts.append(", ".join(f"-{need} {field}" for field, need in costs.items()))
+            parts.append(", ".join(f"-{_amount(need, field)}" for field, need in costs.items()))
         elif costs:   # a penalty: always pickable, takes what the convoy has
-            parts.append("lose up to " + ", ".join(f"{need} {field}" for field, need in costs.items()))
+            parts.append("lose up to " + ", ".join(_amount(need, field) for field, need in costs.items()))
         parts += _effect_notes(game, choice)
     return label, ("  [" + "; ".join(parts) + "]") if parts else ""
 
@@ -74,9 +86,35 @@ def _option_font(event, g, size, game=None):
     """The one font of the event popup's options: the largest of the window's text ladder in which every option (with its
     cost note) fits its button. The description never uses a bigger one, so the popup's text is one consistent size."""
     choices, flags = event.get("choices", []), _flags(event, game)
-    labels = ["".join(_choice_text(i, c, game, flags)) for i, c in enumerate(choices)] or ["1.  Continue"]
+    labels = ["".join(_choice_text(i, c, game, flags, event)) for i, c in enumerate(choices)] or ["1.  Continue"]
     _x, _y, w, h = g["buttons"][0]
-    return pick_font(text_ladder(size), labels, w - 16, h - 8)
+    ladder = list(text_ladder(size))
+    for font in ladder:   # the largest font in which every option fits its button, wrapped onto as many lines as needed
+        if all(len(wrap_pixels(text, font, w - 16)) * font.get_linesize() <= h - 8 for text in labels):
+            return font
+    return ladder[-1]
+
+
+class WrappedButton(Button):
+    """An event option whose text wraps onto several lines instead of shrinking. The base class draws the button (panel,
+    focus ring) with an empty label; the wrapped lines are drawn on top, centred."""
+
+    def draw(self, surface, selected=False):
+        label = self.label
+        self.label = ""
+        try:
+            super().draw(surface, selected)
+        finally:
+            self.label = label
+        rect, font = self.rect, self.font
+        room = rect.w - 16
+        lines = wrap_pixels(label, font, room)
+        step = font.get_linesize()
+        y = rect.y + (rect.h - step * len(lines)) // 2
+        color = WHITE if self.enabled else DISABLED_TEXT
+        for line in lines:
+            text_in_rect(surface, line, (rect.x + 8, y, room, step), color, font, "center")
+            y += step
 
 
 def make_event_buttons(event, size, game=None):
@@ -87,19 +125,37 @@ def make_event_buttons(event, size, game=None):
     g = popup_layout(int(size[0]), int(size[1]), "event", max(1, len(choices)))
     flags = _flags(event, game)
     font = _option_font(event, g, size, game)
-    room = g["buttons"][0][2] - 8   # the width Button.draw gives its label
     buttons = []
     for i, choice in enumerate(choices):
-        label, note = _choice_text(i, choice, game, flags)
-        if note and font.size(label + note)[0] > room:
-            label = fit_text(label, font, max(0, room - font.size(note)[0]))
-        buttons.append(Button(g["buttons"][i], label + note, lambda index=i: index, flags[i], font=font))
+        label, note = _choice_text(i, choice, game, flags, event)
+        buttons.append(WrappedButton(g["buttons"][i], label + note, lambda index=i: index, flags[i], font=font))
     return buttons
 
 
 def _draw_panel(surface, g):
     draw_panel(surface, g["panel"], PANEL, 1)
     draw_frame(surface, g["panel"], YELLOW, 2 * PIX)
+
+
+# EVENT_LINE_GAP and RESULT_LINE_GAP (config.py): px between the lines of the description / of the result, at the
+# default text size (scaled with the window, like the rows).# RESULT_SECTION_GAP (config.py): px above and below the RESULT heading and after the "You chose" line.
+
+
+def plan_description(event, size, buttons=None, game=None):
+    """(font, lines, gap, cut, shrunk) for the event popup's description: what the overlay draws, and whether it
+    had to be cut with "..." (cut) or set in a smaller font than the options use (shrunk)."""
+    g = popup_layout(int(size[0]), int(size[1]), "event", max(1, len(event.get("choices", []))))
+    if buttons is None:
+        buttons = make_event_buttons(event, size, game)
+    option_font = buttons[0].font if buttons and buttons[0].font else _option_font(event, g, size, game)
+    ladder = tuple(f for f in text_ladder(size) if f.get_linesize() <= option_font.get_linesize())
+    text = event.get("description", "Choose how the convoy should respond.")
+    _bx, _by, bw, bh = g["body"]
+    gap = tpx(EVENT_LINE_GAP, g["k"])
+    font, lines = fit_paragraph(text, ladder, bw, bh, line_gap=gap)
+    cut = len(lines) < len(wrap_pixels(text, font, bw))
+    shrunk = font.get_linesize() < ladder[0].get_linesize()
+    return font, lines, gap, cut, shrunk
 
 
 def draw_event_overlay(surface, event, buttons=None, game=None):
@@ -113,12 +169,8 @@ def draw_event_overlay(surface, event, buttons=None, game=None):
     _draw_panel(surface, g)
     draw_heading(surface, event.get("title", "Unexpected Event"), g["title"], YELLOW, None, "center")
 
-    bx, by, bw, bh = g["body"]
-    option_font = buttons[0].font if buttons and buttons[0].font else _option_font(event, g, size, game)
-    ladder = tuple(f for f in text_ladder(size) if f.get_linesize() <= option_font.get_linesize())
-    font, lines = fit_paragraph(event.get("description", "Choose how the convoy should respond."),
-                                ladder, bw, bh, line_gap=4)
-    draw_lines(surface, lines, g["body"], font, WHITE, "center", 4)
+    font, lines, gap, _cut, _shrunk = plan_description(event, size, buttons, game)
+    draw_lines(surface, lines, g["body"], font, WHITE, "center", gap)
 
     count = max(1, len(event.get("choices", [])))
     keys = f"1-{count}" if count > 1 else "1"
@@ -136,14 +188,13 @@ def make_result_buttons(result, size):
     return [Button(popup_layout(int(size[0]), int(size[1]), "result")["buttons"][0], "OK [Enter]", lambda: True)]
 
 
-def _plan_result(result, width, height, fonts=(MEDIUM, SMALL, TINY), line_h=LINE_H):
+def _plan_result(result, width, height, fonts=(MEDIUM, SMALL, TINY), line_h=LINE_H, gap=2, section=6):
     """What fits the result popup's body: (font, [(text, colour, kind)]) with kind "chosen", "outcome", "heading",
     "change" or "more". The largest font in which everything fits is used; in the smallest one the result list is
     shortened to "+N more" and then the outcome text is cut with "...", so the cut is always visible."""
     chosen = result.get("choice")
     outcome = result.get("outcome") or "The convoy moves on."
     changes = list(result.get("changes", []))
-    gap = 2
     for index, font in enumerate(fonts):
         step = font.get_linesize() + gap
         last = index == len(fonts) - 1
@@ -153,7 +204,8 @@ def _plan_result(result, width, height, fonts=(MEDIUM, SMALL, TINY), line_h=LINE
         head = [(f"You chose: {chosen}", MUTED, "chosen")] if chosen else []
 
         def total(out_n, change_items):
-            extra = line_h + 6   # the RESULT heading and the space around it
+            # the RESULT heading, the space around it, and the space after the "You chose" line
+            extra = line_h + 2 * section + (section if head else 0)
             return (len(head) + out_n + len(change_items)) * step + extra
 
         if total(len(out_lines), shown) <= height:
@@ -182,17 +234,22 @@ def draw_event_result_overlay(surface, result, buttons=None):
     draw_heading(surface, result.get("title", "Event"), g["title"], YELLOW, None, "center")
     bx, by, bw, bh = g["body"]
     line_h = tpx(LINE_H, g["k"])
-    font, plan = _plan_result(result, bw, bh, text_ladder(size), line_h)
-    step = font.get_linesize() + 2
+    gap = tpx(RESULT_LINE_GAP, g["k"])   # config.RESULT_LINE_GAP
+    section = tpx(RESULT_SECTION_GAP, g["k"])   # space between "You chose", the outcome, RESULT and the list
+    font, plan = _plan_result(result, bw, bh, text_ladder(size), line_h, gap, section)
+    step = font.get_linesize() + gap
     y = by
     for text, color, kind in plan:
         if kind == "heading":
-            y += 3
-            text_in_rect(surface, text, (bx, y, bw, line_h), color, scaled_font(size, 13), "center")
-            y += line_h + 3
+            y += section
+            # the heading is drawn in the body font (it used to be the 8 px tiny font, too small to read)
+            text_in_rect(surface, text, (bx, y, bw, line_h), color, font, "center")
+            y += line_h + section
         else:   # "chosen", "outcome", "change" and "more" lines are all drawn the same way
             text_in_rect(surface, text, (bx, y, bw, step), color, font, "center")
             y += step
+            if kind == "chosen":
+                y += section
     for button in (buttons if buttons is not None else make_result_buttons(result, size)):
         button.draw(surface)
 

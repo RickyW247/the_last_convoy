@@ -2,7 +2,7 @@
 import pygame
 
 from textscale import tpx
-from theme import BLUE, MUTED, PANEL, WHITE, YELLOW
+from theme import ACCESS, BLUE, MUTED, PANEL, WHITE, YELLOW
 from .convoy import scene_rect
 from widgets import PIX, draw_frame, draw_panel, fit_variants, scaled_font, text_in_rect
 
@@ -24,13 +24,17 @@ def draw_travel_banner(surface, game, layout):
     draw_frame(surface, rect, YELLOW, PIX)
 
     font = scaled_font(surface.get_size(), 15)
-    dots = "." * (pygame.time.get_ticks() // DOT_STEP_MS % 4)
+    dots = "..." if ACCESS["reduce_motion"] else "." * (pygame.time.get_ticks() // DOT_STEP_MS % 4)   # still dots with REDUCE MOTION
     title = f"TRAVELLING{dots:<3}"   # padded, so the text does not jump while the dots change
     dest = game.current_location.replace("On the road to ", "")
     day, days = min(journey["day"], journey["days"]), journey["days"]
     inner = rect.w - 2 * pad
+    weather = getattr(game, "weather", "Clear")   # the weather and its effect on the speed, when it is not clear
+    label = getattr(game, "weather_label", None)
+    extra = f"   |   {label()}" if weather != "Clear" and callable(label) else ""
     line = fit_variants(font, inner, (
-        f"{title} to {dest}  -  day {day} of {days}   |   hold SPACE: faster",
+        f"{title} to {dest}  -  day {day} of {days}{extra}   |   hold SPACE: faster",   # the SPACE hint goes first when short of room
+        f"{title} to {dest}  -  day {day} of {days}{extra}",
         f"{title} to {dest}  -  day {day} of {days}",
         f"{title} {dest}  {day}/{days}", f"{title} {day}/{days}", title))
     text_in_rect(surface, line, (rect.x + pad, rect.y + tpx(2, k), inner, rect.h - tpx(8, k)), WHITE, font, "center")

@@ -5,6 +5,7 @@ from functools import lru_cache
 
 import pygame
 
+from config import scraps
 from layout.geometry import LINE_H
 from layout.upgrade import CELL_PAD, upgrade_card_layout, upgrade_layout, upgrade_row_at
 from paging import upgrade_page
@@ -153,7 +154,7 @@ def draw_upgrade_screen(surface, game, buttons):
             cost_text, cost_color = "INSTALLED", GREEN
         else:
             price = game.upgrade_price(upgrade)   # the catalogue cost, less for a Military background's military vehicle
-            cost_text, cost_color = f"{price} scrap", (RED if game.scrap < price else WHITE)
+            cost_text, cost_color = scraps(price), (RED if game.scrap < price else WHITE)
         cells = ((upgrade["name"], MUTED if installed else WHITE),
                  (describe_effects(upgrade["effects"]), MUTED if installed else WHITE),
                  (cost_text, cost_color))
@@ -175,8 +176,8 @@ def draw_upgrade_screen(surface, game, buttons):
     stx, sty, stw, _sth = g["status"]
     if upgrade is not None:
         text_in_rect(surface, fit_variants(tiny, stw, (
-            f"Selected: {upgrade['name']} ({upgrade['category']}), {price} scrap | Scrap: {game.scrap}",
-            f"{upgrade['name']}: {price} scrap | Scrap: {game.scrap}", f"Scrap: {game.scrap}")),
+            f"Selected: {upgrade['name']} ({upgrade['category']}), {scraps(price)} | Scrap: {game.scrap}",
+            f"{upgrade['name']}: {scraps(price)} | Scrap: {game.scrap}", f"Scrap: {game.scrap}")),
             (stx, sty, stw, lh), YELLOW, tiny)
         problem = game.upgrade_problem(upgrade["id"])
         if problem == "Already installed.":   # it can come off again

@@ -4,8 +4,10 @@ import pygame
 
 from widgets import PIX, draw_frame, draw_panel
 
+from config import SITES_LINE_GAP
 from layout import site_popup_layout
 from map_data import SITES
+from textscale import text_k, tpx
 from theme import MUTED, PANEL, WHITE, YELLOW
 from widgets import (draw_heading, draw_lines, fit_paragraph, fit_variants, scaled_font, text_in_rect, text_ladder,
                      wrap_pixels)
@@ -23,15 +25,16 @@ def draw_site_popup(surface, game, buttons):
     draw_heading(surface, "SEARCH WHICH SITE?", g["title"], YELLOW, None, "center")
 
     ladder = text_ladder(surface.get_size())
-    font = min((fit_paragraph(SITES[site]["detail"], ladder, rect[2], rect[3], line_gap=0)[0]
+    gap = tpx(SITES_LINE_GAP, text_k(*surface.get_size()))   # config.SITES_LINE_GAP
+    font = min((fit_paragraph(SITES[site]["detail"], ladder, rect[2], rect[3], line_gap=gap)[0]
                 for site, rect in zip(sites, g["details"])), key=lambda f: f.get_linesize(), default=scaled_font(surface.get_size(), 13))
-    step = font.get_linesize()
+    step = font.get_linesize() + gap
     chosen = game.selected_site % len(sites) if sites else -1
     for i, (site, rect) in enumerate(zip(sites, g["details"])):
         x, y, w, h = rect
-        lines = wrap_pixels(SITES[site]["detail"], font, w)[:max(1, h // step)]
+        lines = wrap_pixels(SITES[site]["detail"], font, w)[:max(1, (h + gap) // step)]
         top = y + max(0, (h - len(lines) * step) // 2)
-        draw_lines(surface, lines, (x, top, w, h), font, WHITE if i == chosen else MUTED, "left", 0)
+        draw_lines(surface, lines, (x, top, w, h), font, WHITE if i == chosen else MUTED, "left", gap)
         if i == chosen:
             row = pygame.Rect(g["sites"][i]).union(pygame.Rect(rect)).inflate(8, 4)
             draw_frame(surface, row, WHITE, 2 * PIX)

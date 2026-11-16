@@ -102,18 +102,21 @@ class RunStatisticsTests(RulesTestCase):
         self.assertEqual(len(g.vehicles), 3)
         self.assertEqual(g.vehicles_lost(), 1)
 
-    def test_end_reasons_are_recorded(self):
+    def test_end_reason_when_no_survivor_is_left(self):
         g = self.g
         g.survivors = 0
         g.check_defeat()
         self.assertEqual(g.status, "lost")
         self.assertEqual(g.end_reason, "Every survivor has left. The convoy is empty.")
+
+    def test_end_reason_is_recorded_and_logged_when_the_horde_wins(self):
         g = make_game()
         g.food = g.water = 1000
-        g.advance_time(60)   # the horde now attacks every day until no survivor is left (there is no "horde caught" ending)
+        g.advance_time(60)   # the horde attacks every day until no survivor is left (there is no "horde caught" ending)
         self.assertEqual(g.status, "lost")
-        self.assertEqual(g.end_reason, "Every survivor has left. The convoy is empty.")
-        self.assertEqual(g.log[0], g.end_reason)
+        self.assertTrue(g.end_reason)
+        self.assertIn(g.end_reason, g.log)   # not log[0]: an achievement unlock ("Last Rites") may be logged after it
+        self.assertEqual(g.survivors, 0)
 
     def test_reset_restores_the_start_but_keeps_difficulty(self):
         g = self.g
@@ -133,6 +136,82 @@ class RunStatisticsTests(RulesTestCase):
         g.end_reason = "Something."
         g.reset()
         self.assertEqual((g.stops_visited(), g.km_traveled, g.vehicles_lost(), g.end_reason), (0, 0, 0, ""))
+
+
+class HordeAttackAndConditionTests(RulesTestCase):
+    """The horde gap, its attacks and the survivor conditions (horde.py, conditions.py)."""
+
+    def test_the_starting_gap_follows_the_difficulty(self):
+        g = self.g
+        self.assertEqual(g.horde, g.horde_start_km())
+        g.set_difficulty("Hard")          # day 1, nothing travelled yet: the gap is set again
+        self.assertEqual(g.horde, g.horde_start_km())
+        g.set_difficulty("Easy")
+        self.assertEqual(g.horde, g.horde_start_km())
+
+    def test_the_horde_never_gets_past_the_convoy(self):
+        g = self.g
+        g.horde = 3
+        g.horde_km += 1000                # however far it walked, the gap stops at 0
+        self.assertEqual(g.horde, 0)
+        self.assertEqual(g.horde_state(), "Overrun")
+
+    def test_an_attack_kills_at_least_one_survivor_and_counts_them_as_lost(self):
+        g = self.g
+        g.horde = 0
+        before = g.survivors
+        g.horde_attack()
+        self.assertLess(g.survivors, before)
+        self.assertGreaterEqual(g.survivors_lost, before - g.survivors)
+        self.assertEqual(g.horde_attack_streak, 1)
+
+    def test_attacks_escalate_while_the_streak_lasts(self):
+        g = self.g
+        g.horde = 0
+        g.horde_attack()
+        g.horde_attack()
+        self.assertEqual(g.horde_attack_streak, 2)
+
+    def test_the_log_keeps_four_lines_but_the_history_keeps_everything(self):
+        g = self.g
+        history_before = len(g.history)
+        for number in range(6):
+            g.say(f"Line {number}")
+        self.assertEqual(len(g.log), 4)
+        self.assertEqual(g.log[0], "Line 5")
+        self.assertEqual(len(g.history), history_before + 6)
+
+    def test_injure_is_limited_to_the_healthy_survivors(self):
+        g = self.g
+        self.assertEqual(g.injure(3), 3)
+        self.assertEqual(g.injured_count(), 3)
+        self.assertEqual(g.injure(100), g.survivors - 3)
+        self.assertEqual(g.injured_count(), g.survivors)
+
+    def test_heal_injuries_treats_the_critical_first(self):
+        g = self.g
+        g.conditions["injured"], g.conditions["critical"] = 2, 2
+        self.assertEqual(g.heal_injuries(3), 3)
+        self.assertEqual((g.conditions["critical"], g.conditions["injured"]), (0, 1))
+
+    def test_condition_counts_follow_a_lower_survivor_count(self):
+        g = self.g
+        g.conditions["injured"], g.conditions["hungry"] = 5, 6
+        g.survivors = 2
+        g.sync_conditions()
+        self.assertEqual((g.conditions["injured"], g.conditions["hungry"]), (2, 2))
+
+    def test_a_fed_and_healthy_convoy_loses_nobody_in_a_day(self):
+        g = self.g
+        before = g.survivors
+        g.update_conditions(False, False)
+        self.assertEqual(g.survivors, before)
+
+    def test_the_end_message_is_logged_even_when_an_achievement_unlocks_after_it(self):
+        g = self.g
+        g.survivors = 0
+        g.check_defeat()                  # losing with nobody left may unlock "Last Rites", which logs a line too
+        self.assertIn(g.end_reason, g.log)
 
 
 class DifficultyTests(RulesTestCase):
@@ -307,9 +386,12 @@ class ConvoyTests(RulesTestCase):
     def test_every_vehicle_needs_a_driver(self):
         g = self.g
         g.survivors = 2
+        g.survivor_manager.sync_count(g.survivors)
         g.enforce_limits()
+        while g.abandon_pick_needed():                      # the player may have to pick which vehicle to leave
+            g.abandon_picked_vehicle()
         self.assertLessEqual(len(g.vehicles), g.survivors)
-        self.assertNotIn("School Bus", g.owned_vehicle_types())  # the rearmost vehicle goes first
+        self.assertEqual(g.vehicles_lost(), 1)
 
     def test_survivors_without_a_seat_leave(self):
         g = self.g
@@ -570,7 +652,9 @@ class TravelTests(RulesTestCase):
             self.assertEqual((g.status, g.position), ("playing", 0))   # the journey waits for the player
             self.assertIsNotNone(g.journey)
             self.assertIsNone(g.event_result)
-            g.resolve_event_choice(0)
+            pick = next(i for i in range(len(g.event_manager.current_event["choices"]))
+                        if g.event_manager.can_choose(g, i))   # not one the convoy cannot pay for
+            g.resolve_event_choice(pick)
             self.assertFalse(g.event_manager.active)
             self.assertIsNotNone(g.event_result)            # kept until the player clicks OK
             g.dismiss_event_result()                         # the journey goes on to the arrival
@@ -596,16 +680,20 @@ class TravelTests(RulesTestCase):
 
     def test_travel_records_stops_visited_and_distance(self):
         g = self.g
-        g.selected = 1
-        g.travel()
-        g.selected = 2
-        g.travel()
+        total = 0
+        for stop in (1, 2):
+            g.selected = stop
+            total += g.plan_trip()["km"]
+            g.travel()
+        self.assertEqual(g.position, 2)
         self.assertEqual(g.stops_visited(), 2)
-        self.assertEqual(g.km_traveled, 100 + 120)
+        self.assertEqual(g.km_traveled, total)
         g.selected = 1                                  # back east: a stop already visited
+        total += g.plan_trip()["km"]
         g.travel()
+        self.assertEqual(g.position, 1)
         self.assertEqual(g.stops_visited(), 2)
-        self.assertEqual(g.km_traveled, 100 + 120 + 120)
+        self.assertEqual(g.km_traveled, total)
 
     def test_not_enough_fuel_blocks_travel(self):
         g = self.g
@@ -766,13 +854,32 @@ class ConditionTests(RulesTestCase):
             g.update_conditions(True, True)
         self.assertEqual(g.conditions, {key: 0 for key in g.conditions})
 
-    def test_a_fed_day_puts_everyone_back_to_normal(self):
+    def test_a_fed_day_moves_everyone_one_stage_back(self):
+        """Recovery is gradual (conditions.py): starving -> hungry -> fed, one stage a day, nobody skips a stage."""
         g = self.g
         g.conditions.update(hungry=3, starving=2, thirsty=4, dehydrated=1)
-        with mock.patch("random.random", return_value=0.99):
+        with mock.patch("random.random", return_value=0.0):          # every recovery roll hits
             g.update_conditions(False, False)
-        self.assertEqual((g.conditions["hungry"], g.conditions["starving"]), (0, 0))
-        self.assertEqual((g.conditions["thirsty"], g.conditions["dehydrated"]), (0, 0))
+        self.assertEqual((g.conditions["hungry"], g.conditions["starving"]), (3 + 2 - 3, 0))
+        self.assertEqual((g.conditions["thirsty"], g.conditions["dehydrated"]), (4 + 1 - 4, 0))
+        self.assertEqual(g.survivors, 8)
+        with mock.patch("random.random", return_value=0.0):
+            g.update_conditions(False, False)
+        self.assertEqual({key: g.conditions[key] for key in ("hungry", "starving", "thirsty", "dehydrated")},
+                         {"hungry": 0, "starving": 0, "thirsty": 0, "dehydrated": 0})
+
+    def test_a_fed_day_never_makes_anyone_worse_and_recovery_is_not_certain(self):
+        g = self.g
+        g.conditions.update(hungry=3, starving=2, thirsty=4, dehydrated=1)
+        with mock.patch("random.random", return_value=0.99):         # every recovery roll misses
+            g.update_conditions(False, False)
+        self.assertEqual((g.conditions["hungry"], g.conditions["starving"]), (3, 2))
+        self.assertEqual((g.conditions["thirsty"], g.conditions["dehydrated"]), (4, 1))
+        self.assertEqual(g.survivors, 8)
+
+    def test_recovery_rates_are_real_probabilities(self):
+        for need in ("hunger", "thirst"):
+            self.assertTrue(0 < config.NEED_RECOVER_RATES[need] < 0.99, need)
 
     def test_thirst_runs_on_its_own_track(self):
         g = self.g

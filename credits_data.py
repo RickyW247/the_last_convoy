@@ -37,7 +37,8 @@ CREDITS = [
     (
         "Music",
         [
-            "After The Disaster Pt. 1 through 8",
+            "After The Disaster",
+            "Pt. 1 through 8",
             "by Ilker Yalciner (onemansymphony)",
             Link("Licence: CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
             Link("Source: OpenGameArt", "https://opengameart.org/content/after-the-disaster-pt-1-through-8"),
@@ -70,7 +71,7 @@ CREDITS = [
             "Press Start 2P by CodeMan38",
             "Copyright 2012 The Press Start 2P",
             "Project Authors",
-            Link("Licence: SIL OFL 1.1", "https://openfontlicense.org/"),
+            Link("Licence: SIL OFL 1.1", "https://openfontlicense.org/open-font-license-official-text/"),
             Link("Source: Google Fonts", "https://fonts.google.com/specimen/Press+Start+2P"),
             "No changes were made to the original font.",
         ]

@@ -9,8 +9,10 @@ Game.achievements is one AchievementTracker. The rules call its hooks (on_arriva
 StateMixin._achieve; a tracker made with path=None keeps everything in memory (what tests and Game(music=NullAudio())
 get, so no file is read or written).
 
-Rewards are PLACEHOLDERS: apply_reward() does nothing yet. So are the achievements marked "placeholder" in
-achievement_data.py (their event / vehicle does not exist yet): they are listed but can never be completed.
+Rewards are real: completing an achievement unlocks its bonus vehicle(s) ("unlocks_vehicle", see unlocked_vehicles) or
+event group ("unlocks_events", see unlocked_event_groups); both are worked out from the completed set, so apply_reward() has
+nothing left to do. An achievement marked "placeholder" in achievement_data.py (its event / vehicle does not exist yet) is
+listed but can never be completed; none are marked at the moment.
 """
 import json
 import os
@@ -20,6 +22,7 @@ import time
 
 from achievement_data import ACHIEVEMENTS, BY_ID
 from config import ACHIEVEMENTS_IN_SANDBOX
+from game.history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from platform_web import IS_WEB, storage_read, storage_write
 
 FILE_VERSION = 1
@@ -44,8 +47,8 @@ def event_id_of(event):
 
 
 def apply_reward(game, achievement):
-    """PLACEHOLDER: what completing `achievement` gives. Nothing yet (achievement["reward"] is only text for the
-    future achievements screen). Bonus vehicles, survivors, events and cosmetics are wired in here later."""
+    """Hook for rewards that need an action when `achievement` is completed. Bonus vehicles and event groups need none:
+    they are derived from the completed set (unlocked_vehicles / unlocked_event_groups). Survivors and cosmetics could go here."""
     return None
 
 
@@ -222,8 +225,11 @@ class AchievementTracker:
             return False
         self.completed[achievement_id] = {"day": int(getattr(game, "day", 0) or 0), "date": time.strftime("%Y-%m-%d")}
         self.new_unlocks.append(achievement_id)
+        run = getattr(game, "run_achievements", None)   # the ending screen lists what this run earned (Game.run_achievements)
+        if isinstance(run, list):
+            run.append(achievement_id)
         self.save()
-        game.say(f"Achievement unlocked: {achievement['name']}!")
+        game.say(compose((f"Achievement unlocked: {achievement['name']}!", "good")))
         apply_reward(game, achievement)
         return True
 
@@ -323,6 +329,14 @@ class AchievementTracker:
                         and cond.get("vehicle", None) in (None, *owned)):
                     self.unlock(game, achievement["id"])
         self.check(game)   # an event can add a vehicle
+
+    def on_mission(self, game, mission_id):
+        """A mission was completed (MissionManager._check_completion, through Game._achieve("on_mission", id))."""
+        if mission_id is not None and not self._blocked(game):
+            for achievement in ACHIEVEMENTS:
+                cond = achievement["condition"]
+                if cond["kind"] == "mission_complete" and cond["mission"] == mission_id:
+                    self.unlock(game, achievement["id"])
 
 
 def unwired(event_ids=None, vehicle_names=None):

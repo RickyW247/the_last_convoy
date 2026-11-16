@@ -5,6 +5,7 @@ import random
 
 from config import (HORDE_START_KM, people, APPROACHING_MIN_KM, DISTANT_MIN_KM, HORDE_ATTACK_ESCALATION, HORDE_ATTACK_MIN_FRACTION,
                     HORDE_ATTACK_SURVIVOR_KILLS, HORDE_ATTACK_VEHICLE_DAMAGE_PCT, HORDE_DAILY_ADVANCE_KM, HORDE_STATES)
+from .history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from map_data import NODES
 
     
@@ -31,19 +32,22 @@ class HordeMixin:
         self.horde_attack_streak = streak + 1
         pct = max(1, int(random.randint(*HORDE_ATTACK_VEHICLE_DAMAGE_PCT) * mult + 0.5))
         reduction = self.defense_reduction()
-        pct = max(1, int(pct * (100 - reduction) / 100 + 0.5))
+        pct = max(1, int(self.escort_damage_percent(pct * (100 - reduction) / 100) + 0.5))   # Armored Escort (the Tank)
+        kills = self.horde_kills_after_crusher(kills)   # Crowd Crusher (the Monster Truck)
+        zombies = self.defense_zombies_killed(kills, reduction)   # shown as the defense working (convoy.py)
+        self.zombies_killed = getattr(self, "zombies_killed", 0) + zombies
+        kills = self.horde_kills_after_defense(kills, reduction)   # defense, a little (the message shows the number after it)
         kills = min(kills, self.survivors)
         # Wrecks are removed (the last vehicle is kept running at 1 health); this method reports them and re-checks the
         # convoy itself, once the survivors are gone too.
         wrecked = len(self.damage_vehicles(pct, keep_one=True, quiet=True))
         self.survivors -= kills
         hurt = self.injure_after_attack(reduction)   # survivors the attack wounded but did not kill (conditions.py)
-        text = f"The horde is attacking! {people(kills)} killed, vehicles took {pct}% damage."
-        if hurt:
-            text += f" {hurt} injured."
-        if wrecked:
-            text += f" {wrecked} vehicle(s) destroyed."
-        self.say(text)
+        self.say(compose("The horde is attacking! ", (f"{people(kills)} killed", "bad"), ", ",
+                         (f"vehicles took {pct}% damage", "bad"), ".",
+                         *((" ", (f"{hurt} injured.", "bad")) if hurt else ()),
+                         *((" ", (f"Defense killed {zombies} zombies.", "good")) if zombies else ()),
+                         *((" ", (f"{wrecked} vehicle(s) destroyed.", "bad")) if wrecked else ())))
         self.enforce_limits()
 
     @property
@@ -71,9 +75,9 @@ class HordeMixin:
         if new == old:
             return
         if HORDE_STATES.index(new) > HORDE_STATES.index(old):
-            self.say(f"Horde warning: the horde is now {new}!")
+            self.say(compose("Horde warning: ", (f"the horde is now {new}!", "bad")))
         else:
-            self.say(f"You are pulling ahead: the horde is now {new}.")
+            self.say(compose("You are pulling ahead: ", (f"the horde is now {new}.", "good")))
         self.last_horde_state = new
 
     def zombie_count(self):
@@ -90,7 +94,9 @@ class HordeMixin:
     def horde_daily_range(self):
         mult = self.diff()["horde"]
         low, high = HORDE_DAILY_ADVANCE_KM
-        return max(1, int(low * mult + 0.5)), max(1, int(high * mult + 0.5))
+        low, high = max(1, int(low * mult + 0.5)), max(1, int(high * mult + 0.5))
+        slow = self.horde_slowdown_km()   # Funeral Procession (the Hearse)
+        return max(0, low - slow), max(0, high - slow)
 
     def horde_start_km(self):
         """The starting gap in km for the current difficulty."""

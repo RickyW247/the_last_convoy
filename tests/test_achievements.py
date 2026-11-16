@@ -138,10 +138,10 @@ def test_hard_road_needs_a_win_on_the_hardest_difficulty():
         tracker = _tracker()
         tracker.on_victory(FakeGame(difficulty=difficulty))
         assert tracker.is_complete("coast_to_coast") and not tracker.is_complete("hard_road"), difficulty
-        assert "Tank" not in tracker.unlocked_vehicles()
+        assert "Road Maintenance Truck" not in tracker.unlocked_vehicles()
     tracker, game = _tracker(), FakeGame(difficulty=hardest)
     tracker.on_victory(game)
-    assert tracker.is_complete("hard_road") and "Tank" in tracker.unlocked_vehicles()
+    assert tracker.is_complete("hard_road") and "Road Maintenance Truck" in tracker.unlocked_vehicles()
     assert any("Hard Road" in line for line in game.said)
 
 
@@ -255,7 +255,7 @@ def test_mission_achievements_unlock_their_bonus_vehicles():
         tracker.on_event(game, event_id)
     assert {"TV Broadcasting Van", "Ice Cream Van", "Clown Car", "Presidential Limo", "Excavator",
             "Bulldozer"} <= tracker.unlocked_vehicles()
-    assert "Tank" not in tracker.unlocked_vehicles()      # the Tank is Hard Road's reward now
+    assert "Tank" not in tracker.unlocked_vehicles()      # the Tank is Hold the Line's reward, not a mission's
 
 
 def test_sandbox_earns_no_vehicle_unlock():

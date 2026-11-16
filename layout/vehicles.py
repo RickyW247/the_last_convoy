@@ -3,6 +3,7 @@
 from functools import lru_cache
 
 import textscale
+from config import VEHICLES_LINE_GAP
 
 from .frame import screen_frame
 from .geometry import LINE_H, TABLE_HEADER_H, buttons_in_row, clamp, inset, layout_cache, rect_bottom, tpx
@@ -12,9 +13,10 @@ VEHICLE_ROWS = 8             # vehicle types in the table (len(vehicles.VEHICLE_
 MIN_ROW_H, MAX_ROW_H = 22, 40
 COMFORT_ROW_H = 28           # rows this tall are comfortable: the layout only squeezes below it before dropping anything
 MIN_PAGE_ROWS = 4            # a paged table shows at least this many vehicles per page
-PAGER_H = 26                 # height of the "< PREV   Page 1/2   NEXT >" row under a paged table (scaled by k)
-PAGER_BTN_W = 84             # width of the PREV / NEXT buttons (scaled by k)
+PAGER_H = 28                 # height of the "< PREV   Page 1/2   NEXT >" row under a paged table (scaled by k)
+PAGER_BTN_W = 140            # width of the PREV / NEXT buttons (scaled by k)
 COMPACT_TABLE_W = 560        # a narrower table uses shorter status text and narrower columns
+BUTTON_W_MIN, BUTTON_W_MAX = 250, 300   # ABANDON / RECOVER button width limits (scaled by k)
 BIG_TEXT_LEVELS = ("Large", "Extra large")   # only at these text sizes may the screen use shorter wording (see below)
 
 # The convoy totals have three shapes: "grid" (4 x 2 cells above the table: the normal one), "row" (8 cells in one line
@@ -37,6 +39,12 @@ ABILITY_PICTURE_MIN_H_2 = 60   # ... and this many while it has two
 CARD_PICTURE_FLOOR_H = 50    # (the sprite is width-limited, so a taller box is only empty space)
 
 
+def _block(lines, lh, line_gap):
+    """Height of `lines` text lines of height `lh` with config.VEHICLES_LINE_GAP pixels between them (the drawing code in
+    ui/vehicles_screen.py steps its lines by lh + line_gap)."""
+    return lines * lh + max(0, lines - 1) * line_gap
+
+
 def table_pad(compact):
     return TABLE_CELL_PAD[1] if compact else TABLE_CELL_PAD[0]
 
@@ -57,11 +65,11 @@ def table_columns(table_x, table_w, compact):
 
 
 def _card_metrics(w, k):
-    p, lh = tpx(8, k), tpx(LINE_H, k)
+    p, lh, lg = tpx(8, k), tpx(LINE_H, k), tpx(VEHICLES_LINE_GAP, k)
     iw = max(0, w - 2 * p)
-    stats_h = (3 if w < tpx(260, k) else 2) * lh
+    stats_h = _block(3, lh, lg)   # 3 lines: the 16 px stats are a 2 x 3 grid
     # p, lh, iw, name_h, stats_h, detail_h, owned_h, ability_h (a heading line and two lines of text)
-    return p, lh, iw, tpx(22, k), stats_h, 2 * lh, tpx(18, k), 3 * lh
+    return p, lh, iw, tpx(22, k), stats_h, _block(2, lh, lg), tpx(18, k), _block(3, lh, lg)
 
 
 def _picture_cap(iw):
@@ -73,19 +81,21 @@ def vehicle_card_height(w, k, max_h):
     """The height the preview card needs for width `w`: its rows plus a picture box capped by the width (at most
     `max_h`, the height of the table beside it)."""
     p, lh, iw, name_h, stats_h, detail_h, owned_h, ability_h = _card_metrics(w, k)
+    lg = tpx(VEHICLES_LINE_GAP, k)
     chrome = p + name_h + 4 + 4 + owned_h + 2 + detail_h + 4 + stats_h + p   # the card is sized for a vehicle without an ability;
     # one with an ability uses its block's rows from the picture / role text instead (see vehicle_card_layout)
     cap = _picture_cap(iw)
-    with_role = chrome + (2 * lh + 4) + cap
+    with_role = chrome + (_block(2, lh, lg) + 4) + cap
     return with_role if with_role <= max_h else min(max_h, chrome + cap)
 
 
 @lru_cache(maxsize=128)   # not layout_cache: that decorator only passes (card, k) on
-def _card_layout(card, k, ability_lines):
+def _card_layout(card, k, ability_lines, role_lines=2):
     """Inside the vehicle preview card: name, optional role text, picture, special ability (only when `ability_lines` > 0), status, detail and stats rows.
     `ability_lines` is how many lines of effect text the ability needs at this width (1 or 2); the block is never bigger than that."""
     x, y, w, h = card
     p, lh, iw, name_h, stats_h, detail_h, owned_h, ability_h = _card_metrics(w, k)
+    lg = tpx(VEHICLES_LINE_GAP, k)
     ix = x + p
     name = (ix, y + p, iw, name_h)
     top = rect_bottom(name) + 4
@@ -103,13 +113,17 @@ def _card_layout(card, k, ability_lines):
         # ("Name: short effect"). The drawing code reads how many lines it got from the block's height.
         lines = 1
         for candidate, need in ((1 + min(2, ability_lines), ABILITY_PICTURE_MIN_H), (2, ABILITY_PICTURE_MIN_H_2)):
-            if owned[1] - 2 - candidate * lh - 4 - top >= min(need, cap):
+            if owned[1] - 2 - _block(candidate, lh, lg) - 4 - top >= min(need, cap):
                 lines = candidate
                 break
-        ability = (ix, owned[1] - 2 - lines * lh, iw, lines * lh)
+        ability = (ix, owned[1] - 2 - _block(lines, lh, lg), iw, _block(lines, lh, lg))
         room_bottom = ability[1] - 4
     role = None
-    role_h = 2 * lh
+    role_h = _block(2, lh, lg)
+    # `role_lines` (2 or 3) is how many lines the role text needs in the larger font; 3 is used only when the picture
+    # box still keeps its minimum height, else 2 (the drawing code reads the line count from the rect's height).
+    if role_lines > 2 and room_bottom - top - (_block(role_lines, lh, lg) + 4) >= min(CARD_PICTURE_MIN_H, cap):
+        role_h = _block(role_lines, lh, lg)
     # The picture comes first: the role text is only shown when the picture box still keeps CARD_PICTURE_MIN_H pixels
     # (or its cap, if that is smaller; a fixed size, not scaled by k: the sprite is pixel art and does not grow with the
     # text size, but the text rows around it do).
@@ -123,9 +137,9 @@ def _card_layout(card, k, ability_lines):
             "stats": stats}
 
 
-def vehicle_card_layout(card, k=1.0, ability_lines=0):
+def vehicle_card_layout(card, k=1.0, ability_lines=0, role_lines=2):
     """Inside the vehicle preview card (see _card_layout): `ability_lines` (0 = no ability, else the lines of effect text it needs) adds the special-ability block under the picture."""
-    return _card_layout(tuple(card), k, int(ability_lines))
+    return _card_layout(tuple(card), k, int(ability_lines), max(2, min(3, int(role_lines))))
 
 
 @layout_cache(16)
@@ -143,8 +157,9 @@ def vehicles_layout(width, height, rows=VEHICLE_ROWS):
     f = screen_frame(width, height)
     gap, inner, header, panel, k = f["gap"], f["inner"], f["header"], f["panel"], f["k"]
     lh, head_h = tpx(LINE_H, k), tpx(TABLE_HEADER_H, k)
+    lgap = tpx(VEHICLES_LINE_GAP, k)   # config.VEHICLES_LINE_GAP: between the help / status lines
     ix, iw = inner[0], inner[2]
-    status_h = 2 * lh + 2
+    status_h = _block(2, lh, lgap)
     status = (ix, f["button_row"][1] - gap - status_h, iw, status_h)
     y0 = rect_bottom(header)
     cell_h = tpx(24, k)
@@ -161,15 +176,15 @@ def vehicles_layout(width, height, rows=VEHICLE_ROWS):
 
     def room(sub, shape, g):
         """The height left for the table's rows (without its heading) with `sub` subtitle lines, this summary shape and gap `g`."""
-        remaining = (status[1] - gap - (y0 + g) - (sub * lh + g if sub else 0)
+        remaining = (status[1] - gap - (y0 + g) - (_block(sub, lh, lgap) + g if sub else 0)
                      - (stacked_h[shape] + g if shape in stacked_h else 0))
         return remaining - head_h
 
     # Paging: when all the rows cannot be comfortable (comfy_h) at the roomiest arrangement, the table shows one page of
     # as many comfortable rows as fit (at least MIN_PAGE_ROWS), and a pager row under it. Otherwise everything is on one page.
     per_page = rows
-    if room(2, "grid", gap) // max(1, rows) < comfy_h:
-        per_page = clamp((room(2, "grid", gap) - pager_h - gap) // comfy_h, min(MIN_PAGE_ROWS, rows), rows)
+    if room(1, "grid", gap) // max(1, rows) < comfy_h:
+        per_page = clamp((room(1, "grid", gap) - pager_h - gap) // comfy_h, min(MIN_PAGE_ROWS, rows), rows)
     paged = per_page < rows
     pages = -(-rows // per_page) if rows else 1
     shown = per_page   # rows drawn on a page (a short last page leaves the table the same height)
@@ -180,7 +195,7 @@ def vehicles_layout(width, height, rows=VEHICLE_ROWS):
 
     # (subtitle lines, summary shape, gap between the blocks, smallest row height accepted), best first.
     shapes = ("grid", "row") if big else ("grid",)
-    sub_options = [2] + ([1] if big and iw >= tpx(ONE_LINE_SUB_W, k) else []) + [0]
+    sub_options = [1, 0]   # the help text is one line now (the column legend became tooltips on the table headers)
     tiers = []
     for sub in sub_options:
         for need, g in ((comfy_h, gap), (min_h, gap), (min_h, tight)):
@@ -194,8 +209,8 @@ def vehicles_layout(width, height, rows=VEHICLE_ROWS):
     y = y0 + g
     subtitle = summary = None
     if want_sub:
-        subtitle = (ix, y, iw, want_sub * lh)
-        y += want_sub * lh + g
+        subtitle = (ix, y, iw, _block(want_sub, lh, lgap))
+        y += _block(want_sub, lh, lgap) + g
     if shape in stacked_h:
         summary = (ix, y, iw, stacked_h[shape])
         y += stacked_h[shape] + g
@@ -222,7 +237,7 @@ def vehicles_layout(width, height, rows=VEHICLE_ROWS):
         next_page = (pager[0] + table_w - btn_w, pager[1], btn_w, pager_h)
         page_label = (prev_page[0] + btn_w + gap, pager[1], max(1, table_w - 2 * btn_w - 2 * gap), pager_h)
 
-    aw = clamp(int(iw * 0.26), tpx(120, k), tpx(190, k))
+    aw = clamp(int(iw * 0.26), tpx(BUTTON_W_MIN, k), tpx(BUTTON_W_MAX, k))   # wide enough for "ABANDON VEHICLE" in 16 px text
     bw = clamp(int(iw * 0.14), tpx(80, k), tpx(120, k))
     _, right = buttons_in_row(f["button_row"], [], [aw, aw, bw], gap)
 
@@ -255,7 +270,7 @@ def vehicles_buttons(width, height, recover_all=False):
     f = screen_frame(width, height)
     k, gap = f["k"], f["gap"]
     iw = f["inner"][2]
-    aw = clamp(int(iw * 0.26), tpx(120, k), tpx(190, k))
+    aw = clamp(int(iw * 0.26), tpx(BUTTON_W_MIN, k), tpx(BUTTON_W_MAX, k))   # wide enough for "ABANDON VEHICLE" in 16 px text
     bw = clamp(int(iw * 0.14), tpx(80, k), tpx(120, k))
     x, y, w, h = f["button_row"]
 

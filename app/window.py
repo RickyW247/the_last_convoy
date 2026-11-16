@@ -6,7 +6,9 @@ import sys
 
 import pygame
 
-from platform_web import IS_WEB, set_browser_fullscreen, stretch_canvas_to_page, viewport_size
+import settings_store
+from platform_web import (IS_WEB, fullscreen_state, install_leave_guard, set_browser_fullscreen,
+                          stretch_canvas_to_page, viewport_size)
 
 
 MIN_SIZE = (640, 480) # the smallest window
@@ -236,3 +238,70 @@ def set_window_mode(surface, fullscreen):
             window_fullscreen = False
 
     return surface, window_fullscreen
+
+
+def create(width, height):
+    """Start pygame and open the game window; returns its surface. Called once, by main.setup().
+
+    (width, height) is the default windowed size (layout.WIDTH x HEIGHT). On the Windows desktop build it is multiplied by
+    the screen's scale factor (enable_dpi_awareness), so the window is as big on screen as before, just sharp. In the
+    browser the surface starts at the page's size, not the default one."""
+    dpi = enable_dpi_awareness()   # Windows: real pixels instead of an OS-enlarged (blurry) window; 1.0 elsewhere
+    start = (round(width * dpi), round(height * dpi))
+    initialize_windowed_size(*start)
+    if IS_WEB:
+        # In the browser the audio is mixed on the same thread as the game, so a slow frame can starve a small buffer
+        # and crackle. A bigger buffer rides those out (a little more delay on sound effects, which is fine here).
+        pygame.mixer.pre_init(44100, -16, 2, 4096)
+    pygame.init()
+    if IS_WEB:
+        install_leave_guard()   # the "Leave site?" dialog freezes the page: silence the audio while it is open
+    surface = pygame.display.set_mode(start, pygame.RESIZABLE)
+    pygame.display.set_caption("The Last Convoy \u2014 Prototype")
+    return fit_web_viewport(surface)   # browser: start at the page's size, not the default width x height
+
+
+def sync_fullscreen(game, surface, save=True):
+    """Bring the window into the mode the game wants (game.fullscreen: the settings toggle or F11). Call once per frame.
+
+    Returns (surface, changed). changed is True when the window mode was switched, so the caller can reset the mouse
+    cursor (app.cursor.reset_cursor): the new window starts with the default one. game.fullscreen is set back to the
+    real mode afterwards (it stays as it was if the switch failed), and the result is saved to the settings file unless
+    save is False (the start-up call: the saved setting is what was just applied)."""
+    if game.fullscreen == window_fullscreen:
+        return surface, False
+    surface, _ = set_window_mode(surface, game.fullscreen)
+    game.fullscreen = window_fullscreen
+    if save:
+        settings_store.set_fullscreen(window_fullscreen)
+    return surface, True
+
+
+def sync_web(game, surface):
+    """Browser only, once per frame: follow the page's size (no grey bars) and the browser's own fullscreen state (F11 /
+    the FULLSCREEN setting / ESC), which wins over the game's setting. Returns the surface to draw on. No-op on the desktop."""
+    if not IS_WEB:
+        return surface
+    surface = fit_web_viewport(surface)
+    real = fullscreen_state()
+    if real is not None and real != window_fullscreen:
+        set_fullscreen_flag(real)
+        game.fullscreen = real
+    return surface
+
+
+def set_fullscreen_flag(value):
+    """Record the mode the window is really in, without switching it (the browser changed it by itself)."""
+    global window_fullscreen
+    window_fullscreen = value
+
+
+def handle_resize(event, surface):
+    """A VIDEORESIZE event: returns the surface to draw on, and the caller recalculates its layout from it.
+
+    In fullscreen the desktop-sized window stays as it is (set_mode would end fullscreen); only the surface pygame now
+    reports is picked up, so drawing and window size can never disagree. Otherwise the window is resized, never below
+    MIN_SIZE."""
+    if window_fullscreen:
+        return pygame.display.get_surface() or surface
+    return pygame.display.set_mode((max(MIN_SIZE[0], event.w), max(MIN_SIZE[1], event.h)), pygame.RESIZABLE)

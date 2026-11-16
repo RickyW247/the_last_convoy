@@ -44,10 +44,10 @@ class SurvivorManager:
 
         return new_survivors
 
-    def add_family(self, size):
-        """Add a family group sharing one surname."""
+    def add_family(self, size, child_chance=None):
+        """Add a family group sharing one surname (child_chance: the chance each extra member is a child; None: the default)."""
 
-        family = generate_family(size)
+        family = generate_family(size) if child_chance is None else generate_family(size, child_chance)
         self.survivors.extend(family)
 
         return family

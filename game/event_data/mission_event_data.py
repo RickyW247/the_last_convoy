@@ -18,6 +18,53 @@ ice_cream_van, travelling_circus, presidential_escort.
 MISSION_EVENTS = [
     # ---- Clear the Road -------------------------------------------------------------------------------
     {
+        "id": "machinery_yard",
+        "trigger": "mission",
+        "weight": 0,
+        "title": "The Machinery Yard",
+        "description": "A contractor's yard stands just off the road, its gate chained and its machines lined up in the dust. "
+                       "A watchman with a shotgun says two of them still run, and that for enough scrap he will sign one "
+                       "over. Further west the road is said to be blocked by wreckage nothing else you own could shift.",
+        "choices": [
+            {
+                "label": "Buy the excavator (20 scraps)",
+                "payment": True,
+                "requires": {"vehicle_slot": True, "vehicle_absent": "Excavator"},
+                "outcome": "The watchman takes the scrap and hands over the keys. The excavator coughs, belches smoke and "
+                           "trundles out behind the convoy. It should make short work of the road ahead.",
+                "effects": [
+                    {"type": "resource", "resource": "scrap", "amount": -20},
+                    {"type": "vehicle_gain", "vehicle": "Excavator", "health": 0.7},
+                    {"type": "horde_gap", "amount": -4},
+                ],
+            },
+            {
+                "label": "Buy the bulldozer (18 scraps)",
+                "payment": True,
+                "requires": {"vehicle_slot": True, "vehicle_absent": "Bulldozer"},
+                "outcome": "A deal is struck over the hood of the bulldozer. Its blade is dented but sound, and it falls in "
+                           "behind the convoy at a crawl. It should push most wreckage out of the way.",
+                "effects": [
+                    {"type": "resource", "resource": "scrap", "amount": -18},
+                    {"type": "vehicle_gain", "vehicle": "Bulldozer", "health": 0.7},
+                    {"type": "horde_gap", "amount": -4},
+                ],
+            },
+            {
+                "label": "Move on without a machine",
+                "outcome": "You leave the yard to the watchman. Whatever blocks the road ahead, the convoy will have to "
+                           "deal with it the hard way.",
+                "effects": [{"type": "horde_gap", "amount": -2}],
+            },
+            {
+                "label": "Not now",
+                "declines_mission": True,
+                "outcome": "You tell the watchman you may be back. The machines are not going anywhere.",
+                "effects": [{"type": "horde_gap", "amount": -2}],
+            },
+        ],
+    },
+    {
         "id": "heavy_machinery",
         "trigger": "mission",
         "weight": 0,
@@ -28,6 +75,7 @@ MISSION_EVENTS = [
         "choices": [
             {
                 "label": "Clear it by hand and winch (risky)",
+                "obstacle": "wreckage",
                 "success_chance": 0.35,
                 "chance_bonus": [
                     {"requires": {"vehicle": "Excavator"}, "amount": 0.35},
@@ -52,7 +100,8 @@ MISSION_EVENTS = [
                 ],
             },
             {
-                "label": "Burn a lane with cutting torches (5 scrap, 3 fuel)",
+                "label": "Burn a lane with cutting torches (5 scraps, 3 fuel)",
+                "obstacle": "wreckage",
                 "payment": True,
                 "success_chance": 0.60,
                 "chance_bonus": [
@@ -303,8 +352,8 @@ MISSION_EVENTS = [
         "trigger": "mission",
         "weight": 0,
         "title": "The Garage",
-        "description": "Behind a steel door, an armoured limousine with flags on its bonnet. Its driver died at the wheel "
-                       "weeks ago. The back seat is empty, but the glove box holds sealed orders.",
+        "description": "Behind a steel door, an armoured limousine with flags on its bonnet. Its driver lays motionless "
+                       "at the wheel since weeks ago. The back seat is empty, but the glove box holds sealed orders.",
         "choices": [
             {
                 "label": "Take the limousine",
@@ -329,14 +378,19 @@ MISSION_EVENTS = [
         "weight": 0,
         "title": "Presidential Protection",
         "description": "A figure in a long coat steps into the limousine at the roadside, flanked by two exhausted guards. "
-                       "They say the convoy's route is the only one still open. Everything depends on you getting them to the coast.",
+                       "It is President Donald Trump. They say the convoy's route is the only one still open. Everything "
+                       "depends on getting him to the coast and onto the last ship alive: if he leaves the convoy or "
+                       "misses the boat, the mission is lost.",
         "choices": [
             {
-                "label": "Escort them under heavy guard",
+                "label": "Escort the President under heavy guard",
                 "payment": True,
-                "requires": {"vehicle": "Presidential Limo", "free_seats_at_least": 2},
-                "outcome": "The guards take the rear and the convoy tightens up. You deliver them safely and are well rewarded.",
+                "requires": {"vehicle": "Presidential Limo", "free_seats_at_least": 3},   # the President and two guards
+                "ignores_distrust": True,   # the President always boards, even for Criminal (Untrusted Reputation)
+                "outcome": "President Donald Trump takes his seat and the guards take the rear. The convoy tightens up around "
+                           "the limousine. Get him to the ship alive.",
                 "effects": [
+                    {"type": "special_survivor", "key": "donald_trump"},   # first: he boards before anyone else
                     {"type": "resource", "resource": "fuel", "amount": -5},
                     {"type": "survivors", "amount": 2},
                     {"type": "resource", "resource": "scrap", "amount": 10},
@@ -345,9 +399,12 @@ MISSION_EVENTS = [
             },
             {
                 "label": "Run a decoy and take the limousine through",
-                "requires": {"vehicle": "Presidential Limo"},
-                "outcome": "A decoy draws the horde off. The limo slips through with the VIP aboard. It costs the convoy dearly.",
+                "requires": {"vehicle": "Presidential Limo", "free_seats_at_least": 1},   # the President
+                "ignores_distrust": True,
+                "outcome": "A decoy draws the horde off. The limo slips through with President Donald Trump aboard. It costs "
+                           "the convoy dearly, and he must still reach the ship alive.",
                 "effects": [
+                    {"type": "special_survivor", "key": "donald_trump"},
                     {"type": "vehicle_damage_pct", "amount": 8, "defense": True},
                     {"type": "resource", "resource": "food", "amount": 8},
                     {"type": "resource", "resource": "water", "amount": 8},
@@ -373,7 +430,7 @@ MISSION_EVENTS = [
                        "A quartermaster says it can run again for the right price and the right driver.",
         "choices": [
             {
-                "label": "Pay 15 scrap to recover the tank",
+                "label": "Pay 15 scraps to recover the tank",
                 "payment": True,
                 "requires": {"vehicle_slot": True},
                 "outcome": "Mechanics work through the night. By dawn the tank shudders to life and falls in behind the convoy.",

@@ -1,4 +1,4 @@
-"""Rare events where a special survivor from a fictional series joins the convoy (merged into EVENTS by event_data.py).
+"""Rare events where a special survivor from a fictional series joins the convoy (merged into EVENTS by the event_data package (__init__.py)).
 
 Dedicated events for the main / best-known characters of each series in survivor_data.SPECIAL_SERIES, each built on that
 series' plot; the lesser-known characters travel together with a better-known one or with each other (one shared event
@@ -19,7 +19,7 @@ each, so nobody turns up alone and unexplained); the people who join are the spe
 """
 
 from config import SPECIAL_EVENTS_GROUP
-from .survivor_data import SPECIAL_SURVIVORS
+from ..survivor_data import SPECIAL_SURVIVORS
 
 SPECIAL_WEIGHT = 0.2
 
@@ -55,7 +55,7 @@ def _paid(effects):
     return any(e.get("type") == "resource" and e.get("amount", 0) < 0 for e in effects)
 
 
-def _standard(event_id, title, description, keys, join, reward, leave, emergency=False, also_absent=()):
+def _standard(event_id, title, description, keys, join, reward, leave, also_absent=()):
     """One special survivor event of the usual shape: join / take a reward without them / drive on.
 
     keys: the special survivors the join choice brings (one seat each, so the event needs that many free seats).
@@ -76,8 +76,6 @@ def _standard(event_id, title, description, keys, join, reward, leave, emergency
             {"label": leave[0], "outcome": leave[1], "effects": []},
         ],
     }
-    if emergency:
-        event["emergency"] = True
     for choice in event["choices"][:2]:
         if _paid(choice["effects"]):
             choice["payment"] = True
@@ -88,7 +86,6 @@ SPECIAL_EVENTS = [
     {
         "id": "special_walking_dead",
         "weight": SPECIAL_WEIGHT,
-        "emergency": True,
         "requires": {"free_seats_at_least": 1, "special_absent": ["rick_grimes"]},
         "title": "The Deputy Who Slept Through It",
         "description": "A sheriff's deputy in a hospital gown and borrowed boots staggers out of a gutted county hospital, revolver in hand. A chained door behind him is scrawled with a warning not to open it. He woke from a coma this morning and wants to know where everyone went.",
@@ -109,7 +106,6 @@ SPECIAL_EVENTS = [
     {
         "id": "special_telltale_lee",
         "weight": SPECIAL_WEIGHT,
-        "emergency": True,
         "requires": {"free_seats_at_least": 2, "special_absent": ["lee_everett", "clementine"]},
         "title": "The Girl in the Treehouse",
         "description": "A police cruiser lies wrecked against a tree at the edge of a quiet suburban street, its back door hanging open. A man in handcuffs is limping up the driveway of the nearest house, rubbing his wrists, when a walkie-talkie crackles somewhere in the garden. In a treehouse behind the house an eight-year-old girl in a cap shouts down that her parents are away in Savannah and she is not supposed to talk to strangers.",
@@ -129,7 +125,6 @@ SPECIAL_EVENTS = [
     {
         "id": "special_last_of_us",
         "weight": SPECIAL_WEIGHT,
-        "emergency": True,
         "requires": {"free_seats_at_least": 2, "special_absent": ["joel_miller", "ellie_williams"]},
         "title": "The Cargo",
         "description": "A hard-faced smuggler and a fourteen-year-old girl are walking west along the highway. She has a bite scar that never turned her. He says a militia called the Fireflies is waiting at the end of the road, and that he is bad at lying.",
@@ -224,7 +219,6 @@ SPECIAL_EVENTS = [
     {
         "id": "special_world_war_z",
         "weight": SPECIAL_WEIGHT,
-        "emergency": True,
         "requires": {"special_absent": ["gerry_lane", "karin_lane", "rachel_lane", "constance_lane"]},
         "title": "Gridlock",
         "description": "A family car sits in a gridlocked highway as sirens wail and the first crowds run between the cars. A man is pointing at a map on the dashboard while his wife and two daughters wait in the back. He is a former UN investigator named Gerry Lane, and he thinks he knows where the plague started.",
@@ -280,7 +274,6 @@ SPECIAL_EVENTS = [
     {
         "id": "special_i_am_legend",
         "weight": SPECIAL_WEIGHT,
-        "emergency": True,
         "requires": {"special_absent": ["robert_neville", "anna_legend", "ethan_legend"]},
         "title": "Noon Broadcast",
         "description": "Every day at noon an AM radio carries the same message: a man's voice, calm and tired, asking anyone alive to come to the pier. The signal leads to a barricaded house and an army scientist with a dog, hunting for a cure. The cellar door is bolted from the inside.",
@@ -381,7 +374,6 @@ SPECIAL_EVENTS += [
     {
         "id": "special_telltale_kenny",
         "weight": SPECIAL_WEIGHT,
-        "emergency": True,
         "requires": {"special_absent": ["kenny_russell", "katjaa_russell", "duck_russell"]},
         "title": "Down by the Docks",
         "description": "A man in a ball cap is trying to restart a stalled wagon outside a boarded-up bait shop. His wife, a vet's assistant, is bandaging a hurt dog on the hood, and their ten-year-old son is watching the road. He says they were headed for a boat, and that he will do anything for his family.",
@@ -421,8 +413,7 @@ SPECIAL_EVENTS += [
               ("Take them both aboard", "Leon Kennedy accepts with weary relief. Ashley Graham, whose father is more important than he lets on, keeps a hand on his sleeve until she is sure the doors are shut.", _res(food=-2, water=-1)),
               ("Trade scrap for his intel on the road", "He knows which roads are blocked and where the others are going. You pay for it with scrap.",
                _res(scrap=-2) + [_horde(10)]),
-              ("Wish them luck", "The girl looks back over her shoulder until the convoy is out of sight."),
-              emergency=True),
+              ("Wish them luck", "The girl looks back over her shoulder until the convoy is out of sight.")),
     _standard("special_re_jill_carlos", "The Last Escape",
               "A woman with a handgun and a set of lockpicks and a mercenary in a bulletproof vest are backing out of a city street, trading shots with something that will not stay down. They shout that a train yard lies to the east and that the city is coming down at dawn.",
               ["jill_valentine", "carlos_oliveira"],
@@ -469,7 +460,7 @@ SPECIAL_EVENTS += [
               ("Trade food for his scavenged parts", "Chuck reluctantly hands over some of the scrap he has collected, but keeps every blister pack for Katey.",
                _res(food=-1, scrap=2)),
               ("Drive on", "Chuck holds Katey closer and watches the convoy disappear down the road."),
-              emergency=True, also_absent=["annie_greene"]),
+              also_absent=["annie_greene"]),
     _standard("special_dead_rising_3", "The Road Out",
               "A young mechanic stands beside a battered vehicle, arguing with a woman covered in grease and blood. An older man watches the road with a shotgun, while a teenage girl waits nearby. They look exhausted and could use a way out.",
               ["nick_ramos", "rhonda_kreske", "dick_baker", "annie_greene"],
@@ -512,8 +503,7 @@ SPECIAL_EVENTS += [
               ("Take all three aboard", "Perry Kelvin and Nora Greene agree to come before they can think better of it, jumpy and checking behind them. Colonel Grigio takes the offer as an order, sits very straight and does not intend to start trusting strangers.", _res(food=-3)),
               ("Trade for what is in their bag", "Mostly it is junk, but there is some good scrap and a tin of fruit.",
                _res(food=-1, scrap=3)),
-              ("Drive on", "They are still arguing when the wall is gone."),
-              emergency=True),
+              ("Drive on", "They are still arguing when the wall is gone.")),
     _standard("special_warm_bodies_marcus", "The Loosened Tie",
               "A man in a rumpled office shirt and a loosened tie shuffles down the road in a straight line, trying to say something that comes out half a word at a time. He is not as slow as he looks, and he is clearly holding on to something.",
               ["marcus_corddry"],
@@ -527,7 +517,7 @@ SPECIAL_EVENTS += [
 def uncovered_special_survivors():
     """Keys of survivor_data.SPECIAL_SURVIVORS that no special event can bring aboard (empty: everyone has a chance).
 
-    The two real-life entries are deliberately without a scripted event (see the note in event_data.py), so they are
+    The two real-life entries are deliberately without a scripted event (see the note in event_data/__init__.py), so they are
     the only ones expected here until one is written.
     """
     covered = set()

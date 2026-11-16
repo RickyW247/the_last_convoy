@@ -1,6 +1,8 @@
 """Layouts of the popups: the event / result / ending popup, the SCAVENGE site picker and the "are you sure?"
 confirmation popup (no pygame).
 """
+from config import ABANDON_LINE_GAP, CONFIRM_LINE_GAP, END_LINE_GAP, EVENT_LINE_GAP, SITES_LINE_GAP
+
 from .convoy import calculate_layout
 from .geometry import LINE_H, LIST_HEAD_GAP, clamp, inset, layout_cache, rect_bottom, tpx
 
@@ -9,12 +11,13 @@ END_STAT_ROWS = 8                          # rows of the ending popup's journey 
 
 
 @layout_cache(32)
-def popup_layout(width, height, kind, count=1):
+def popup_layout(width, height, kind, count=1, extra=0):
     """The popup panel, centred in the window and sized from it, with its parts.
 
     kind "event":  title, body (description), hint, and `count` full-width choice buttons stacked at the bottom;
     kind "result": title, body (what you chose, the outcome, the result list) and one OK button;
-    kind "end":    title, reason, "YOUR JOURNEY" heading, `count` stat rows, three buttons and a hint line.
+    kind "end":    title, reason, (`extra` lines of "ACHIEVEMENT COMPLETED: ..." when the run earned any), "YOUR JOURNEY"
+                   heading (with the small HISTORY and ACHIEVEMENTS buttons at its right), `count` stat rows, PLAY AGAIN / TITLE SCREEN and a hint line. `extra` only moves the parts above the buttons.
     """
     base = calculate_layout(width, height)
     w, h, margin, gap, k = base["width"], base["height"], base["margin"], base["gap"], base["k"]
@@ -34,13 +37,14 @@ def popup_layout(width, height, kind, count=1):
     btn_gap = min(gap, 10)
     btn_h = clamp(int(ih * 0.10), tpx(30, k), tpx(56, k))
     out = {"size": (w, h), "k": k, "panel": panel, "inner": inner, "title": title, "hint": None, "reason": None,
-           "journey": None, "stats": None, "row_h": 0, "rows": 0}
+           "journey": None, "stats": None, "achievements": None, "row_h": 0, "rows": 0}
     leaves = [("title", title)]
 
     if kind == "event":
         count = max(1, int(count))
+        btn_h = clamp(int(ih * 0.13), tpx(30, k), tpx(68, k))   # taller options: long ones wrap onto two lines
         while btn_h > tpx(26, k) and (iy + ih - (count * btn_h + (count - 1) * btn_gap) - gap - lh - gap
-                                      - body_top) < 4 * lh:
+                                      - body_top) < 4 * (lh + tpx(EVENT_LINE_GAP, k)):
             btn_h -= 2
         by = iy + ih - (count * btn_h + (count - 1) * btn_gap)
         buttons = tuple((ix, by + i * (btn_h + btn_gap), iw, btn_h) for i in range(count))
@@ -57,23 +61,40 @@ def popup_layout(width, height, kind, count=1):
         rows = max(1, int(count))
         hint = (ix, iy + ih - lh, iw, lh)
         bw = clamp(int(iw * 0.28), tpx(130, k), tpx(200, k))
-        bw = min(bw, (iw - 2 * gap) // 3)
-        bx = ix + (iw - (3 * bw + 2 * gap)) // 2
+        bw = min(bw, (iw - gap) // 2)
+        bx = ix + (iw - (2 * bw + gap)) // 2
         by = hint[1] - 6 - btn_h
-        buttons = tuple((bx + i * (bw + gap), by, bw, btn_h) for i in range(3))   # PLAY AGAIN, HISTORY, TITLE SCREEN
+        play, title_btn = (bx, by, bw, btn_h), (bx + bw + gap, by, bw, btn_h)   # PLAY AGAIN, TITLE SCREEN (HISTORY and ACHIEVEMENTS sit on the "YOUR JOURNEY" row)
+        small_w = clamp(int(iw * 0.25), tpx(120, k), tpx(240, k))   # wide enough for "ACHIEVEMENTS" in the same font as HISTORY (a narrower button picks the tiny font)
+        small_h, small_gap = tpx(26, k), min(gap, 8)
         body = (ix, body_top, iw, max(0, by - gap - body_top))
-        journey_h = lh + 2
+        journey_h = max(lh + 2, small_h)   # the heading row also holds the two small buttons
+        notes = max(0, int(extra))
         row_h, stats_h, reason_h = tpx(20, k), rows * tpx(20, k), 0
         for row_h in [tpx(v, k) for v in (36, 32, 28, 24, 20)]:
             stats_h = rows * row_h
             reason_h = body[3] - journey_h - LIST_HEAD_GAP - stats_h - gap
-            if reason_h >= 3 * lh + 2:
+            if reason_h >= 3 * (lh + tpx(END_LINE_GAP, k)) + 2:
                 break
-        reason = (ix, body[1], iw, max(0, reason_h))
-        journey = (ix, rect_bottom(reason) + gap, iw, journey_h)
-        stats = (ix, rect_bottom(journey) + LIST_HEAD_GAP, iw, stats_h)
+        # Anchored at the bottom of the body, so the stats, the HISTORY / ACHIEVEMENTS buttons and the rows above them stay
+        # where they are whether or not the run earned achievements (make_end_buttons builds the layout without `extra`).
+        stats_top = body[1] + body[3] - stats_h
+        journey_y = stats_top - LIST_HEAD_GAP - journey_h
+        stats = (ix, stats_top, iw, stats_h)
+        achievements_btn = (ix + iw - small_w, journey_y, small_w, journey_h)   # right-aligned, level with the heading
+        history_btn = (achievements_btn[0] - small_gap - small_w, journey_y, small_w, journey_h)
+        journey = (ix, journey_y, max(1, history_btn[0] - small_gap - ix), journey_h)   # the heading's own part of the row
+        buttons = (play, history_btn, achievements_btn, title_btn)   # PLAY AGAIN, HISTORY, ACHIEVEMENTS, TITLE SCREEN
+        reason_bottom = journey_y - gap
+        news = None
+        if notes:   # the achievement lines sit between the reason and the journey row; the reason gives up that room
+            news = (ix, reason_bottom - notes * (lh + 2), iw, notes * (lh + 2))
+            reason_bottom = news[1] - gap
+        reason = (ix, body[1], iw, max(0, reason_bottom - body[1]))
         leaves += [("reason", reason), ("journey", journey), ("stats", stats), ("hint", hint)]
-        out.update(hint=hint, reason=reason, journey=journey, stats=stats, row_h=row_h, rows=rows)
+        if news:
+            leaves.append(("achievements", news))
+        out.update(hint=hint, reason=reason, journey=journey, stats=stats, achievements=news, row_h=row_h, rows=rows)
     leaves += [(f"button{i}", b) for i, b in enumerate(buttons)]
     out.update(body=body, buttons=buttons, leaves=leaves,
                inside=[("panel", panel, (0, 0, w, h)), ("inner", inner, panel)], groups=[])
@@ -95,9 +116,10 @@ def site_popup_layout(width, height, count):
     pw = min(w - 2 * margin, clamp(int(w * 0.55), 440, 820))
     pad = clamp(pw // 32, 12, 20)
     title_h, cancel_h, hint_h, row_gap = tpx(28, k), tpx(32, k), tpx(LINE_H, k), 6
+    sgap = tpx(SITES_LINE_GAP, k)   # a site's description lines are spaced by config.SITES_LINE_GAP: its row is taller by that
     fixed = 2 * pad + title_h + 3 * gap + cancel_h + hint_h
     room = h - 2 * margin - fixed
-    row_h = clamp((room - (count - 1) * row_gap) // count, tpx(SITE_ROW_MIN_H, k), tpx(SITE_ROW_MAX_H, k))
+    row_h = clamp((room - (count - 1) * row_gap) // count, tpx(SITE_ROW_MIN_H, k) + sgap, tpx(SITE_ROW_MAX_H, k) + sgap)
     ph = min(h - 2 * margin, fixed + count * row_h + (count - 1) * row_gap)
     panel = ((w - pw) // 2, (h - ph) // 2, pw, ph)
     inner = inset(panel, pad)
@@ -142,7 +164,8 @@ def confirm_popup_layout(width, height, body_lines=CONFIRM_BODY_LINES):
     pad = clamp(pw // 28, 12, 20)
     title_h, btn_h = tpx(32, k), tpx(40, k)
     fixed = 2 * pad + title_h + btn_h + lh + 4 * gap
-    body_h = max(lh, min(max(1, int(body_lines)) * lh, h - 2 * margin - fixed))
+    line = lh + tpx(CONFIRM_LINE_GAP, k)   # a message line plus config.CONFIRM_LINE_GAP
+    body_h = max(lh, min(max(1, int(body_lines)) * line, h - 2 * margin - fixed))
     ph = min(h - 2 * margin, fixed + body_h)
     panel = ((w - pw) // 2, (h - ph) // 2, pw, ph)
     inner = inset(panel, pad)
@@ -176,7 +199,7 @@ def abandon_popup_layout(width, height, count):
     lh = tpx(LINE_H, k)
     pw = min(w - 2 * margin, clamp(int(w * 0.60), 460, 880))
     pad = clamp(pw // 32, 12, 20)
-    title_h, confirm_h, hint_h, message_h, row_gap = tpx(28, k), tpx(32, k), lh, 2 * lh, 4
+    title_h, confirm_h, hint_h, message_h, row_gap = tpx(28, k), tpx(32, k), lh, 2 * lh + tpx(ABANDON_LINE_GAP, k), 4
     fixed = 2 * pad + title_h + message_h + confirm_h + hint_h + 4 * gap
     room = h - 2 * margin - fixed
     row_h = clamp((room - (count - 1) * row_gap) // count, tpx(ABANDON_ROW_MIN_H, k), tpx(ABANDON_ROW_MAX_H, k))

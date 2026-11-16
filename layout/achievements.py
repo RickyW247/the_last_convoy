@@ -1,10 +1,11 @@
 """Layout of the achievements screen: header, a subtitle row, a list panel of achievement cards (as many per page as
-fit) with a "PAGE x/y" footer, RESET (left) and PREVIOUS / NEXT / BACK (right) (no pygame). Built like the missions screen (layout/lists.py)."""
+fit) with a "PAGE x/y" footer, RESET (left) and PREVIOUS / NEXT / BACK (right), OPEN / COMPLETED filter buttons in the header (no pygame). Built like the missions screen (layout/lists.py)."""
 from .frame import screen_frame
 from .geometry import LINE_H, LIST_HEAD_GAP, buttons_in_row, clamp, layout_cache, rect_bottom, tpx
 from .lists import _list_panel
 
-ACH_CARD_MIN_H, ACH_CARD_MAX_H = 84, 112   # the pitch (card height + gap) of the achievement cards, for the default text
+ACH_ROW_H = 20                             # the subtitle and the reward / earned row (16 px pixel text needs more than LINE_H)
+ACH_CARD_MIN_H, ACH_CARD_MAX_H = 90, 112   # the pitch (card height + gap) of the achievement cards, for the default text
 ACH_CARD_GAP = 6
 
 
@@ -13,7 +14,7 @@ def achievement_card_layout(card, k=1.0):
     """Inside one card: name and status on the top row, the description under them, then the reward (left) and the
     date it was earned (right) on the bottom row."""
     x, y, w, h = card
-    p, row_h, lh = tpx(8, k), tpx(22, k), tpx(LINE_H, k)
+    p, row_h, lh = tpx(8, k), tpx(22, k), tpx(ACH_ROW_H, k)
     status_w = tpx(112 if w >= 330 else 92, k)
     title = (x + p, y + p, max(1, w - 2 * p - status_w - 8), row_h)
     status = (x + w - p - status_w, y + p, status_w, row_h)
@@ -33,7 +34,10 @@ def achievements_layout(width, height):
     code, buttons.py and paging.py all use, so the page numbers always match what is on screen)."""
     f = screen_frame(width, height)
     gap, inner, header, panel, k = f["gap"], f["inner"], f["header"], f["panel"], f["k"]
-    lh = tpx(LINE_H, k)
+    lh = tpx(ACH_ROW_H, k)
+    fw = clamp(int(inner[2] * 0.17), tpx(90, k), tpx(150, k))
+    _, filters = buttons_in_row(header, [], [fw, fw], gap)   # OPEN / COMPLETED at the right end of the header, like the missions screen
+    title = (header[0], header[1], max(1, filters[0][0] - gap - header[0]), header[3])
     subtitle = (inner[0], rect_bottom(header) + 2, inner[2], lh)
     top = rect_bottom(subtitle) + gap
     list_rect, content, footer = _list_panel(inner, top, f["button_row"][1] - gap, k)
@@ -53,7 +57,7 @@ def achievements_layout(width, height):
     left, right = buttons_in_row(f["button_row"], [rw], [pw, pw, bw], gap)   # RESET sits at the left end
 
     names = ("title", "status", "description", "reward", "earned")
-    leaves = [("header", header), ("subtitle", subtitle), ("list", list_rect),
+    leaves = [("title", title), ("open", filters[0]), ("completed", filters[1]), ("subtitle", subtitle), ("list", list_rect),
               ("reset", left[0]), ("prev", right[0]), ("next", right[1]), ("back", right[2])]
     inside = [(f"card{i}", c, list_rect) for i, c in enumerate(cards)] + [("footer", footer, list_rect)]
     for i, (card, parts) in enumerate(zip(cards, card_parts)):
@@ -61,7 +65,8 @@ def achievements_layout(width, height):
     groups = [("list parts", [(f"card{i}", c) for i, c in enumerate(cards)] + [("footer", footer)])]
     groups += [(f"card{i} parts", [(name, parts[name]) for name in names]) for i, parts in enumerate(card_parts)]
     return {
-        "size": f["size"], "k": k, "hud": f["hud"], "panel": panel, "header": header, "subtitle": subtitle,
+        "size": f["size"], "k": k, "hud": f["hud"], "panel": panel, "header": header, "title": title, "open": filters[0],
+        "completed": filters[1], "subtitle": subtitle,
         "list": list_rect, "cards": cards, "card_parts": card_parts, "per_page": per_page, "footer": footer,
         "reset": left[0], "prev": right[0], "next": right[1], "back": right[2],
         "leaves": leaves, "inside": inside, "groups": groups,

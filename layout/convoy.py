@@ -14,6 +14,18 @@ WIDTH, HEIGHT, FPS = 1000, 680, 60
 # default text; calculate_layout multiplies it by k.
 COMPACT_LOWER_MIN_H = 172
 
+# The wide layout needs a window at least this wide AND at least this much wider than tall. A squarer window (for example
+# about 1500 x 1040) gets the compact layout instead, because the wide one leaves the lower row too tall to fill well.
+WIDE_MIN_WIDTH = 1350
+WIDE_MIN_ASPECT = 1.55
+
+# Wide layout: the CURRENT STOP info panel is the left column under the HUD, as wide as the HUD's identity block (its
+# title, location and day), so it ends just before the HUD's stat bars. This is that width as a share of the space between
+# the margins; raise it if the panel ends too early, lower it if it runs under the stat bars.
+INFO_HUD_SHARE = 0.245
+# Wide layout, action buttons: two rows of (header, three buttons), see "action_grid" in calculate_layout.
+ACTION_GRID_COLS = 4
+
 # Legacy minimap coordinates, no longer used by any screen (kept so that old imports keep working).
 MINI_CARD = (556, 520, 412, 128)
 MINI_SCALE = 0.36
@@ -53,59 +65,59 @@ def calculate_layout(width, height):
     bottom = height - margin
 
     # Wide mode requires enough horizontal space and a useful centre panel.
-    wide = width >= 1350 and width / height >= 1.45
+    wide = width >= WIDE_MIN_WIDTH and width / height >= WIDE_MIN_ASPECT
 
     if wide:
-        sidebar_w = max(205, min(250, int(width * 0.18)))
-        available = width - 2 * margin - 2 * gap - sidebar_w
-        sidebar = (
-            margin,
-            content_top,
-            sidebar_w,
-            bottom - content_top,
-        )
+        # Left column: the info panel. Right of it the scene, out to the right margin. Below both: on the left the
+        # events bar with the actions under it (two rows of header + three buttons), on the right the 16:9 minimap.
+        inner_w = width - 2 * margin
+        pad = 10
+        cell_gap = tpx(10, k)
+        row_min, row_max = tpx(30, k), tpx(72, k)
+        events_min = max(40, tpx(60, k))
+        lower_min = events_min + gap + 2 * row_min + cell_gap + 2 * pad
 
-        # An optional information panel is only added when it can be useful.
-        info_w = 0
-        if available >= 1120:
-            info_w = min(290, int(available * 0.25))
+        info_w = int(min(max(inner_w * INFO_HUD_SHARE, 240), inner_w * 0.35))
+        scene_x = margin + info_w + gap
+        scene_w = max(200, width - margin - scene_x)
+        scene_h = max(90, min(scene_w * 0.30, height * 0.50))
+        scene_h = int(min(scene_h, bottom - content_top - gap - lower_min))
+        scene_h = max(60, scene_h)
 
-        centre_w = available - info_w - (gap if info_w else 0)
-        scene_h = max(90, min(centre_w * 0.30, height * 0.50))
-        scene_h = min(scene_h, bottom - content_top - gap - 90)
+        scene = (scene_x, content_top, scene_w, scene_h)
+        info = (margin, content_top, info_w, scene_h)
 
-        scene = (
-            sidebar[0] + sidebar_w + gap,
-            content_top,
-            max(200, centre_w),
-            max(60, int(scene_h)),
-        )
-
-        lower_y = scene[1] + scene[3] + gap
+        lower_y = content_top + scene_h + gap
         lower_h = max(60, bottom - lower_y)
 
-        # Split the lower centre row evenly, keeping the minimap 16:9.
-        event_w = max(100, int((centre_w - gap) * 0.5))
-        mini_w = max(100, centre_w - gap - event_w)
-        mini_h = min(lower_h, mini_w * 9 / 16)
-        mini_h = max(1, int(mini_h))
+        # The minimap keeps 16:9 and is as tall as the whole lower row, unless that would make it too wide. The events bar
+        # and the actions panel together are exactly as tall as the minimap, so the bottom of the actions panel always
+        # lines up with the bottom of the minimap.
+        mini_w = max(100, min(int(lower_h * 16 / 9), int(inner_w * 0.42)))
+        mini_h = max(1, min(lower_h, int(mini_w * 9 / 16)))
+        mini_x = width - margin - mini_w
+        minimap = (mini_x, lower_y, mini_w, mini_h)
 
-        events = (scene[0], lower_y, event_w, lower_h)
-        minimap = (
-            scene[0] + event_w + gap,
-            lower_y,
-            mini_w,
-            mini_h,
-        )
+        left_w = max(200, mini_x - gap - margin)
 
-        info = None
-        if info_w:
-            info = (
-                scene[0] + centre_w + gap,
-                content_top,
-                info_w,
-                bottom - content_top,
-            )
+        # The events bar is the smaller part (about 30% of the row, never under events_min); the actions panel gets the
+        # rest, and its two rows of buttons grow to fill it (up to row_max).
+        events_h = max(events_min, int(mini_h * 0.30))
+        events_h = min(events_h, max(40, mini_h - gap - (2 * row_min + cell_gap + 2 * pad)))
+        actions_h = max(1, mini_h - gap - events_h)
+        row_h = max(row_min, min(row_max, (actions_h - 2 * pad - cell_gap) // 2))
+        events = (margin, lower_y, left_w, events_h)
+        actions_y = lower_y + events_h + gap
+        sidebar = (margin, actions_y, left_w, actions_h)   # the panel behind the action rows; its bottom is the minimap's
+
+        cell_w = max(1, (left_w - 2 * pad - (ACTION_GRID_COLS - 1) * cell_gap) // ACTION_GRID_COLS)
+        grid_h = 2 * row_h + cell_gap
+        grid_y = actions_y + max(0, (sidebar[3] - grid_h) // 2)
+        action_grid = tuple(
+            tuple((margin + pad + col * (cell_w + cell_gap), grid_y + row * (row_h + cell_gap), cell_w, row_h)
+                  for col in range(ACTION_GRID_COLS))
+            for row in range(2)
+        )   # action_grid[row][0] is the row's header, [1:] its three buttons
 
         menu = (width - margin - tpx(74, k), top + tpx(8, k), tpx(62, k), tpx(30, k))
         hud = (margin, top, width - 2 * margin, hud_h)
@@ -125,6 +137,7 @@ def calculate_layout(width, height):
             "minimap": minimap,
             "info": info,
             "actions": sidebar,
+            "action_grid": action_grid,
         }
 
     # Compact layout: convoy, horizontal event strip, then actions + minimap.

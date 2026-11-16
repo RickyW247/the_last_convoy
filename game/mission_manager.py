@@ -7,11 +7,13 @@ state["data"]["objectives"] and state["progress"] shows the stage in progress wi
 state["stage"] is the index of that stage (savegame.py must keep it, next to "status" and "progress").
 """
 
+from .history_log import Marked, compose   # a message that knows its good / bad parts (history_log.Marked)
 from map_data import NODES
-from .effect_handler import owned_vehicle_names
+from .effect_handler import owned_vehicle_names, special_keys_absent, special_name
 from .event_data import EVENTS
 from .mission_data import MISSIONS
 from .mission_handler import apply_rewards
+from .survivor_data import SPECIAL_SURVIVORS
 
 # Objective types that are a LEVEL (what the convoy holds right now) instead of a running total.
 LEVEL_TYPES = ("stockpile", "vehicle")
@@ -55,6 +57,12 @@ def validate_mission(mission):
                 problems.append(f"mission {name}: unknown event {objective.get('event_id')!r}")
             elif event.get("trigger") != "mission":
                 problems.append(f"mission {name}: event {objective.get('event_id')!r} needs \"trigger\": \"mission\"")
+        elif objective.get("type") == "escort" and objective.get("special") not in SPECIAL_SURVIVORS:
+            problems.append(f"mission {name}: escort objective needs a \"special\" survivor key, "
+                            f"got {objective.get('special')!r}")
+        if objective.get("type") == "event" and objective.get("escorts") not in (None, *SPECIAL_SURVIVORS):
+            problems.append(f"mission {name}: event objective \"escorts\" needs a special survivor key, "
+                            f"got {objective.get('escorts')!r}")
     return problems
 
 
@@ -204,10 +212,69 @@ class MissionManager:
         if self._applying_rewards:
             return
 
+        self._check_escorts(game)   # an escorted special survivor who is gone fails the mission at once
+
         for mission_id, state in list(self.missions.items()):
             if state["status"] != "Active":
                 continue
             if any(o.get("type") in LEVEL_TYPES for o in state["data"].get("objectives", [])):
+                self._check_completion(game, mission_id)
+
+    # ---- "escort" objectives: keep a special survivor (objective "special": key) alive and aboard until the run ends ----
+    @staticmethod
+    def _escort_aboard(game, key):
+        """True while the special survivor `key` is in the convoy (a survivor who left or died is absent)."""
+        return not special_keys_absent(game, [key])
+
+    def _escorts(self, state):
+        """[(index, objective)] of the unmet escort objectives of an active mission's current stage."""
+        return [(i, o) for i, o in enumerate(state["data"].get("objectives", []))
+                if o.get("type") == "escort" and state["progress"][i] < o.get("target", 1)]
+
+    def _guarded_keys(self, state):
+        """Special survivors an active mission must keep aboard right now: the ones of the stage's unmet escort
+        objectives, and the ones a MET event objective brought aboard (event objective "escorts": key). The second kind
+        guards the stretch between the event and the escort stage, so losing him there fails the mission at once."""
+        keys = [objective["special"] for _, objective in self._escorts(state)]
+        progress = state["progress"]
+        for index, objective in enumerate(state["data"].get("objectives", [])):
+            key = objective.get("escorts")
+            if (objective.get("type") == "event" and key and index < len(progress)
+                    and progress[index] >= objective.get("target", 1) and key not in keys):
+                keys.append(key)
+        return keys
+
+    def _check_escorts(self, game):
+        """Fail every active mission whose escorted survivor is no longer in the convoy (left, died or was lost)."""
+        for mission_id, state in list(self.missions.items()):
+            if state["status"] != "Active":
+                continue
+            for key in self._guarded_keys(state):
+                if not self._escort_aboard(game, key):
+                    self.fail_mission(game, mission_id, f"{special_name(key)} is no longer in the convoy.")
+                    break
+
+    def on_run_ended(self, game):
+        """The run is over (main.py calls this every frame once Game.status is no longer "playing"; it does nothing
+        when no escort is pending). An escort objective is met when the run was WON (the Pacific evacuation succeeded:
+        evacuation.complete_evacuation trims the survivor records to the people who boarded) and the escorted survivor
+        is still in the convoy; otherwise the mission fails. A lost run is never a success, even though a ship with no
+        berths ends the run as "lost" with Game.survivors untouched."""
+        status = getattr(game, "status", "playing")
+        if status == "playing":
+            return
+        escaped = status == "won"
+        for mission_id, state in list(self.missions.items()):
+            if state["status"] != "Active":
+                continue
+            for index, objective in self._escorts(state):
+                key = objective["special"]
+                if escaped and self._escort_aboard(game, key):
+                    state["progress"][index] = objective.get("target", 1)
+                else:
+                    self.fail_mission(game, mission_id, f"{special_name(key)} did not reach the ship.")
+                    break
+            else:
                 self._check_completion(game, mission_id)
 
     def on_destination_reached(self, game, stop_id):
@@ -265,7 +332,7 @@ class MissionManager:
             waiting = [i for i, o in enumerate(objectives)
                        if o.get("type") == "event" and progress[i] < o.get("target", 1)]
             others_met = all(progress[i] >= o.get("target", 1)
-                             for i, o in enumerate(objectives) if o.get("type") != "event")
+                             for i, o in enumerate(objectives) if o.get("type") not in ("event", "escort"))
             if waiting and others_met:
                 ready.append(objectives[waiting[0]]["event_id"])
         return ready
@@ -355,17 +422,22 @@ class MissionManager:
         # Rewards are not progress: don't let them advance other missions.
         self._applying_rewards = True
 
+        # A mission finished by the run ending (an escort to the ship) pays nothing: the convoy has left the game's map,
+        # and a survivors reward would change the final head count.
+        rewards = state["data"].get("rewards", []) if getattr(game, "status", "playing") == "playing" else []
         try:
-            notes = apply_rewards(
-                game, state["data"].get("rewards", [])
-            )
+            notes = apply_rewards(game, rewards)
         finally:
             self._applying_rewards = False
 
-        game.say(f"Mission completed: {state['data']['title']}!")
+        game.say(compose((f"Mission completed: {state['data']['title']}!", "good")))
 
         if notes:
-            game.say("Rewards: " + "; ".join(notes))
+            game.say(self._rewards_message(notes))
+
+        achieve = getattr(game, "_achieve", None)
+        if achieve is not None:
+            achieve("on_mission", mission_id)   # achievements.AchievementTracker.on_mission ("Presidential Protection")
 
         self._refresh_availability()
         # The rewards may have lifted a stockpile past another mission's target (rewards themselves are never progress,
@@ -373,6 +445,19 @@ class MissionManager:
         # cannot loop.
         self.on_resources_changed(game)
         return True
+
+    @staticmethod
+    def _rewards_message(notes):
+        """"Rewards: a; b" as one Marked message that keeps the good / bad marks of every reward note. A note without
+        marks (a plain str) is a reward, so it is drawn as good news."""
+        text, marks = "Rewards: ", []
+        for index, item in enumerate(notes):
+            if index:
+                text += "; "
+            item_marks = list(getattr(item, "marks", ())) or ([(0, len(str(item)), "good")] if str(item) else [])
+            marks += [(a + len(text), b + len(text), tone) for a, b, tone in item_marks]
+            text += str(item)
+        return Marked(text, marks)
 
     def _advance_stage(self, game, mission_id, state, stages):
         """The current stage is done: pay its rewards, move to the next one (which may already be met)."""
@@ -383,9 +468,10 @@ class MissionManager:
         finally:
             self._applying_rewards = False
         self._set_stage(state, state["stage"] + 1)
-        game.say(f"Stage complete: {finished.get('title', 'Stage')}. Next: {state['data'].get('stage_title', '')}.")
+        game.say(compose((f"Stage complete: {finished.get('title', 'Stage')}.", "good"),
+                         f" Next: {state['data'].get('stage_title', '')}."))
         if notes:
-            game.say("Rewards: " + "; ".join(notes))
+            game.say(self._rewards_message(notes))
         # Like accept_mission: a destination of the new stage may already be reached, and levels may already hold.
         position = getattr(game, "position", None)
         if position is not None:
@@ -401,12 +487,7 @@ class MissionManager:
             return False
 
         state["status"] = "Failed"
-        message = f"Mission failed: {state['data']['title']}."
-
-        if reason:
-            message += f" {reason}"
-
-        game.say(message)
+        game.say(compose((f"Mission failed: {state['data']['title']}.", "bad"), *((f" {reason}",) if reason else ())))
         return True
 
     def abandon_mission(self, game, mission_id):

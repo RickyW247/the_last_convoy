@@ -13,6 +13,57 @@ TYPING_SOUND_INTERVAL_MS = 55      # at most one typing sound per this many ms
 # ---- Map ----
 MAP_LAYOUT = None   # None: every run uses a random layout from map_data.LAYOUTS; 1-5 forces that layout (testing)
 
+# ---- Convoy screen ----
+# Size of the vehicles against the scrolling background (ui/convoy.vehicle_target_height). The TALLEST vehicle type is drawn
+# this share of the background picture's height, so every vehicle keeps its size next to the vehicles and buildings painted
+# in the background at any window size, text size and scenery. The other vehicle types keep their size relative to it
+# (vehicle_data.VEHICLE_SCENE_SIZE still sizes each type individually). 0.40 matched the old fixed size; smaller = smaller vehicles.
+VEHICLE_BACKGROUND_RATIO = 0.35
+# Large / Extra Large text makes the HUD and panels taller, so the scene gets shorter and the vehicles (sized from the
+# background) shrink with it. With such a text size the tallest vehicle is never smaller than this share of the scene
+# height (but never bigger than its normal size), so the vehicles stay readable while the background and zombies follow
+# the scene. Normal text is not affected. Set to 0 to turn the rule off.
+VEHICLE_MIN_SHARE = 0.38
+# Extra pixels between text lines (before the text-size factor is applied). INFO_LINE_GAP: the site descriptions in the
+# right-hand CURRENT STOP column. EVENTS_LINE_GAP: the RECENT EVENTS log in the wide layout (the compact layout's two-line
+# strip is not affected). 0 = the old, tight spacing.
+INFO_LINE_GAP = 4
+EVENTS_LINE_GAP = 4
+
+# ---- Line spacing of the other screens ----
+# Extra pixels between lines of text (before the text-size factor is applied, like INFO_LINE_GAP above). 0 = tight.
+# Where the screen's layout (layout/*.py) fixes the height of a box, a bigger gap makes the text drop to a smaller font
+# or lose a line instead of overflowing, so raise these in small steps.
+HUD_LINE_GAP = 4           # HUD, left block: THE LAST CONVOY / LOCATION / DAY: the MINIMUM gap (used to decide what fits; was a fixed 4)
+HUD_LINE_GAP_MAX = 16      # the same block: when the HUD has spare height, the gap grows up to this so the three lines spread out evenly
+HUD_TOP_PAD_MAX = 12       # the same block: extra space above the title (between it and the top of the HUD), when there is spare height
+VEHICLES_LINE_GAP = 4      # vehicles screen: the preview card (role, ability, stats), the help lines and the status lines
+SITES_LINE_GAP = 4         # SCAVENGE popup: the site descriptions
+INSTRUCTIONS_LINE_GAP = 4  # instructions screen: every paragraph and row
+DIFFICULTY_LINE_GAP = 4    # difficulty screen: the cards' stat lines, their blurbs and the notes at the bottom: the MINIMUM gap (used to decide
+                           # what fits, and the gap on a short window; layout/menus.py reserves room for it)
+DIFFICULTY_LINE_GAP_MAX = 12   # the same lines: in a taller window the gap grows up to this, as far as the text still fits (screens.py)
+EVENT_LINE_GAP = 14        # event popup: the description (was event_ui.EVENT_LINE_GAP, then 8)
+RESULT_LINE_GAP = 12       # event RESULT popup: the outcome and the list of changes (was a fixed 2, then 4)
+RESULT_SECTION_GAP = 14    # event RESULT popup: space above and below the RESULT heading and after the "You chose" line
+LORE_LINE_GAP = 6          # lore (story) screen (was a fixed 6)
+BACKGROUND_LINE_GAP = 6    # "choose your background" screen: the details text (was a fixed 6)
+CONFIRM_LINE_GAP = 4       # "are you sure?" popup (was a fixed 4)
+ABANDON_LINE_GAP = 2       # "abandon vehicles" popup message (was a fixed 2)
+END_LINE_GAP = 4           # victory / game over popup: the reason text (was a fixed 4)
+HISTORY_LINE_GAP = 6       # event history screen: space between rows, wrapped lines included (was max(6, 40% of the line height))
+MAP_INFO_SECTION_GAP = 16  # map screen: extra space between the groups of rows in the info panel
+MAP_INFO_LINE_GAP = 8      # map screen: the info panel under the map (selected stop, trip costs, warnings, description) (was a fixed 2)
+
+# Spinning wheels (ui/wheels.py): the wheels of a vehicle with an entry in wheels.VEHICLE_WHEELS (the Pickup Truck so far) turn on the
+# convoy screen and the title screen. They follow the road animation clock, so they stop in the pause menu and spin faster
+# while SPACE is held. Revolutions per second of every wheel (1.5 looks like a steady drive; 0 = wheels stand still).
+WHEELS_ANIMATED = True
+WHEEL_SPIN_REVS_PER_SECOND = 1.0
+# The wheels do not turn smoothly: they jump between this many positions per revolution, like frames of pixel-art animation.
+# Fewer = choppier (6 is very jerky), more = smoother (36 or more looks nearly smooth). 12 = a jump of 30 degrees.
+WHEEL_STEPS_PER_REV = 12
+
 MAP_BG_PIXEL_ART = False   # map screen / minimap background: True = chunky low-resolution pixel art, False = the PNG as drawn, smooth
 
 # ---- Horde ----
@@ -25,7 +76,7 @@ HORDE_ATTACK_SURVIVOR_KILLS = (2, 4)
 HORDE_ATTACK_ESCALATION = 1
 HORDE_ATTACK_MIN_FRACTION = 0.3
 HORDE_ATTACK_VEHICLE_DAMAGE_PCT = (25, 40)
-HORDE_BAR_MAX_KM = 400
+HORDE_BAR_MAX_KM = 250
 DISTANT_MIN_KM = 150
 APPROACHING_MIN_KM = 80
 HORDE_STATES = ["Distant", "Approaching", "Close", "Overrun"]
@@ -63,6 +114,43 @@ TRAVEL_EVENT_DELAY = 6.4
 TRAVEL_FAST_FORWARD = 4     # holding SPACE while travelling makes the delays pass this many times faster
 TRAVEL_ANIMATION_FAST_FORWARD = 4   # holding SPACE while travelling makes the road animation (scroll, bounce, dust, zombies) this many times faster; 1 = no speed-up
 
+# ---- Weather (game/weather.py rules, ui/weather.py drawing) ----
+# Each travel day the weather may change (WEATHER_CHANGE_CHANCE), picked by weight for the scenery the convoy is driving
+# through (map_data.scenery_for: "city", "highway", "desert", "coast"); a weight of 0 / missing = never there. It only
+# acts on the road, one day at a time:
+#   speed          1.0 = no effect. Below 1.0 every travel day loses (1 - speed) of a day; each time those losses add up to a
+#                  whole day the trip gets one day longer ("the weather delays the convoy by a day"). So 0.70 = 30% slower.
+#   damage_chance  chance per travel day that the weather hurts the convoy (missing = never).
+#   damage_pct     (min, max) % of every vehicle's maximum health it costs then. Defense does not reduce it (defense is for
+#                  attackers, like road wear); only the very bad weather has it.
+# Side effects (v2.40), all only while the convoy is on the road (Game.journey), like everything else here:
+#   ambush_factor        multiplies the chance of a road ambush each travel day (poor visibility: Fog, Storm). Missing = 1.0.
+#   survivors_per_water  how many survivors one water feeds per day instead of SURVIVORS_PER_WATER (Heatwave: 3 = more water used).
+#   injury_recovery      multiplies the daily chance that injured / critical survivors recover (Blizzard: slower). Missing = 1.0.
+#   note                 one short line the log says when this weather arrives, so the player knows what it does.
+# False: always clear weather (nothing rolls, nothing is drawn).
+WEATHER_ENABLED = True
+WEATHER_CHANGE_CHANCE = 0.35
+WEATHER_LIGHTNING = True   # the Storm's lightning flashes (never more than one flash a second; also off in high-contrast mode)
+WEATHER = {
+    "Clear":      {"speed": 1.00, "weights": {"city": 6, "highway": 6, "coast": 5, "desert": 6}},
+    "Cloudy":     {"speed": 1.00, "weights": {"city": 4, "highway": 4, "coast": 4, "desert": 2}},
+    "Rain":       {"speed": 0.85, "weights": {"city": 3, "highway": 3, "coast": 3, "desert": 0.5}},
+    "Heavy Rain": {"speed": 0.70, "weights": {"city": 1.5, "highway": 1.5, "coast": 2, "desert": 0.2}},
+    "Fog":        {"speed": 0.75, "ambush_factor": 1.5, "weights": {"city": 1.5, "highway": 1.5, "coast": 3},
+                   "note": "Poor visibility: ambushes are more likely."},
+    "Snow":       {"speed": 0.70, "weights": {"city": 1.5, "highway": 1.5}},
+    "Storm":      {"speed": 0.60, "damage_chance": 0.35, "damage_pct": (3, 6), "ambush_factor": 1.4,
+                   "weights": {"city": 1, "highway": 1, "coast": 1.5},
+                   "note": "Poor visibility: ambushes are more likely."},
+    "Blizzard":   {"speed": 0.55, "damage_chance": 0.35, "damage_pct": (3, 6), "injury_recovery": 0.5,
+                   "weights": {"city": 0.7, "highway": 0.7},
+                   "note": "The cold slows the recovery of the injured."},
+    "Sandstorm":  {"speed": 0.60, "damage_chance": 0.35, "damage_pct": (3, 6), "weights": {"desert": 2}},
+    "Heatwave":   {"speed": 0.85, "damage_chance": 0.25, "damage_pct": (2, 4), "survivors_per_water": 3,
+                   "weights": {"desert": 2}, "note": "The heat makes everyone thirstier: more water is used."},
+}
+
 # ---- Pacific evacuation (game/evacuation.py, design doc 2.3 / 19.2) ----
 # Reaching the coast starts three scripted events (the port gate, the harbour master's quota, boarding under fire); then
 # min(survivors, berths) survivors escape. Choices can add berths. False: reaching the coast wins at once (old behaviour, for tests).
@@ -77,7 +165,7 @@ DEFENSE_REDUCTION_CAP = 60
 
 # ---- Consumption ----
 SURVIVORS_PER_FOOD = 5
-SURVIVORS_PER_WATER = 4
+SURVIVORS_PER_WATER = 5
 
 # ---- Survivor conditions (game/conditions.py) ----
 # A day without enough food or water, per survivor: (fed -> hungry, hungry -> starving, starving -> leaves the convoy),
@@ -94,6 +182,17 @@ INJURY_WORSEN_RATE = 0.10
 INJURY_DEATH_RATE = 0.15
 INJURY_RECOVER_RATE = 0.10
 MEDICAL_RECOVER_RATE = 0.35
+#   Water Tank (Fire Engine): thirsty / dehydrated survivors recover at this chance per day (NEED_RECOVER_RATES["thirst"] without it).
+#   It also cancels the Heatwave's extra water use. Cool Treats (Ice Cream Van) has no numbers: it is a plain Heatwave immunity.
+WATER_TANK_THIRST_RECOVER_RATE = 0.65
+#   Gritter (Road Maintenance Truck): the slowdown of these weathers is cut by this fraction (0.5 = half: Snow 30% -> 15%).
+GRITTER_SLOWDOWN_CUT = 0.5
+GRITTER_WEATHERS = ("Snow", "Blizzard", "Heavy Rain")
+#   Storm Repairs (Utility Service Truck): after weather damage every vehicle that was hit gets back this fraction of the
+#   health it just lost (at least 1; a vehicle the weather wrecked is already gone).
+STORM_REPAIRS_RESTORE_FRACTION = 0.5
+#   Weather Report (TV Broadcasting Van): how many of the most likely weathers the map shows for the selected trip.
+WEATHER_REPORT_SHOWN = 3
 # Share of the survivors left alive after a horde attack that it wounds (before the convoy's defense and the difficulty's
 # "horde" multiplier), at least one.
 HORDE_ATTACK_INJURY_FRACTION = 0.25
@@ -103,26 +202,160 @@ AMBUSH_INJURY_FRACTION = 0.10
 
 # ---- Vehicle special abilities (vehicle_data.VEHICLE_ABILITIES, design doc section 6) ----
 # Passive: they work automatically while the vehicle is in the convoy. Medical Care (Ambulance) uses MEDICAL_RECOVER_RATE above.
-# Reinforced Protection (Military Humvee): this many extra defense points on top of the convoy's combined defense
-# (Game.defense_reduction still caps the result at DEFENSE_REDUCTION_CAP).
-REINFORCED_PROTECTION_BONUS = 5
+# Military defense bonus: every military vehicle (except the Mobile Command Vehicle) adds this many extra defense points
+# to the convoy's combined defense, as part of its single ability (vehicle_data.VEHICLE_ABILITIES). Plain numbers, no
+# multipliers. The bonuses of several such vehicles add up (vehicle_data.defense_bonus; Game.defense_reduction still caps
+# the result at DEFENSE_REDUCTION_CAP).
+MILITARY_DEFENSE_BONUS = {
+    "Military Humvee": 5,                 # Reinforced Protection
+    "Military Cargo Truck": 4,            # Supply Run
+    "Armored Personnel Carrier": 8,       # Troop Transport
+    "Tank": 10,                           # Armored Escort
+    "Prototype Military Vehicle": 20,     # Experimental Armor
+}
+# Military abilities (vehicle_data.VEHICLE_ABILITIES): each military vehicle has exactly ONE ability, and its defense bonus
+# above is part of it. Passive; owning several vehicles with the same ability does not stack the ability itself.
+#   Troop Transport (Armored Personnel Carrier): this many fewer survivors are wounded by each ambush / horde attack
+TROOP_TRANSPORT_INJURIES_SPARED = 1
+#   Armored Escort (Tank): vehicle damage from ambushes and horde attacks is cut by this percent (after the defense)
+ARMORED_ESCORT_DAMAGE_CUT_PCT = 25
+#   Supply Run (Military Cargo Truck): extra scrap from every successful search at the Military Base
+SUPPLY_RUN_SCRAP_BONUS = 2
+#   Cold Storage (Refrigerated Truck): extra food from every search that finds food (any site)
+COLD_STORAGE_FOOD_BONUS = 3
+#   Water Purification (Mobile Laboratory): extra water from every search that finds water (any site)
+WATER_PURIFICATION_BONUS = 3
+#   Fresh Rations (Food Truck): one food feeds this many MORE survivors per day (on top of SURVIVORS_PER_FOOD, so 5 -> 6)
+FRESH_RATIONS_SURVIVORS_PER_FOOD_BONUS = 1
+#   Rest Stop (Motorhome): on a rest day (repair, scavenge, install upgrade, recover a vehicle; NOT a travel day) the convoy uses
+#   this fraction of the food and water it would normally use (0.5 = half). Applied before the difficulty rounding; the minimum
+#   of 1 food and 1 water a day still holds.
+REST_STOP_USE_FACTOR = 0.5
+#   Salvage Bay (Car Carrier Truck): scrap given back for EVERY vehicle that is wrecked or abandoned (by the player, for lack of a
+#   driver, or by an event) while the carrier is still in the convoy. Keep it below the cheapest recovery cost so that abandoning
+#   and re-recovering a vehicle is never a way to make scrap. Not paid for the carrier itself.
+SALVAGE_BAY_SCRAP = 2
+#   Big Top Surprise (Clown Car): once a day (travel and rest days) the convoy gets ONE random gift. gift -> (weight, (min, max)).
+#   The weights are relative chances (they add up to 100 here, so each is a percent); a gift that could not help today (cargo or
+#   fuel tank full, nothing damaged, no free seat, no spare driver or no vehicle left to give) is left out and the rest share
+#   its chance. The amount is units for food / water / scrap / fuel (scaled by the difficulty like a scavenged find), percent of
+#   one vehicle's maximum health for "repair" (the most damaged vehicle), and unused for "survivor" (one person) and "vehicle"
+#   (a random standard, non-military vehicle the convoy does not own; it arrives damaged, like a scavenged one).
+CLOWN_CAR_GIFTS = {
+    "food":     (24, (1, 3)),
+    "water":    (24, (1, 3)),
+    "scrap":    (22, (1, 3)),
+    "fuel":     (16, (1, 2)),
+    "repair":   (9,  (5, 10)),
+    "survivor": (4,  (1, 1)),
+    "vehicle":  (1,  (1, 1)),
+}
+#   Crowd Crusher (Monster Truck): the horde's daily attack on an overrun convoy kills this share fewer survivors (0.35 = 35% fewer,
+#   rounded, never below 1 kill while survivors remain). Only horde attacks; hunger, ambushes and events are not changed.
+CROWD_CRUSHER_KILLS_CUT = 0.35
+#   Defense also trims the horde attack's kills: the convoy's defense reduction (percent, capped at DEFENSE_REDUCTION_CAP) x this factor
+#   is the share cut (0.25 -> at most 15% at the 60% cap, the Tank alone about 10%), always well below Crowd Crusher's 35%. Applied after
+#   Crowd Crusher, rounded, never below 1 kill while survivors remain.
+DEFENSE_KILLS_CUT_FACTOR = 0.25
+#   The attack message reports the defense working as zombies killed: the (unrounded) survivors it saved x this, rounded up
+#   (0.45 saved -> 5 zombies). Display only; nothing else uses it.
+DEFENSE_ZOMBIES_PER_SURVIVOR = 10
+#   Fuel Reserve (Fuel Tanker): extra fuel from every search that finds fuel
+FUEL_RESERVE_BONUS = 3
+#   Scout (Motorcycle, Dirt Bike, Scooter): chance per road ambush that the scout spots it and the convoy avoids it
+#   (the three bikes do not stack)
+SCOUT_AMBUSH_AVOID_CHANCE = 0.25
+#   Local Knowledge (Postal Van): multiplies the chance of finding survivors or an abandoned vehicle while scavenging
+LOCAL_KNOWLEDGE_FIND_FACTOR = 1.25
+#   Experimental Armor (Prototype Military Vehicle): chance per ambush that it does no damage and wounds nobody
+EXPERIMENTAL_ARMOR_NEGATE_CHANCE = 0.25
+#   Tactical Command (Mobile Command Vehicle): every event choice that costs survivors costs this many fewer (after the
+#   convoy's defense has cut it, never below 0). Horde attacks and hunger / thirst are not events and are not changed.
+TACTICAL_COMMAND_SURVIVORS_SPARED = 1
+#   Funeral Procession (Hearse): the horde advances this many km less each day (never below 0)
+FUNERAL_PROCESSION_HORDE_SLOWDOWN_KM = 1
+#   Pace Car (Formula 1 Car): the convoy's travel speed is multiplied by this (1.25 = 25% faster, so trips take fewer days)
+PACE_CAR_SPEED_FACTOR = 1.25
+#   Sightseers (Tourist Bus): special survivor events (event group SPECIAL_EVENTS_GROUP) are this many times as likely to be drawn
+SIGHTSEERS_SPECIAL_EVENT_FACTOR = 3
+#   Presidential Authority (Presidential Limo): a person who might refuse to join (Untrusted Reputation) is this much
+#   more willing (added to their chance, capped at 1.0); a settlement refuses this much as often (0.5 = half as often);
+#   a choice that takes survivors aboard costs this share less of each resource (never below 1; every background but
+#   Criminal, which gets the two Untrusted Reputation helps instead); the Pacific ship has this many extra berths
+#   (every background) while the limo is still in the convoy.
+PRESIDENTIAL_WILLING_BONUS = 0.2
+PRESIDENTIAL_SETTLEMENT_REFUSAL_FACTOR = 0.5
+PRESIDENTIAL_JOIN_COST_CUT = 0.25
+PRESIDENTIAL_EVAC_BERTHS = 4
+#   Child chance: each extra member of a group of two or more who join is a child with this chance (survivor_generator.generate_family).
+CHILD_JOIN_CHANCE = 0.4
+#   Curfew Patrol (Vintage Police Car): the child chance is multiplied by this, so children are less likely to join
+CURFEW_PATROL_CHILD_FACTOR = 0.25
+HIGH_ROLLER_SCRAP_DISCOUNT = 1   # High Roller (Limousine): scrap less for a payment event choice that costs scrap (min 0), and for an upgrade (min 1)
 # Recovery Support (Tow/Recovery Truck): scrap taken off each repair and off recovering an abandoned vehicle (never below 1).
 RECOVERY_SUPPORT_REPAIR_DISCOUNT = 1
 RECOVERY_SUPPORT_RECOVERY_DISCOUNT = 1
+# Construction vehicles (Bulldozer: Plough Through, Wrecking Ball Truck: Demolition, Excavator: Dig and Shore, Crane Truck:
+# Heavy Lift): what each ability changes in an event choice that tackles an obstacle. A choice opts in with
+# "obstacle": "wreckage" (a blocked road) or "structure" (a damaged bridge or building) in event_data.py /
+# mission_event_data.py; effect_handler.obstacle_adjusted applies these numbers to that choice's effects. The convoy needs
+# just one of the vehicles (owning several stacks them); a choice that is not about the obstacle (a detour) never changes.
+#   damage_cut_pct   the choice's vehicle damage is cut by this percent
+#   gap_saved_km     the choice loses this many km less of the horde gap
+#   injuries_spared  the choice injures this many fewer survivors
+#   scrap_bonus      the choice also salvages this much scrap (only when it succeeds)
+CONSTRUCTION_ABILITY_EFFECTS = {
+    "plough_through": {"wreckage": {"damage_cut_pct": 50}},
+    "demolition": {"wreckage": {"gap_saved_km": 4}},
+    "dig_and_shore": {"wreckage": {"injuries_spared": 1},
+                      "structure": {"damage_cut_pct": 50, "gap_saved_km": 3}},
+    "heavy_lift": {"wreckage": {"scrap_bonus": 3}, "structure": {"scrap_bonus": 3}},
+}
 
 # ---- Difficulty ----
+# Besides supplies and the horde, the difficulty changes how dangerous the road is (multipliers, 1.0 = unchanged):
+#   bad_weather     weight of the weather that only slows the convoy (Rain, Heavy Rain, Fog, Snow), so the chance of it. Clear and
+#                   Cloudy keep their weight, so they become rarer / commoner by comparison.
+#   severe_weather  weight of the weather that can also damage the vehicles (Storm, Blizzard, Sandstorm, Heatwave). Only the CHANCE of
+#                   it changes: speed, damage_chance and damage_pct (WEATHER above) are the same on every difficulty.
+#   ambush          chance of a road ambush on each travel day (AMBUSH_CHANCE, or a stop's own "ambush", times this).
+#   ambush_harm     how much an ambush costs: the automatic ambush's damage and injuries, and every LOSS of an ambush event choice
+#                   (supplies, survivors, injuries, vehicle damage, horde gap; gains and "vehicle_loss" are left alone).
 DIFFICULTIES = {
-    "Easy":   {"consumption": 0.5, "horde": 0.5,  "scavenge": 1.5,  "horde_start_km": 200, "blurb": "Supplies last; the horde is slow."},
-    "Normal": {"consumption": 1.0, "horde": 1.0,  "scavenge": 1.0,  "horde_start_km": 150, "blurb": "The standard experience."},
-    "Hard":   {"consumption": 1.5, "horde": 1.5,  "scavenge": 0.75, "horde_start_km": 120, "blurb": "Scarce supplies, faster horde."},
+    "Easy":   {"consumption": 0.5, "horde": 0.5,  "scavenge": 1.5,  "horde_start_km": 200,
+               "bad_weather": 0.6, "severe_weather": 0.4, "ambush": 0.6, "ambush_harm": 0.75,
+               "blurb": "Supplies last; the horde is slow; calm roads."},
+    "Normal": {"consumption": 1.0, "horde": 1.0,  "scavenge": 1.0,  "horde_start_km": 150,
+               "bad_weather": 1.0, "severe_weather": 1.0, "ambush": 1.0, "ambush_harm": 1.0,
+               "blurb": "The standard experience."},
+    "Hard":   {"consumption": 1.25, "horde": 1.2,  "scavenge": 0.75, "horde_start_km": 100,
+               "bad_weather": 1.5, "severe_weather": 1.5, "ambush": 1.25, "ambush_harm": 1.25,
+               "blurb": "Scarce supplies, faster horde, deadly roads."},
+    "Extra Hard":   {"consumption": 1.5, "horde": 1.4,  "scavenge": 0.5, "horde_start_km": 70,
+               "bad_weather": 2.0, "severe_weather": 2.0, "ambush": 1.5, "ambush_harm": 1.5,
+               "blurb": "The true zombie apocalypse experience."}
 }
-DIFFICULTY_ORDER = ["Easy", "Normal", "Hard"]
+DIFFICULTY_ORDER = ["Easy", "Normal", "Hard"]   # the three cards the difficulty screen normally shows
+# Secret level: clicking the HARD card HARD_UNLOCK_CLICKS times in a row turns it into the EXTRA HARD card (Game.extra_hard_unlocked).
+SECRET_DIFFICULTY = "Extra Hard"
+SECRET_REPLACES = "Hard"
+HARD_UNLOCK_CLICKS = 5
+
+
+def difficulty_names(game):
+    """The three difficulty names to show: Easy, Normal and Hard, or Easy, Normal and Extra Hard once it is unlocked."""
+    # Also shown while Extra Hard is the active level (for example after loading a save made on it), so the current card is never hidden.
+    unlocked = getattr(game, "extra_hard_unlocked", False) or getattr(game, "difficulty", None) == SECRET_DIFFICULTY
+    return [SECRET_DIFFICULTY if (unlocked and name == SECRET_REPLACES) else name for name in DIFFICULTY_ORDER]
 
 # ---- Vehicle recovery ----
 # Site KEYS (the keys of map_data.SITES, not their display names) where vehicles are recovered and upgraded. convoy.py
 # checks at import that every key exists in map_data.SITES, so a renamed or mistyped key fails loudly.
 RECOVERY_SITE_KEYS = ("mixed", "repair", "military")   # Truck Stop, Repair Depot, Military Installation
 DEFAULT_RECOVERY_COST = 3  # scrap, for vehicle types missing from vehicle_data.RECOVERY_COSTS
+#   A recovered vehicle comes back at this share of its maximum health (0.7 = 70%): the trade-off for recovery being cheap.
+#   It is used by RECOVER VEHICLE and by the sandbox's recover-all (convoy.py).
+RECOVERED_VEHICLE_HEALTH = 0.7
 
 # ---- Vehicle scavenging (scavenge.py, map_data.SITE_VEHICLES) ----
 # A search of a site can turn up an abandoned vehicle that fits the place (a Police Station: police cars, a Farm: pickups...).
@@ -132,6 +365,17 @@ DEFAULT_RECOVERY_COST = 3  # scrap, for vehicle types missing from vehicle_data.
 VEHICLE_SCAVENGE_ENABLED = True
 VEHICLE_FIND_CHANCE_SCALE = 1.0       # multiplies every site's chance (and the difficulty's "scavenge" factor applies too)
 VEHICLE_FIND_HEALTH = (0.40, 0.70)    # a scavenged vehicle starts with this share of its maximum health (min, max)
+
+# ---- Scavenging crew size (scavenge.crew_factor) ----
+# More people searching find more. Every search's fuel / food / water / scrap (and a rare fuel find) is multiplied by
+# 1 + (survivors - SCAVENGE_CREW_BASELINE) x SCAVENGE_CREW_STEP, kept between MIN and MAX. The baseline is the starting
+# convoy (8 survivors), so a fresh run scavenges exactly as before. With the defaults: 1 survivor x0.65, 4 x0.80,
+# 8 x1.00, 12 x1.20, 20 x1.60, 28 or more x2.00 (the cap). Flat ability bonuses (Cold Storage, Fuel Reserve, Supply Run,
+# Water Purification) are NOT multiplied. A real find is never rounded down to nothing. STEP = 0 turns the rule off.
+SCAVENGE_CREW_BASELINE = 8
+SCAVENGE_CREW_STEP = 0.05
+SCAVENGE_CREW_MIN = 0.6
+SCAVENGE_CREW_MAX = 2.0
 
 # ---- Achievements (achievement_data.py, achievements.py; design doc section 20.5) ----
 # Completed achievements are saved in achievements.json (beside settings.json), so they survive restarts and new runs.
@@ -150,3 +394,9 @@ SPEED_RUN_DAYS = 20               # Chequered Flag: the run must be won within t
 
 def people(count):
     return f"{count} survivor" + ("" if count == 1 else "s")
+
+
+def scraps(count):
+    """"1 scrap" / "4 scraps": the plural of scrap is "scraps" in every message that names an amount of it."""
+    shown = int(count) if count == int(count) else count   # a price of 1.0 reads "1 scrap", 0.5 reads "0.5 scraps"
+    return f"{shown} scrap" + ("" if count == 1 else "s")

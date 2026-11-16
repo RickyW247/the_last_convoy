@@ -6,7 +6,9 @@ import random
 from operator import ge, lt
 
 from background_data import BACKGROUNDS
-from vehicle_data import VEHICLE_SPECS
+from .history_log import note as toned   # a note that knows whether it is good or bad news (history_log.Marked)
+from config import CONSTRUCTION_ABILITY_EFFECTS, TACTICAL_COMMAND_SURVIVORS_SPARED, scraps
+from vehicle_data import ABILITY_INFO, VEHICLE_ABILITIES, VEHICLE_SPECS
 from .survivor_data import SPECIAL_SURVIVORS
 from .survivor_generator import MIN_SURVIVOR_AGE
 from .vehicle import Vehicle
@@ -38,13 +40,39 @@ def is_payment(choice):
     return bool(choice.get("payment"))
 
 
+def scrap_discount(game, choice):
+    """Scrap cut from each scrap cost of a PAYMENT choice: High Roller (the Limousine); 0 otherwise."""
+    if not is_payment(choice) or not hasattr(game, "high_roller_discount"):
+        return 0
+    return game.high_roller_discount()
+
+
+def discounted_scrap(game, choice, effects):
+    """(effects, note): the scrap costs of a payment choice cut by High Roller (never below 0). Copies; the note
+    is "" when nothing changed."""
+    cut = scrap_discount(game, choice)
+    if not cut:
+        return effects, ""
+    out, changed = [], False
+    for effect in effects:
+        amount = effect.get("amount", 0)
+        if effect.get("type") == "resource" and effect.get("resource") == "scrap" and _is_number(amount) and amount < 0:
+            effect, changed = dict(effect, amount=min(0, int(amount) + cut)), True
+        out.append(effect)
+    if not changed:
+        return effects, ""
+    return out, f"{ABILITY_INFO['high_roller']['name']}: it cost less scrap."
+
+
 def shortfalls(game, choice):
     """[(resource, needed, have)] for every resource the convoy cannot pay a PAYMENT choice's cost in (empty:
     affordable). A penalty choice is never short: it takes whatever is available."""
     if not is_payment(choice):
         return []
-    return [(field, need, getattr(game, field, 0)) for field, need in resource_costs(choice).items()
-            if getattr(game, field, 0) < need]
+    cut = scrap_discount(game, choice)
+    return [(field, need - (cut if field == "scrap" else 0), getattr(game, field, 0))
+            for field, need in resource_costs(choice).items()
+            if getattr(game, field, 0) < need - (cut if field == "scrap" else 0)]
 
 
 def _stat(game, name):
@@ -108,7 +136,7 @@ def recruit_special(game, key):
     if not fresh or manager.convert_to_special(fresh[0]["id"], key) is None:
         return ""   # an ordinary survivor joined instead
     game.assign_survivors_to_vehicles()   # a child cannot drive: drivers and seats are re-checked
-    return f"{name} joined the convoy"
+    return toned(f"{name} joined the convoy", "good")
 
 
 def requirements_met(game, requires):
@@ -294,7 +322,7 @@ def gain_crewed_vehicle(game, kind, health, crew, special):
     notes = []
     joined = game.recruit_survivors(crew) if crew > 0 else 0
     if joined:
-        notes.append(f"Survivors +{joined}")
+        notes.append(toned(f"Survivors +{joined}", "good"))
     for key in sorted(special, key=lambda k: -SPECIAL_SURVIVORS.get(k, {}).get("age", 0)):
         note = recruit_special(game, key)
         if note:
@@ -332,6 +360,114 @@ def _defended(game, amount, effect):
 defended_loss = _defended   # public name: the event popup shows the same numbers the effects will apply
 
 
+# Obstacle choices: a choice with "obstacle": "wreckage" (blocked road) or "structure" (damaged bridge / building) is one that
+# tackles the obstacle itself (not a detour). The construction vehicles' abilities (config.CONSTRUCTION_ABILITY_EFFECTS)
+# soften or sweeten such a choice, whichever way its roll goes (apart from the scrap, which needs a success).
+OBSTACLE_KINDS = ("wreckage", "structure")
+
+
+def construction_abilities(game):
+    """{ability key: vehicle type} of the construction abilities the convoy has right now (one vehicle is enough)."""
+    found = {}
+    for vehicle in getattr(game, "vehicles", None) or []:
+        vehicle_type = getattr(vehicle, "vehicle_type", None)
+        key = VEHICLE_ABILITIES.get(vehicle_type)
+        if key in CONSTRUCTION_ABILITY_EFFECTS:
+            found.setdefault(key, vehicle_type)
+    return found
+
+
+def obstacle_adjusted(game, choice, effects, failed=False):
+    """(effects, note) for `choice` once the convoy's construction abilities are applied. The effects are copies (the event
+    data is never changed); the note says what each ability did ("" when nothing changed), for the result text."""
+    obstacle = choice.get("obstacle")
+    if obstacle not in OBSTACLE_KINDS:
+        return effects, ""
+    adjusted = [dict(effect) for effect in effects or []]
+    sentences = []
+    for key, vehicle_type in construction_abilities(game).items():
+        mods = CONSTRUCTION_ABILITY_EFFECTS[key].get(obstacle)
+        if not mods:
+            continue
+        changed = False
+        for effect in adjusted:
+            kind, amount = effect.get("type"), effect.get("amount", 0)
+            if not _is_number(amount):
+                continue
+            new = amount
+            if mods.get("damage_cut_pct") and kind in ("vehicle_damage_pct", "vehicle_damage") and amount > 0:
+                new = int(amount * (100 - mods["damage_cut_pct"]) / 100 + 0.5)
+            elif mods.get("gap_saved_km") and kind == "horde_gap" and amount < 0:
+                new = min(0, amount + mods["gap_saved_km"])
+            elif mods.get("injuries_spared") and kind == "injury" and amount > 0:
+                new = max(0, amount - mods["injuries_spared"])
+            if new != amount:
+                effect["amount"] = new
+                changed = True
+        if mods.get("scrap_bonus") and not failed:
+            adjusted.append({"type": "resource", "resource": "scrap", "amount": mods["scrap_bonus"]})
+            changed = True
+        if changed:
+            info = ABILITY_INFO[key]
+            sentences.append(f"The {vehicle_type}'s {info['name']} {info['result']}.")
+    return adjusted, " ".join(sentences)
+
+
+def command_adjusted(game, effects):
+    """(effects, note) once Tactical Command (the Mobile Command Vehicle) has spared survivors: every "survivors" loss in
+    the event choice's effects is cut by TACTICAL_COMMAND_SURVIVORS_SPARED, AFTER the convoy's defense has cut it (so the
+    ability always saves someone when a loss is left, and the loss is not defended twice: the copy drops "defense").
+    The effects are copies (the event data is never changed); the note is "" when nobody was saved."""
+    if not hasattr(game, "has_ability") or not game.has_ability("tactical_command"):
+        return effects, ""
+    adjusted, saved = [], 0
+    for effect in effects or []:
+        amount = effect.get("amount", 0)
+        if effect.get("type") == "survivors" and _is_number(amount) and amount < 0:
+            loss = _defended(game, -int(amount), effect)
+            kept = max(0, loss - TACTICAL_COMMAND_SURVIVORS_SPARED)
+            saved += loss - kept
+            effect = dict(effect, amount=-kept)
+            effect.pop("defense", None)   # already applied above
+        adjusted.append(effect)
+    if not saved:
+        return effects, ""
+    info = ABILITY_INFO["tactical_command"]
+    who = "a survivor" if saved == 1 else f"{saved} survivors"
+    return adjusted, f"The Mobile Command Vehicle's {info['name']} spared {who}."
+
+
+def _is_loss(effect):
+    """True for an effect that costs the convoy something (supplies, survivors, injuries, vehicle damage, horde gap)."""
+    kind, amount = effect.get("type"), effect.get("amount", 0)
+    if not _is_number(amount):
+        return False
+    if kind == "resource":
+        return effect.get("resource") in RESOURCE_FIELDS and amount < 0
+    if kind in ("survivors", "horde_gap"):
+        return amount < 0
+    return kind in ("injury", "vehicle_damage_pct", "vehicle_damage") and amount > 0
+
+
+def ambush_scaled(game, event, effects):
+    """`effects` of a road-ambush event choice with every loss scaled by the difficulty (config.DIFFICULTIES "ambush_harm":
+    Easy milder, Hard harsher). Gains, a vehicle lost as a decoy and every other kind of event are returned unchanged. The
+    effects are copies (the event data is never changed). The event popup should show these numbers too."""
+    if not event or event.get("trigger") != "ambush" or not hasattr(game, "diff"):
+        return effects
+    factor = game.diff().get("ambush_harm", 1.0)
+    if factor == 1.0:
+        return effects
+    scaled = []
+    for effect in effects or []:
+        effect = dict(effect)
+        if _is_loss(effect):
+            amount = effect["amount"]
+            effect["amount"] = int(math.copysign(max(1, int(abs(amount) * factor + 0.5)), amount))   # never rounds a loss to 0
+        scaled.append(effect)
+    return scaled
+
+
 def requirement_text(key, value):
     """A short reading of one "requires" entry for a locked choice, e.g. "needs 2+ vehicles"."""
     if key == "vehicle":
@@ -351,7 +487,8 @@ def requirement_text(key, value):
     if key == "free_seats_at_least":
         return "needs a free seat" if value == 1 else f"needs {value}+ free seats"
     if key.endswith("_at_least"):
-        return f"needs {value}+ {key[:-len('_at_least')]}"
+        stat = key[:-len('_at_least')]
+        return f"needs {value}+ {'scraps' if stat == 'scrap' else stat}"
     if key.endswith("_below"):
         return f"only if {key[:-len('_below')]} is under {value}"
     return "not available"
@@ -374,7 +511,7 @@ def _people_offered(effect):
     return 1 if kind == "special_survivor" else 0
 
 
-def fitted_effects(game, choice):
+def _fitted_effects(game, choice):
     """(effects, note) to apply for a choice. A choice that takes people aboard (a "survivors" gain) can offer more
     than the free seats hold. Only the people who fit join, and the resource costs are scaled down to match (rounded up)
     instead of charging the full price for a partial rescue. Time and danger (horde gap, damage) are not scaled: the
@@ -387,6 +524,7 @@ def fitted_effects(game, choice):
     its people always fit: it is moved to the front of the effects (its seats exist before anybody else is taken aboard)
     and the seats it has left over count for the other people the choice takes aboard.
 
+    A choice with "ignores_distrust": True skips the Untrusted Reputation roll below (seats still limit who fits).
     Untrusted Reputation (the Criminal background, background_rules.py) works the same way: each person who would fit
     only joins with some chance (Game.willing_recruits). The ones who refuse are taken out of the "survivors" effects,
     the costs and the wounds of the rescue (positive "injury" effects) scale down to the people who did join. A crewed
@@ -398,6 +536,8 @@ def fitted_effects(game, choice):
         else:
             effects.append(effect)
     willing_for = getattr(game, "willing_recruits", None)
+    if choice.get("ignores_distrust"):
+        willing_for = None   # a mission choice whose people always join (the President): no Untrusted Reputation roll
     groups = {}   # index of a crewed vehicle_gain -> (people it brings, seats its vehicle has)
     for index, effect in enumerate(effects):
         kind = crewed_vehicle_type(game, effect)
@@ -440,6 +580,27 @@ def fitted_effects(game, choice):
         who = "Nobody" if joined == 0 else f"Only {joined} of {offered}"
         return scaled, f"{who} agreed to join: they do not trust you. The cost was scaled down."
     return scaled, f"Only {joined} of {offered} could fit aboard, so the cost was scaled down."
+
+
+def fitted_effects(game, choice):
+    """_fitted_effects, then Presidential Authority (the Presidential Limo): a choice that takes people aboard costs
+    PRESIDENTIAL_JOIN_COST_CUT fewer of each resource (never below 1 of one that is charged)."""
+    effects, note = _fitted_effects(game, choice)
+    cut = game.presidential_join_cost_cut() if hasattr(game, "presidential_join_cost_cut") else 0
+    if not cut or not any(_people_offered(e) > 0 or crewed_vehicle_type(game, e) is not None for e in effects):
+        return effects, note
+    cheaper, changed = [], False
+    for effect in effects:
+        amount = effect.get("amount", 0)
+        if effect.get("type") == "resource" and _is_number(amount) and amount < 0:
+            new = -max(1, int(-amount * (1 - cut)))
+            if new != amount:
+                effect, changed = dict(effect, amount=new), True
+        cheaper.append(effect)
+    if not changed:
+        return effects, note
+    extra = f"{ABILITY_INFO['presidential_authority']['name']}: the cost was lower."
+    return cheaper, f"{note} {extra}".strip()
 
 
 # ---------------------------------------------------------------------------
@@ -588,6 +749,8 @@ def validate_events(events):
                 problems.append(f"{label}: not a dict")
                 continue
             problems += [f"{label}: {p}" for p in validate_requires(choice.get("requires"))]
+            if choice.get("obstacle") is not None and choice.get("obstacle") not in OBSTACLE_KINDS:
+                problems.append(f"{label}: obstacle must be one of {OBSTACLE_KINDS}, got {choice.get('obstacle')!r}")
             problems += [f"{label}: {p}" for effect in choice.get("effects") or [] for p in validate_effect(effect)]
             problems += [f"{label}: failure_effects: {p}"
                          for effect in choice.get("failure_effects") or [] for p in validate_effect(effect)]
@@ -637,15 +800,15 @@ def apply_effects(game, effects):
                     after = getattr(game, field, before)
                     actual = after - before
                     if actual:
-                        notes.append(f"{field.title()} {actual:+d}")
+                        notes.append(toned(f"{field.title()} {actual:+d}", "good" if actual > 0 else "bad"))
                     if remainder:
-                        notes.append(f"Cargo full: {remainder} {field} could not fit")
+                        notes.append(f"Cargo full: {scraps(remainder) if field == 'scrap' else f'{remainder} {field}'} could not fit")
                     continue
                 after = max(0, before + amount)
             setattr(game, field, after)
             actual = after - before
             if actual:
-                notes.append(f"{field.title()} {actual:+d}")
+                notes.append(toned(f"{field.title()} {actual:+d}", "good" if actual > 0 else "bad"))
 
             manager = getattr(game, "mission_manager", None)
 
@@ -668,18 +831,18 @@ def apply_effects(game, effects):
                     game.assign_survivors_to_vehicles()
 
             if change != 0:
-                notes.append(f"Survivors {change:+d}")
+                notes.append(toned(f"Survivors {change:+d}", "good" if change > 0 else "bad"))
         elif kind == "injury":
             # +N: N survivors are hurt ("defense": True lets the convoy's defense cut it, like a survivors loss);
             # -N: N injured survivors are treated (the critical ones first).
             if amount > 0:
                 hurt = game.injure(_defended(game, amount, effect))
                 if hurt:
-                    notes.append(f"Survivors injured +{hurt}")
+                    notes.append(toned(f"Survivors injured +{hurt}", "bad"))
             elif amount < 0:
                 healed = game.heal_injuries(-amount)
                 if healed:
-                    notes.append(f"Survivors treated {healed}")
+                    notes.append(toned(f"Survivors treated {healed}", "good"))
         elif kind in ("vehicle_damage_pct", "vehicle_damage"):
             # Percent of every vehicle's own maximum health (like an ambush); "defense": True lets defense absorb it.
             # "vehicle_damage" is the old flat-health effect: it now means the same thing, with defense always on, so
@@ -691,8 +854,8 @@ def apply_effects(game, effects):
                 damage = max(1, damage)
             if damage > 0:
                 wrecked = game.damage_vehicles(damage)
-                notes.append(f"Convoy took {damage}% damage")
-                notes.extend(f"{_vehicle_label(vehicle)} wrecked" for vehicle in wrecked)
+                notes.append(toned(f"Convoy took {damage}% damage", "bad"))
+                notes.extend(toned(f"{_vehicle_label(vehicle)} wrecked", "bad") for vehicle in wrecked)
                 if hasattr(game, "check_defeat"):
                     game.check_defeat()
         elif kind == "vehicle_repair":
@@ -709,13 +872,13 @@ def apply_effects(game, effects):
                 if remaining <= 0:
                     break
             if repaired:
-                notes.append(f"Vehicle repairs +{repaired} health")
+                notes.append(toned(f"Vehicle repairs +{repaired} health", "good"))
         elif kind == "vehicle_gain" and crew_of(effect)[0] + len(crew_of(effect)[1]) > 0:
             # A vehicle with its own people (a family and their minivan): they bring the driver, so no spare adult is needed.
             vehicle, crew_notes = gain_crewed_vehicle(game, effect.get("vehicle"), float(effect.get("health", 1.0)),
                                                       *crew_of(effect))
             if vehicle is not None:
-                notes.append(f"New vehicle: {_vehicle_label(vehicle)}")
+                notes.append(toned(f"New vehicle: {_vehicle_label(vehicle)}", "good"))
                 notes.extend(crew_notes)
             else:
                 notes.append("No new vehicle could join the convoy")   # the type is owned already or unknown
@@ -723,7 +886,7 @@ def apply_effects(game, effects):
             vehicle = gain_vehicle(game, effect.get("vehicle"), float(effect.get("health", 1.0)))
             if vehicle is not None:
                 game.assign_survivors_to_vehicles()
-                notes.append(f"New vehicle: {_vehicle_label(vehicle)}")
+                notes.append(toned(f"New vehicle: {_vehicle_label(vehicle)}", "good"))
             elif not has_spare_driver(game):
                 notes.append("No driver free for the new vehicle")
             else:
@@ -736,15 +899,15 @@ def apply_effects(game, effects):
             vehicle = lose_vehicle(game)
             if vehicle is not None:
                 game.assign_survivors_to_vehicles()
-                notes.append(f"Vehicle abandoned: {_vehicle_label(vehicle)}")
+                notes.append(toned(f"Vehicle abandoned: {_vehicle_label(vehicle)}", "bad"))
         elif kind == "berths":
             # Places on the Pacific evacuation ship (evacuation.py); nothing happens outside the evacuation.
             added = game.add_berths(amount) if hasattr(game, "add_berths") else 0
             if added:
-                notes.append(f"Ship berths {added:+d}")
+                notes.append(toned(f"Ship berths {added:+d}", "good" if added > 0 else "bad"))
         elif kind == "horde_gap":
             game.horde = max(0, game.horde + amount)
-            notes.append(f"Horde gap {amount:+d} km")
+            notes.append(toned(f"Horde gap {amount:+d} km", "good" if amount > 0 else "bad"))   # a wider gap is good news
             if hasattr(game, "check_horde_state"):
                 game.check_horde_state()   # a new danger state is announced now, not on the next day
     return notes

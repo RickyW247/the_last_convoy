@@ -144,7 +144,7 @@ def get_vehicle_sprite(vehicle_type, coarse=False):
     scale (pixel_art.whole_scale)."""
     if coarse:
         if vehicle_type not in _COARSE_CACHE:
-            _COARSE_CACHE[vehicle_type] = pixelate(get_vehicle_sprite(vehicle_type), COARSE)
+            _COARSE_CACHE[vehicle_type] = _trim_empty_bottom(pixelate(get_vehicle_sprite(vehicle_type), COARSE))
         return _COARSE_CACHE[vehicle_type]
     if vehicle_type in _SPRITE_CACHE:
         return _SPRITE_CACHE[vehicle_type]
@@ -156,7 +156,9 @@ def get_vehicle_sprite(vehicle_type, coarse=False):
         # A vehicle drawn bigger (vehicle_scene_size > 1) is shrunk less, so it has more art pixels; it is still drawn at
         # the same whole-number scale as the rest, so every art pixel is the same size on screen.
         block = SPRITE_BLOCK.get(vehicle_type) or ART_BLOCK["vehicle"] / vehicle_scene_size(vehicle_type)
-        sprite = pixelate(_trim_empty_bottom(pygame.image.load(path).convert_alpha()), block)
+        # Trim again after shrinking: rounding in pixelate can leave a transparent row under the wheels even when the
+        # PNG itself was trimmed (the vehicle would then float above the road).
+        sprite = _trim_empty_bottom(pixelate(_trim_empty_bottom(pygame.image.load(path).convert_alpha()), block))
     except (pygame.error, OSError) as exc:   # OSError covers FileNotFoundError and unreadable files
         print(f"Warning: could not load vehicle sprite {path!r} ({exc}); drawing a placeholder.", file=sys.stderr)
         sprite = _placeholder_sprite()
@@ -166,7 +168,7 @@ def get_vehicle_sprite(vehicle_type, coarse=False):
 
 # Fine reference height (art pixels at size factor 1.0) of each vehicle type, so the convoy scene can size itself from
 # the tallest vehicle without loading every PNG at launch. Measured once from the PNGs: when a PNG changes or a vehicle
-# is added, run dump_reference_heights() (below) and paste its output here. A type missing from the table is measured
+# is added, run tools/dump_reference_heights.py and paste its output here. A type missing from the table is measured
 # from its PNG as before, so a stale table never breaks anything (it only costs launch time).
 _REFERENCE_HEIGHTS = {
     'Pickup Truck': 71,
@@ -232,19 +234,98 @@ _REFERENCE_HEIGHTS = {
 }
 
 
-def dump_reference_heights():
-    """Print the _REFERENCE_HEIGHTS table for every vehicle type, measured from the PNGs. Run from the project folder:
-    python -c "from ui.vehicle_rendering import dump_reference_heights; dump_reference_heights()" """
-    if pygame.display.get_surface() is None:   # convert_alpha needs a display
-        pygame.display.init()
-        pygame.display.set_mode((1, 1))
-    from vehicle_data import VEHICLE_LOOKS
-    print("_REFERENCE_HEIGHTS = {")
-    for name in VEHICLE_LOOKS:
-        source = get_vehicle_source(name)
-        if source is not None:   # a type whose PNG cannot be loaded stays out of the table
-            print(f"    {name!r}: {max(1, round(source.get_height() / ART_BLOCK['vehicle']))},")
-    print("}")
+# Fine width (art pixels) of each sprite, like _REFERENCE_HEIGHTS but for the width the sprite really has in the game (so
+# vehicles enlarged by VEHICLE_SCENE_SIZE, SPRITE_BLOCK entries and the trailers are all included). The convoy screen lays the
+# whole convoy out from these widths and loads a picture only for the vehicles in view, so scrolling a convoy of 60 vehicles
+# does not have to build 60 sprites. Measured once from the PNGs: when a PNG, ART_BLOCK["vehicle"], VEHICLE_SCENE_SIZE,
+# TRAILER_SCENE_SIZE or SPRITE_BLOCK changes, or a vehicle is added, run tools/dump_widths.py and paste its output here
+# (tools/dump_widths.py --check says whether the table is still right). A name missing from the table is measured from its
+# PNG as before, so a stale or incomplete table never breaks the layout of a vehicle that is not in it (it only costs time).
+_REFERENCE_WIDTHS = {
+    'Pickup Truck': 177,
+    'Passenger Van': 178,
+    'School Bus': 253,
+    'Semi-Truck': 236,
+    'Fuel Tanker': 270,
+    'Ambulance': 201,
+    'Military Humvee': 191,
+    'Tow/Recovery Truck': 229,
+    'Sedan': 158,
+    'Civilian SUV': 176,
+    'Utility SUV': 170,
+    'Postal Van': 162,
+    'Box Truck': 222,
+    'City Bus': 264,
+    'Motorhome': 206,
+    'Fire Engine': 228,
+    'Hatchback': 131,
+    'Coach Bus': 281,
+    'Motorcycle': 89,
+    'Dirt Bike': 81,
+    'Delivery Van': 185,
+    'Flatbed Truck': 228,
+    'Dump Truck': 210,
+    'Military Cargo Truck': 237,
+    'Minivan': 160,
+    'Police Sedan': 162,
+    'Police SUV': 163,
+    'Prison Transport Bus': 261,
+    'Scooter': 71,
+    'Sports Car': 138,
+    'Station Wagon': 165,
+    'Taxi': 158,
+    'Armored Personnel Carrier': 263,
+    'Bulldozer': 214,
+    'Clown Car': 140,
+    'Excavator': 231,
+    'Food Truck': 220,
+    'Garbage Truck': 261,
+    'Hearse': 202,
+    'Ice Cream Van': 184,
+    'Limousine': 262,
+    'Tank': 269,
+    'Mobile Command Vehicle': 224,
+    'TV Broadcasting Van': 197,
+    'Presidential Limo': 214,
+    'Moving Truck': 240,
+    'Utility Service Truck': 231,
+    'Refrigerated Truck': 241,
+    'Landscaping Truck': 211,
+    'Car Carrier Truck': 516,
+    'Road Maintenance Truck': 191,
+    'Armored Cash Truck': 230,
+    'Crane Truck': 490,
+    'Monster Truck': 193,
+    'Tourist Bus': 284,
+    'Mobile Laboratory': 194,
+    'Vintage Police Car': 174,
+    'Wrecking Ball Truck': 295,
+    'Prototype Military Vehicle': 285,
+    'Formula 1 Car': 204,
+    'Semi-Truck Trailer': 395,
+    'Utility Trailer': 163,
+    'Flatbed Trailer': 184,
+    'Travel Trailer': 247,
+}
+
+
+def reference_sprite_width(vehicle_type, coarse=False):
+    """Width in art pixels of the sprite get_vehicle_sprite returns (the table _REFERENCE_WIDTHS; measured from the PNG when
+    the type is not in it). With coarse=True: the width of the coarse sprite (2 x 2 art pixels merged)."""
+    fine = _REFERENCE_WIDTHS.get(vehicle_type)
+    if fine is None:
+        fine = get_vehicle_sprite(vehicle_type).get_width()
+    return max(1, round(fine / COARSE)) if coarse else fine
+
+
+def reference_rig_width(vehicle_look, trailer, coarse=False):
+    """Width in art pixels of get_rig_sprite(vehicle_look, trailer, coarse), worked out without loading any picture when the
+    widths are in _REFERENCE_WIDTHS (same arithmetic as get_rig_sprite: the trailer overlaps the vehicle by the hitch)."""
+    width = reference_sprite_width(vehicle_look, coarse)
+    if not trailer:
+        return width
+    tow = reference_sprite_width(trailer, coarse)
+    return width + tow - _rig_overlap(tow)
 
 
 def reference_sprite_height(vehicle_type, coarse=False):

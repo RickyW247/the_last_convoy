@@ -5,10 +5,10 @@ How it works
     keys do too wherever they have no other job; ENTER or SPACE presses the focused button.
   * Arrows with another job (on the settings screen Up / Down go to the button above / below): Up / Down turn the instructions pages, pick a vehicle on the vehicles screen (Left / Right flip its table pages) or an upgrade on the upgrade screen; Left / Right
     cycle the map destination through every stop in left-to-right order (wrapping) or flip survivors / missions pages (on the instructions they move the focus).
-    On the convoy screen Up / Down move the focus to the button above / below (MENU counts as above the top row);
-    Left / Right go to the previous / next button in reading order (Right on REPAIR reaches TRAVEL), then MENU, then
-    the convoy scroll arrows "<" ">" of a long convoy (Right on ">" reaches SCAVENGE). With the arrows: Up from
-    SCAVENGE / REPAIR reaches "<" / ">", Up again reaches MENU, Up from MENU reaches VEHICLES.
+    On the convoy screen Up / Down move through layers (HUD buttons MENU / BACKGROUND, the scroll arrows "<" ">" of a long
+    convoy, the HISTORY bar, the action buttons; by position inside the actions, wrapping at the ends); Left / Right walk the
+    actions in reading order, then HISTORY, then the HUD buttons in reading order (BACKGROUND then MENU when the icon is left of MENU,
+    MENU then BACKGROUND when it is under MENU), then "<" and ">", and wrap back to the first action.
   * PageUp / PageDown scroll the instructions (Home / End: top / bottom), turn the credits pages (Home / End: first /
     last page) and the vehicle table's pages (Home / End: first / last). The mouse wheel does the same.
   * History screen: Up / Down scroll, Left / Right move the focus over NEWER, OLDER, BACK and MENU (ENTER presses),
@@ -16,7 +16,7 @@ How it works
     return to the popup.
   * Survivors / missions: Up / Down move the focus by screen position (Up from the top row reaches MENU), Left / Right turn pages.
   * Letter keys on the convoy screen: S scavenge (opens the site popup), R repair, M map, V vehicles, P survivors,
-    J missions. H opens / closes the full event history (the RECENT EVENTS bar is its button) on every screen of a run;
+    J missions. B opens / closes your background (the icon button in the HUD, beside MENU; read only; BACK / B / ESC return). H opens / closes the full event history (the RECENT EVENTS bar is its button) on every screen of a run;
     there PgUp / PgDn / Home / End and Up / Down scroll, Left / Right = NEWER / OLDER, ESC goes back.
     O opens / closes the pause menu anywhere; ESC goes back one level (the convoy screen opens the pause menu,
     the title screen quits).
@@ -27,7 +27,7 @@ How it works
     popup): 1-9 tick / untick a vehicle (it starts with the suggested ones ticked), Tab / arrows move the focus over the
     vehicles and ABANDON, ENTER / SPACE on a vehicle tick it, on ABANDON (the focus starts there) give up all the ticked
     ones. ABANDON works only when exactly as many are ticked as must go. It cannot be cancelled: ESC does nothing.
-  * The ending popup: Tab / arrows and ENTER / SPACE pick PLAY AGAIN / TITLE SCREEN (no number keys); ESC goes to the title screen.
+  * The ending popup: Tab / arrows and ENTER / SPACE pick PLAY AGAIN / HISTORY / ACHIEVEMENTS / TITLE SCREEN (no number keys); H opens the history, A the achievements (COMPLETED tab); ESC goes to the title screen.
   * Event popup: 1-4 pick that choice; Tab / arrows move the focus outline (it starts on no choice, so a stray ENTER
     does nothing) and ENTER / SPACE select. The result popup's OK button is focused: ENTER / SPACE / ESC dismiss it.
   * ESC on the title screen asks "press ESC again to quit" (game.quit_armed); any other key cancels it.
@@ -45,8 +45,10 @@ This module owns no game rules: it only turns keys into the same calls the butto
 """
 import pygame
 
-from buttons import request_scavenge
+import settings_store
+from .buttons import request_scavenge
 from paging import turn_upgrade_page, upgrade_page
+from config import DIFFICULTY_ORDER, difficulty_names
 from credits_items import turn_credits_page
 from layout import LINE_H, instructions_layout, vehicles_layout
 from layout.upgrade import upgrade_layout
@@ -107,11 +109,11 @@ def _preferred_label(game, kind):
     if game.screen == "lore":
         return "CONTINUE"
     if game.screen == "background":
-        return "START GAME"
+        return "CONTINUE"
     if game.screen == "map":
         return "TRAVEL"
     if game.screen == "difficulty":
-        return game.difficulty
+        return "START GAME" if game.setup_difficulty else game.difficulty
     if game.screen == "vehicles":
         return "BACK"   # ABANDON / RECOVER are one stray ENTER away from a lost vehicle or spent scrap
     if game.screen == "upgrade":
@@ -119,6 +121,8 @@ def _preferred_label(game, kind):
     if game.screen == "missions":
         return "BACK"   # not the other filter tab (it looked like the page we were on), nor ACCEPT / ABANDON
     if game.screen == "history":
+        return "BACK"
+    if game.screen == "background_info":
         return "BACK"
     if game.screen == "achievements":
         return "BACK"
@@ -193,6 +197,7 @@ class KeyNav:
         for i, button in enumerate(buttons):
             button.focused = (
                 i == self.index
+                and not self._focus_locked()   # keyboard focus off: no outline
                 and not (self.context and self.context[1] == "sites" and i < len(buttons) - 2)
                 and not (self.context and self.context[1] == "abandon" and not button.enabled)   # no outline on a greyed ABANDON
             )
@@ -204,7 +209,9 @@ class KeyNav:
             self.label = None
 
     def move(self, buttons, step):
-        """Focus the next (+1) or previous (-1) enabled button, wrapping round."""
+        """Focus the next (+1) or previous (-1) enabled button, wrapping round (not when the setting is off)."""
+        if self._focus_locked():
+            return
         enabled = [i for i, b in enumerate(buttons) if b.enabled]
         if not enabled:
             return
@@ -215,11 +222,30 @@ class KeyNav:
         self.index = enabled[position]
 
     def press(self, game, buttons):
+        if self._focus_locked():
+            return   # keyboard focus is off: ENTER / SPACE press nothing
         if 0 <= self.index < len(buttons) and buttons[self.index].enabled:
             press_button(game, buttons[self.index])
 
     # ---- keys ----
+    def _focus_locked(self):
+        """True when the "keyboard moves button focus" setting is off: Tab / arrows do not move the focus, no outline is
+        drawn and ENTER / SPACE press nothing (except YES on the "are you sure?" popup). Applies on every screen, the
+        settings screen included (the option can then only be switched back on with the mouse)."""
+        return not settings_store.keyboard_focus_enabled()
+
     def handle_key(self, game, event, buttons, kind, size):
+        """Handle one KEYDOWN (no event or result popup is open); see _handle_key. With the "keyboard moves button
+        focus" setting off, whatever the key did to the focus (Tab, arrows) is undone and ENTER presses nothing; its
+        other jobs (turning pages, picking a map stop or vehicle, shortcut letters) still work."""
+        self.sync(game, buttons, kind)
+        context, index = self.context, self.index
+        result = self._handle_key(game, event, buttons, kind, size)
+        if self._focus_locked() and self.context == context:
+            self.index = index
+        return result
+
+    def _handle_key(self, game, event, buttons, kind, size):
         """Handle one KEYDOWN (no event or result popup is open). `buttons` is what the keys act on: the screen's
         buttons, or the ending popup's. Returns False when the game should quit."""
         self.sync(game, buttons, kind)
@@ -245,6 +271,14 @@ class KeyNav:
             game.toggle_menu()   # on every screen, including the title, lore and pause-menu screens
             if game.screen != before:
                 play_click(game, "MENU")
+        elif key == pygame.K_a and game.status != "playing" and (kind == "end" or game.screen == "achievements"):
+            if game.screen == "achievements":
+                game.close_achievements()   # back to the ending popup
+                play_click(game, "BACK")
+            else:
+                game.open_end_achievements()   # the ending popup's ACHIEVEMENTS button
+                if game.screen == "achievements":
+                    play_click(game, "ACHIEVEMENTS")
         elif key == pygame.K_h and game.status != "playing":
             if game.screen == "history":
                 game.close_history()
@@ -383,7 +417,11 @@ class KeyNav:
         elif key in ARROW_KEYS:
             self.move(buttons, -1 if key in (pygame.K_UP, pygame.K_LEFT) else 1)
         elif key in ENTER_KEYS:
-            self.press(game, buttons)
+            if self._focus_locked():
+                game.confirm_yes()   # keyboard focus is off, so there is no focused button: ENTER / SPACE confirm
+                play_click(game, "YES")
+            else:
+                self.press(game, buttons)
 
     def event_key(self, game, event, buttons):
         """Navigation keys on the event popup (its 1-4 keys are handled by main.py). Returns the index of the
@@ -394,7 +432,8 @@ class KeyNav:
             self.move(buttons, -1 if event.mod & pygame.KMOD_SHIFT else 1)
         elif key in ARROW_KEYS:
             self.move(buttons, -1 if key in (pygame.K_UP, pygame.K_LEFT) else 1)
-        elif key in ENTER_KEYS and 0 <= self.index < len(buttons) and buttons[self.index].enabled:
+        elif key in ENTER_KEYS and not self._focus_locked() and 0 <= self.index < len(buttons) \
+                and buttons[self.index].enabled:
             play_click(game, "EVENT CHOICE")
             return buttons[self.index].action()
         return None
@@ -405,13 +444,20 @@ class KeyNav:
             game.close_history()            # history: BACK to where it was opened (the ending popup after a finished run)
             play_click(game, "BACK")
             return True
+        if game.screen == "achievements" and game.status != "playing":
+            game.close_achievements()       # achievements opened from the ending popup: BACK to the popup
+            play_click(game, "BACK")
+            return True
         if game.status != "playing":
             game.return_to_title()          # from the ending popup
             play_click(game, "TITLE SCREEN")
             return True
         screen = game.screen
         if screen == "difficulty":
-            game.show_menu_screen("settings")   # one level back: to the settings
+            if game.setup_difficulty:
+                game.show_background()          # the new-game step: one level back to the background screen
+            else:
+                game.show_menu_screen("settings")   # one level back: to the settings
         elif screen in ("instructions", "settings", "achievements"):
             game.show_menu_screen("menu")   # one level back: to the pause menu
         elif screen == "credits":
@@ -427,6 +473,8 @@ class KeyNav:
             game.show_lore()                # one level back: to the lore screen
         elif screen == "history":
             game.close_history()
+        elif screen == "background_info":
+            game.close_background_info()    # back to the screen it was opened from
         elif screen == "upgrade":
             game.close_upgrade_screen()     # one level back: to the vehicles screen
         elif screen in ("map", "vehicles", "missions", "survivors"):
@@ -448,7 +496,7 @@ class KeyNav:
         vertical = key in (pygame.K_UP, pygame.K_DOWN)
         screen = game.screen
 
-        if game.status != "playing" and screen != "history":
+        if game.status != "playing" and screen not in ("history", "achievements"):
             self.move(buttons, step)
 
         elif screen == "map":
@@ -505,6 +553,22 @@ class KeyNav:
                     if button.label == wanted and button.enabled:
                         press_button(game, button)
 
+        elif screen == "difficulty" and game.setup_difficulty and vertical:
+            self._setup_difficulty_vertical(game, key, buttons)
+
+        elif screen == "difficulty" and game.setup_difficulty:
+            # Left / Right walk one ring: SANDBOX, BACK, START GAME, Easy, Normal, Hard, and back to SANDBOX.
+            ring = [i for i in (self._find(buttons, label) for label in self._setup_ring(game, buttons))
+                    if i is not None and buttons[i].enabled]
+            if self.index in ring:
+                self.index = ring[(ring.index(self.index) + step) % len(ring)]
+            elif ring:
+                self.index = ring[0 if step > 0 else -1]
+
+        elif screen == "difficulty" and key == pygame.K_UP and self._focus_on_level(buttons) \
+                and self._focus_first(buttons, ("MENU",)):
+            pass   # the settings' difficulty page: Up from a difficulty card reaches MENU (when the HUD has one)
+
         elif screen == "settings" and vertical:
             self._move_spatial(buttons, key)   # the button above / below (a row of - / + buttons is not a list)
 
@@ -534,14 +598,28 @@ class KeyNav:
                 return True
         return False
 
+    CONVOY_SPECIAL = ("HISTORY", "MENU", "BACKGROUND", "<", ">")
+
+    def _convoy_hud_order(self, buttons):
+        """Indices of the enabled MENU / BACKGROUND buttons in reading order: BACKGROUND first when it sits left of MENU,
+        otherwise (under MENU) MENU first."""
+        menu, background = self._find(buttons, "MENU"), self._find(buttons, "BACKGROUND")
+        found = [i for i in (menu, background) if i is not None and buttons[i].enabled]
+        if len(found) == 2 and buttons[background].rect.centerx < buttons[menu].rect.left:
+            return [background, menu]
+        return found
+
     def _convoy_horizontal(self, buttons, step):
-        """Left / Right on the convoy screen walk one ring: the action buttons in reading order, then the HISTORY bar, then MENU, then the
-        convoy scroll arrows "<" and ">" (they exist only for a long convoy), and back to the first action. So Right
-        on VEHICLES reaches MENU, Right on MENU reaches "<", Right on "<" reaches ">", Right on ">" reaches SCAVENGE;
-        Left does the same the other way round. Disabled buttons are skipped."""
-        special = ("HISTORY", "MENU", "<", ">")
-        ring = [i for i, b in enumerate(buttons) if b.enabled and b.label not in special]
-        for label in special:
+        """Left / Right on the convoy screen walk one ring: the action buttons in reading order, the HISTORY bar, the HUD
+        buttons in reading order (BACKGROUND then MENU when the icon is left of MENU; MENU then BACKGROUND when it is under
+        MENU; either is missing when the window has no room), then the convoy scroll arrows "<" ">" (long convoys only),
+        and back to the first action. Disabled buttons are skipped."""
+        ring = [i for i, b in enumerate(buttons) if b.enabled and b.label not in self.CONVOY_SPECIAL]
+        history = self._find(buttons, "HISTORY")
+        if history is not None and buttons[history].enabled:
+            ring.append(history)
+        ring += self._convoy_hud_order(buttons)
+        for label in ("<", ">"):
             i = self._find(buttons, label)
             if i is not None and buttons[i].enabled:
                 ring.append(i)
@@ -552,21 +630,82 @@ class KeyNav:
         else:
             self.index = ring[0 if step > 0 else -1]
 
-    def _convoy_vertical(self, buttons, key):
-        """Up / Down on the convoy screen. With the scroll arrows present: Up from SCAVENGE goes to "<" and from REPAIR
-        to ">", Up from an arrow goes to MENU, Up from MENU goes to VEHICLES (Down goes the opposite way). Otherwise,
-        and for the other buttons, the nearest button above / below is chosen (_move_spatial)."""
+    @staticmethod
+    def _setup_ring(game, buttons):
+        """The labels of the new-game difficulty screen in Left / Right order (SANDBOX's label changes: ON / OFF)."""
+        sandbox = next((b.label for b in buttons if b.label.startswith("SANDBOX")), "SANDBOX")
+        return (sandbox, "BACK", "START GAME") + tuple(difficulty_names(game))
+
+    def _focus_on_level(self, buttons):
+        """True when the focus is on one of the difficulty cards (Easy / Normal / Hard or Extra Hard)."""
+        return 0 <= self.index < len(buttons) and (buttons[self.index].label in DIFFICULTY_ORDER
+                                                    or buttons[self.index].label == "Extra Hard")
+
+    def _setup_difficulty_vertical(self, game, key, buttons):
+        """Up / Down on the new-game difficulty screen, where SANDBOX sits above the cards and START GAME / BACK below
+        them: Up from a difficulty goes to SANDBOX, Down goes to START GAME; Up from START GAME or BACK returns to the
+        current difficulty, Down from SANDBOX returns to it too, and the ends wrap round (Up from SANDBOX: START GAME;
+        Down from START GAME / BACK: SANDBOX)."""
         current = buttons[self.index].label if 0 <= self.index < len(buttons) else None
-        if self._find(buttons, "<") is not None:   # the arrows exist: a long convoy
-            if key == pygame.K_UP:
-                targets = {"SCAVENGE": ("<", ">", "MENU"), "REPAIR": (">", "<", "MENU"),
-                           "<": ("MENU",), ">": ("MENU",), "MENU": ("VEHICLES",)}
+        sandbox = next((b.label for b in buttons if b.label.startswith("SANDBOX")), None)
+        shown = difficulty_names(game)
+        levels = (game.difficulty, "Normal", "Easy", shown[-1])   # the card to come back to
+        if current in shown:
+            targets = (sandbox,) if key == pygame.K_UP else ("START GAME",)
+        elif current == sandbox:
+            targets = ("START GAME",) if key == pygame.K_UP else levels
+        elif current in ("START GAME", "BACK"):
+            targets = levels if key == pygame.K_UP else (sandbox,)
+        else:
+            targets = ()
+        if not self._focus_first(buttons, [t for t in targets if t]):
+            self.move(buttons, -1 if key == pygame.K_UP else 1)
+
+    def _convoy_vertical(self, buttons, key):
+        """Up / Down on the convoy screen move through layers, top to bottom: the HUD buttons (MENU and BACKGROUND; one
+        layer when side by side, two when BACKGROUND is under MENU), the scroll arrows "<" ">", the HISTORY bar, the action
+        buttons. Inside the actions the nearest button above / below by position is chosen; at the edge of the actions (or
+        from any other layer) the focus goes to the next layer, onto the button closest in x (entering the actions from
+        above lands on the top row, from below on the bottom row). The ends wrap round. Disabled buttons are skipped."""
+        step = -1 if key == pygame.K_UP else 1
+        if not 0 <= self.index < len(buttons):
+            self.move(buttons, step)
+            return
+        enabled = lambda label: [i for i, b in enumerate(buttons) if b.label == label and b.enabled]
+        actions = [i for i, b in enumerate(buttons) if b.enabled and b.label not in self.CONVOY_SPECIAL]
+        hud_layers = []
+        for i in sorted(self._convoy_hud_order(buttons), key=lambda j: buttons[j].rect.top):
+            if hud_layers and buttons[i].rect.top < buttons[hud_layers[-1][0]].rect.bottom:
+                hud_layers[-1].append(i)   # level with the previous HUD button: the same layer
             else:
-                targets = {"MENU": ("<", ">", "SCAVENGE"), "<": ("SCAVENGE",), ">": ("REPAIR", "SCAVENGE"),
-                           "VEHICLES": ("MENU",)}
-            if current in targets and self._focus_first(buttons, targets[current]):
+                hud_layers.append([i])
+        layers = [l for l in hud_layers + [enabled("<") + enabled(">"), enabled("HISTORY"), actions] if l]
+        here = next((n for n, layer in enumerate(layers) if self.index in layer), None)
+        if here is None:
+            self.move(buttons, step)
+            return
+        if self.index in actions:   # position-based movement inside the action buttons
+            cx, cy = buttons[self.index].rect.center
+            best, best_score = None, None
+            for i in actions:
+                along = (buttons[i].rect.centery - cy) * step
+                if i != self.index and along > 0:
+                    score = along + 2 * abs(buttons[i].rect.centerx - cx)
+                    if best_score is None or score < best_score:
+                        best, best_score = i, score
+            if best is not None:
+                self.index = best
                 return
-        self._move_spatial(buttons, key)
+        target = layers[(here + step) % len(layers)]
+        if len(layers) == 1:
+            self.move(buttons, step)
+            return
+        if target is actions:   # the row the focus comes in on: top when moving down into it, bottom when wrapping up
+            rows = [buttons[i].rect.centery for i in actions]
+            row = min(rows) if step > 0 else max(rows)
+            target = [i for i in actions if abs(buttons[i].rect.centery - row) <= 4]
+        cx = buttons[self.index].rect.centerx
+        self.index = min(target, key=lambda i: abs(buttons[i].rect.centerx - cx))
 
     def _move_spatial(self, buttons, key):
         """Focus the nearest enabled button above (Up) or below (Down) the focused one, judged by where the buttons
@@ -636,6 +775,10 @@ class KeyNav:
             game.toggle_history()   # every screen of a run in progress, never over a popup (Game.open_history)
             if game.screen != screen:
                 play_click(game, "BACK" if screen == "history" else "HISTORY")
+        elif key == pygame.K_b:
+            game.toggle_background_info()   # only on the screens of a run in progress (Game.can_open_background_info)
+            if game.screen != screen:
+                play_click(game, "BACK" if screen == "background_info" else "BACKGROUND")
         elif key == pygame.K_m:
             game.toggle_map()   # only on the screens of a run in progress (Game.toggle_map)
             if game.screen != screen:

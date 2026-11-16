@@ -13,12 +13,12 @@ def history_layout(width, height):
     fit); `showing` / `page` are the two halves of the footer ("Rows 1-9 of 40" and a scroll hint)."""
     f = screen_frame(width, height)
     gap, inner, header, panel, k = f["gap"], f["inner"], f["header"], f["panel"], f["k"]
-    lh = tpx(LINE_H, k)
+    lh = tpx(20, k)   # the subtitle row: 16 px pixel text needs more than LINE_H (16)
     subtitle = (inner[0], rect_bottom(header) + 2, inner[2], lh)
     top = rect_bottom(subtitle) + gap
     list_rect, content, footer = _list_panel(inner, top, f["button_row"][1] - gap, k)
     rows = (content[0], content[1], content[2], max(0, footer[1] - LIST_HEAD_GAP - content[1]))
-    showing, hint = _split_footer(footer, 0.5)
+    showing, hint = _split_footer(footer, 0.32)   # the hint is the longer text
 
     bw = clamp(int(inner[2] * 0.15), tpx(80, k), tpx(140, k))
     _, right = buttons_in_row(f["button_row"], [], [bw, bw, bw], gap)

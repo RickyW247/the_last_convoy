@@ -5,7 +5,8 @@ from widgets import PIX, draw_frame, draw_panel
 
 from layout import confirm_popup_layout
 from layout.popups import confirm_body_lines
-from textscale import text_k
+from config import CONFIRM_LINE_GAP
+from textscale import text_k, tpx
 from theme import HEAD_FONTS, MUTED, PANEL, WHITE, YELLOW
 from widgets import draw_heading, draw_lines, fit_paragraph, fit_variants, screen_fonts, text_in_rect
 
@@ -17,7 +18,7 @@ CONFIRM_TITLES = {   # game.confirm_popup -> the popup's heading
     "difficulty": "RESTART REQUIRED",       # changing the difficulty of a run in progress
     "uninstall": "UNINSTALL UPGRADE?",     # taking an upgrade off a vehicle (free; may lose seats / supplies)
     "reset_achievements": "RESET ACHIEVEMENTS?",   # achievements screen: erase every achievement and counter
-    "daycost": "A SURVIVOR WILL LEAVE",   # a repair / recovery that takes a day with too little food or water
+    "daycost": "A SURVIVOR WILL LEAVE",   # a repair / upgrade / recovery that takes a day with too little food or water (day_cost_pending["title"] says "THE HORDE WILL ATTACK" when overrun)
 }
 
 
@@ -33,7 +34,10 @@ def draw_confirm_popup(surface, game, buttons):
     draw_panel(surface, g["panel"], PANEL, 1)
     draw_frame(surface, g["panel"], YELLOW, 2 * PIX)
 
-    draw_heading(surface, CONFIRM_TITLES.get(action, "ARE YOU SURE?"), g["title"], YELLOW,
+    title = CONFIRM_TITLES.get(action, "ARE YOU SURE?")
+    if action == "daycost":
+        title = (getattr(game, "day_cost_pending", None) or {}).get("title", title)
+    draw_heading(surface, title, g["title"], YELLOW,
                  HEAD_FONTS if text_k(*size) <= 1.0 else None, "center")
 
     bx, by, bw, bh = g["body"]
@@ -49,9 +53,10 @@ def draw_confirm_popup(surface, game, buttons):
         message = game.uninstall_text()
     if action == "daycost":   # the text depends on what is short (see SurvivalMixin.confirm_day_cost)
         message = (getattr(game, "day_cost_pending", None) or {}).get("text", "This takes a day. Go ahead anyway?")
-    font, lines = fit_paragraph(message, (body, medium, small, tiny), bw, bh, line_gap=4)
-    block = len(lines) * (font.get_linesize() + 4)
-    draw_lines(surface, lines, (bx, by + max(0, (bh - block) // 2), bw, bh), font, WHITE, "center", 4)
+    gap = tpx(CONFIRM_LINE_GAP, text_k(*size))   # config.CONFIRM_LINE_GAP
+    font, lines = fit_paragraph(message, (body, medium, small, tiny), bw, bh, line_gap=gap)
+    block = len(lines) * (font.get_linesize() + gap)
+    draw_lines(surface, lines, (bx, by + max(0, (bh - block) // 2), bw, bh), font, WHITE, "center", gap)
 
     for button in buttons:
         button.draw(surface)

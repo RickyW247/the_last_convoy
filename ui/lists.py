@@ -20,17 +20,25 @@ def _no_manager(surface, message, rect, buttons, k=1.0):
         button.draw(surface)
 
 
-def _draw_conditions(surface, game, cells, font):
+def _draw_conditions(surface, game, cells, font, big=None):
     """The row of three cells under the subtitle: how many survivors are in each stage of hunger, thirst and injury
     (game.condition_report). The conditions overlap, so the numbers do not have to add up to the total. A cell is
     red when anyone is in its worst stage, orange when anyone is in the mild one, muted when nobody is affected."""
     report = game.condition_report()
     rows = (("HUNGER", "hungry", "starving"), ("THIRST", "thirsty", "dehydrated"), ("INJURY", "injured", "critical"))
+    cards = []
     for cell, (title, mild, severe) in zip(cells, rows):
         a, b = report[mild], report[severe]
         color = RED if b else ORANGE if a else MUTED
         variants = (f"{title}  {a} {mild}, {b} {severe}", f"{a} {mild}, {b} {severe}", f"{mild.title()} {a} / {severe.title()} {b}",
                     f"{a} / {b}")
+        cards.append((cell, color, variants))
+    # The larger (16 px) font only when every cell can still show its words (one of the first three wordings);
+    # otherwise the 8 px font keeps the full text. One font for all three cells so they match.
+    if big is not None and all(any(big.size(v)[0] <= cell[2] and big.get_linesize() <= cell[3] for v in variants[:3])
+                               for cell, _c, variants in cards):
+        font = big
+    for cell, color, variants in cards:
         text_in_rect(surface, fit_variants(font, cell[2], variants), cell, color, font)
 
 
@@ -39,12 +47,14 @@ def draw_survivors_screen(surface, game, buttons):
     the page numbers always match the rows on screen. The page is shown clamped (buttons.clamp_pages stores it)."""
     g = survivors_layout(*surface.get_size())
     tiny, small = scaled_font(surface.get_size(), 13), scaled_font(surface.get_size(), 15)
+    medium = scaled_font(surface.get_size(), 17)   # 16 px pixel font; 13 and 15 are both 8 px
     surface.fill(SCREEN_BG)
     draw_panel(surface, g["panel"], PANEL, 1)
     draw_heading(surface, "SURVIVORS", g["header"])
-    sx, sy, sw, _sh = g["subtitle"]
-    text_in_rect(surface, fit_variants(tiny, sw, ("People travelling with your convoy.", "Your convoy's people.")),
-                  g["subtitle"], MUTED, tiny)
+    sx, sy, sw, sh = g["subtitle"]
+    subtitle_variants = ("People travelling with your convoy.", "Your convoy's people.")
+    sub_font = pick_font((medium, tiny), [subtitle_variants[-1]], sw, sh)
+    text_in_rect(surface, fit_variants(sub_font, sw, subtitle_variants), g["subtitle"], MUTED, sub_font)
 
     manager = getattr(game, "survivor_manager", None)
     if manager is None:
@@ -52,10 +62,12 @@ def draw_survivors_screen(surface, game, buttons):
         return
 
     survivors = manager.get_survivors()
-    total_text = fit_variants(small, g["total"][2], (f"TOTAL SURVIVORS: {len(survivors)}", f"TOTAL: {len(survivors)}"))
-    text_in_rect(surface, total_text, g["total"], GREEN, small, "right")
+    total_variants = (f"TOTAL SURVIVORS: {len(survivors)}", f"TOTAL: {len(survivors)}")
+    total_font = pick_font((medium, small), [total_variants[-1]], g["total"][2], g["total"][3])
+    total_text = fit_variants(total_font, g["total"][2], total_variants)
+    text_in_rect(surface, total_text, g["total"], GREEN, total_font, "right")
 
-    _draw_conditions(surface, game, g["conditions"], tiny)
+    _draw_conditions(surface, game, g["conditions"], tiny, medium)
 
     draw_panel(surface, g["list"], CARD_BG, -1)
     per_page = g["per_page"]
@@ -66,8 +78,11 @@ def draw_survivors_screen(surface, game, buttons):
 
     hx, hy, hw, hh = g["heading"]
     columns = g["columns"]
-    for (x, w), label in zip(columns, ("NAME", "GENDER", "AGE", "VEHICLE")):
-        text_in_rect(surface, label, (x + 4, hy, w - 8, hh), GREEN, tiny)
+    labels = ("NAME", "GENDER", "AGE", "VEHICLE")
+    head_font = next((f for f in (medium, tiny) if f.get_linesize() <= hh
+                      and all(f.size(label)[0] <= w - 8 for label, (_x, w) in zip(labels, columns))), tiny)
+    for (x, w), label in zip(columns, labels):
+        text_in_rect(surface, label, (x + 4, hy, w - 8, hh), GREEN, head_font)
     pygame.draw.line(surface, (70, 82, 86), (hx, hy + hh), (hx + hw, hy + hh), 1)
 
     survivor_vehicles = getattr(game, "survivor_vehicles", {})
@@ -93,10 +108,13 @@ def draw_survivors_screen(surface, game, buttons):
             text_in_rect(surface, cell, (x + 4, y, w - 8, row_h - 2), color, font)
 
     shown = f"Showing {start + 1 if survivors else 0}-{start + len(page_survivors)} of {len(survivors)}"
-    text_in_rect(surface, fit_variants(tiny, g["showing"][2], (shown, f"{start + 1 if survivors else 0}-"
-                                                                  f"{start + len(page_survivors)}/{len(survivors)}")),
-                  g["showing"], MUTED, tiny)
-    text_in_rect(surface, f"PAGE {page + 1}/{pages}", g["page"], WHITE, tiny, "right")
+    shown_variants = (shown, f"{start + 1 if survivors else 0}-{start + len(page_survivors)}/{len(survivors)}")
+    showing_font = pick_font((medium, tiny), [shown_variants[-1]], g["showing"][2], g["showing"][3])
+    text_in_rect(surface, fit_variants(showing_font, g["showing"][2], shown_variants), g["showing"], MUTED,
+                 showing_font)
+    page_text = f"PAGE {page + 1}/{pages}"
+    page_font = pick_font((medium, tiny), [page_text], g["page"][2], g["page"][3])
+    text_in_rect(surface, page_text, g["page"], WHITE, page_font, "right")
     for button in buttons:
         button.draw(surface)
 
@@ -223,9 +241,11 @@ def draw_missions_screen(surface, game, buttons):
     surface.fill(SCREEN_BG)
     draw_panel(surface, g["panel"], PANEL, 1)
     draw_heading(surface, "MISSIONS", g["title"])
-    text_in_rect(surface, fit_variants(tiny, g["subtitle"][2], (
-        "Review objectives, track progress, and accept missions.", "Review objectives and accept missions.")),
-        g["subtitle"], MUTED, tiny)
+    # The subtitle and the page number use the 16 px pixel font (logical 17) when it fits their row; 13 and 15 are both 8 px.
+    medium = scaled_font(surface.get_size(), 17)
+    subtitle_variants = ("Review objectives, track progress, and accept missions.", "Review objectives and accept missions.")
+    sub_font = pick_font((medium, tiny), [subtitle_variants[-1]], g["subtitle"][2], g["subtitle"][3])
+    text_in_rect(surface, fit_variants(sub_font, g["subtitle"][2], subtitle_variants), g["subtitle"], MUTED, sub_font)
 
     manager = getattr(game, "mission_manager", None)
     if manager is None:
@@ -246,7 +266,9 @@ def draw_missions_screen(surface, game, buttons):
             draw_mission_card(surface, mission_id, state, card, parts, tiny, small, k,
                               _unfinished_prerequisites(manager, state))
 
-    text_in_rect(surface, f"PAGE {page + 1}/{pages}", g["footer"], WHITE, tiny, "center")
+    page_text = f"PAGE {page + 1}/{pages}"
+    page_font = pick_font((medium, tiny), [page_text], g["footer"][2], g["footer"][3])
+    text_in_rect(surface, page_text, g["footer"], WHITE, page_font, "center")
     current = {"Active": "OPEN", "Completed": "COMPLETED"}.get(game.mission_filter)
     for button in buttons:
         button.draw(surface, selected=button.label == current)   # the open tab is drawn highlighted

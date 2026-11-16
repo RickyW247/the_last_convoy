@@ -37,6 +37,12 @@ class ReadmeTests(unittest.TestCase):
         version = re.search(r"Version: (\d+\.\d+)", self.doc).group(1)
         self.assertIn(f"- {version}:", self.doc, f"no version-history entry for {version}")
 
+    def test_readme_version_is_the_newest_history_entry(self):
+        version = tuple(int(n) for n in re.search(r"Version: (\d+)\.(\d+)", self.doc).groups())
+        entries = re.findall(r"^- (\d+)\.(\d+)[:\-]", self.doc, re.MULTILINE)
+        newest = max(tuple(int(n) for n in entry) for entry in entries)
+        self.assertEqual(version, newest, "the Version line and the newest history entry disagree")
+
     def test_readme_has_the_standing_instructions(self):
         self.assertIn("without being asked", self.doc)
 
@@ -47,6 +53,6 @@ class ReadmeTests(unittest.TestCase):
             name = os.path.basename(relative)
             if name == "__init__.py":
                 continue
-            if f"{relative}:" not in self.doc and f"{name}:" not in self.doc:
+            if relative not in self.doc and not re.search(rf"(?<![\w/]){re.escape(name)}", self.doc):
                 missing.append(relative)
         self.assertEqual(missing, [], "not listed in the README project files")

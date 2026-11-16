@@ -31,12 +31,16 @@ Coverage:
                                  VehicleSpriteTests, UpgradeCatalogueTests, VehicleUpgradeTests, GameUpgradeTests)
 - tests/test_layouts.py ........ window-pixel layouts of every screen and popup at many window sizes
                                  (ScreenLayoutTests, ListScreenLayoutTests)
-- tests/test_screens.py ........ buttons.py and ui screens: title, lore, menu, instructions, convoy, ending,
-                                 vehicle placement (ScreenButtonTests, ScreenDrawingTests, ConvoyDrawingTests)
+- tests/test_screens.py ........ buttons.py and ui screens: title, lore, background, menu, settings, difficulty,
+                                 save slots, convoy, vehicles, popups, ending, vehicle placement
+                                 (ScreenButtonTests, ScreenDrawingTests, ConvoyDrawingTests)
 - tests/test_history.py ........ the history log and its screen navigation (HistoryLogTests,
                                  HistoryNavigationTests)
 - tests/test_savegame.py ....... savegame.py: slots, round trip, damaged files (SaveGameTests, DamagedSaveTests)
-- tests/test_helpers.py ........ widgets.py, layout.py, config.py helpers (HelperTests)
+- tests/test_helpers.py ........ config, theme, widgets (text fitting, bars, Button), layout zombie slots, pixel_art
+                                 and the convoy scene maths, no assets needed (HelperTests, ConfigTests, ThemeTests,
+                                 TextHelperTests, BarTests, ButtonTests, PixelArtTests, ConvoySceneMathTests,
+                                 AnimationClockTests)
 - tests/test_text_data.py ...... instructions_data.py and story_data.py (InstructionsTextTests, StoryTextTests)
 - tests/test_headless_game.py .. the game rules work without pygame or settings (HeadlessGameTests)
 - tests/test_abilities.py ...... vehicle special abilities (AbilityDataTests, ReinforcedProtectionTests,

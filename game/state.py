@@ -3,13 +3,15 @@
 This module imports no pygame code: the real music / sound managers (and settings.json) are only loaded when
 Game() is built without injected ones. Tests pass Game(music=NullAudio(), sound=NullAudio()) (game/null_audio.py).
 """
+from achievement_data import BY_ID
 from achievements import AchievementTracker, default_path
-from background_data import DEFAULT_BACKGROUND, starting_vehicles
+from background_data import DEFAULT_BACKGROUND, starting_upgrades, starting_vehicles
 from config import MAP_LAYOUT
 from .event_manager import EventManager
-from history_log import add_entry
+from .history_log import add_entry
 from map_data import NODES, START, choose_layout
 from .mission_manager import MissionManager
+from .null_audio import NullAudio
 from .survivor_manager import SurvivorManager
 
 from .vehicle import Vehicle
@@ -87,6 +89,7 @@ def _screen_property():
 
 class StateMixin:
     """__init__, reset and the small bookkeeping every other part of Game uses (say, end_run, stop / vehicle counts)."""
+    _say_kind = "line"      # the history kind of what say() logs: "result" while an event choice is being resolved (travel.py)
     _outcome_lines = None   # while a scavenge runs: the log lines it says, collected for the result popup
     achievements = None     # the AchievementTracker (set in __init__; kept across restarts)
     sandbox_used = False    # sandbox was on at some point in this run (set in reset / toggle_sandbox / save load)
@@ -107,7 +110,7 @@ class StateMixin:
         self.sandbox = False        # SANDBOX MODE (difficulty screen): infinite fuel, food, water and scrap; not part of reset()
         self.difficulty = "Normal"  # not part of reset(): it stays the same across restarts
         self.background = DEFAULT_BACKGROUND   # player background (background_data.py): sets the starting vehicles (reset); kept across restarts
-        self.started = False        # False until START GAME on the background screen; restarts (reset) keep it True
+        self.started = False        # False until START GAME on the difficulty screen (the last new-game step); restarts (reset) keep it True
         self.menu_return = "convoy"  # where the menu's BACK goes: "title" or "convoy"
         self.menu_confirm = None     # "restart" or "title": pause-menu action waiting for a second press to confirm
         self.menu_page = "main"      # "main" or "saves": the pause menu shows its buttons or the SAVE / LOAD slots (savegame.py)
@@ -122,17 +125,21 @@ class StateMixin:
         else:
             self.music_muted = False                  # injected audio: nothing is read from settings.json
         self.music_manager = music
-        self.sound_manager = _real_sound() if sound is None else sound
+        if sound is None:   # injected music without sound: stay silent (no real SoundManager, no settings_store)
+            sound = _real_sound() if real_audio else NullAudio()
+        self.sound_manager = sound
         if not self.music_muted:   # while muted nothing starts; UNMUTE MUSIC (audio.py) starts the right track
             self.music_manager.play_music("menu")
 
         # Achievements belong to the player, not the run: made once here, never touched by reset() (achievements.py).
         self.achievements = achievements if achievements is not None else AchievementTracker(default_path() if real_audio else None)
 
+        self.achievement_filter = "Open"   # the achievements screen's tab: "Open" or "Completed" (the player's, not the run's)
+
         self.first_launch = True     # prevents reset() from switching to game music on the title screen
 
         self.reset()
-        self.screen = "title"        # title -> lore -> convoy
+        self.screen = "title"        # title -> lore -> background -> difficulty -> convoy
 
         self.first_launch = False
         self.update_music()
@@ -168,7 +175,10 @@ class StateMixin:
         self.scrap = 5
         self.survivors = 8
         # The starting convoy comes from the chosen background (background_data.py; Civilian = pickup, van and bus).
-        self.vehicles = [Vehicle(vehicle_type) for vehicle_type in starting_vehicles(self.background)]
+        # Some come with upgrades already installed, free (Corporate: the Semi-Truck with its Cargo Trailer).
+        start_upgrades = starting_upgrades(self.background)
+        self.vehicles = [Vehicle(vehicle_type, start_upgrades.get(vehicle_type, ()))
+                         for vehicle_type in starting_vehicles(self.background)]
         # A small starting convoy may not hold everything: start with only as many survivors and as much fuel as fit.
         capacity = self.convoy_stats()
         self.survivors = min(self.survivors, capacity["passengers"])
@@ -180,6 +190,7 @@ class StateMixin:
         self.horde_attack_streak = 0     # days in a row the horde has attacked (it hits harder each day)
         self.day = 1
         self.journey = None              # the trip in progress (see travel.py), None while at a stop
+        self.weather = "Clear"           # the weather now (weather.py): a fresh run starts clear
         self.selected = self.default_destination()   # the stop highlighted on the map (the way on from the start)
         self.log = [
             "The convoy is heading west. The horde is behind you.",
@@ -199,7 +210,9 @@ class StateMixin:
         self.instructions_page = 0
         self.selected_vehicle_type = "Semi-Truck"
         self.repairs_done = 0        # paid REPAIRs this run (the Civilian background refunds every other one)
-        self.vehicle_upgrades = {}   # vehicle type -> installed upgrade ids (kept when a vehicle is lost; see convoy.py)
+        # vehicle type -> installed upgrade ids (kept when a vehicle is lost; see convoy.py). The starting upgrades count too.
+        self.vehicle_upgrades = {t: list(vehicle.upgrades) for t, vehicle in
+                                 ((v.vehicle_type, v) for v in self.vehicles) if vehicle.upgrades}
         self.selected_upgrade = None  # the highlighted row of the upgrade screen
         self.abandon_confirm = None  # vehicle type waiting for a second click to confirm abandoning
         self.abandon_pick = None     # vehicle highlighted in the "which vehicle to abandon?" popup (None: suggested)
@@ -223,6 +236,7 @@ class StateMixin:
         # Run statistics for the ending screen.
         self.visited = {START}                 # node ids of the stops the convoy has reached
         self.km_traveled = 0
+        self.zombies_killed = 0          # zombies the convoy's defense killed in horde attacks, for the results screen (horde.py)
         self.vehicles_start = len(self.vehicles)
         self.vehicles_recovered = 0            # vehicles recovered at a stop (RECOVER VEHICLE)
         self.vehicles_gained = 0               # vehicles that joined through an event (effect_handler.gain_vehicle)
@@ -234,6 +248,7 @@ class StateMixin:
 
         self.sandbox = sandbox                 # sandbox mode stays on across restarts, like the difficulty
         self.sandbox_used = sandbox            # True once sandbox was on at any point in this run (blocks achievements)
+        self.run_achievements = []             # ids of the achievements completed in this run (AchievementTracker.unlock), for the ending screen
         if sandbox:
             self.fill_sandbox_supplies()
 
@@ -243,6 +258,10 @@ class StateMixin:
         self.started = False
         self.screen = "title"
         self.update_music()
+
+    def run_achievement_names(self):
+        """The names of the achievements completed in this run, in the order they were earned (the ending screen shows them)."""
+        return [BY_ID[i]["name"] for i in (getattr(self, "run_achievements", None) or []) if i in BY_ID]
 
     def stops_visited(self):
         """How many different stops the convoy has reached (not counting where it started)."""
@@ -274,4 +293,4 @@ class StateMixin:
             self._outcome_lines.append(message)
         self.log.insert(0, message)
         self.log = self.log[:4]
-        add_entry(self.history, self.day, self.current_location, message)
+        add_entry(self.history, self.day, self.current_location, message, self._say_kind)

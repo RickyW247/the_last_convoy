@@ -3,15 +3,18 @@ journeys (one day at a time, with events), arriving and victory.
 """
 import random
 
+from .history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from config import (AMBUSH_CHANCE, AMBUSH_DAILY_FACTOR, AMBUSH_DAMAGE_PCT, AMBUSH_MIN_DAMAGE_PCT, FUEL_BASE_COST, FUEL_USE_DIVISOR, KM_PER_SPEED_DAY,
                     MIN_TRIP_DAYS, ROUTE_WEAR, SCRAP_FIND_CHANCE, TRAVEL_DAY_DELAY, TRAVEL_DAY_SCALE,
-                    TRAVEL_EVENT_CHANCE, TRAVEL_EVENT_DELAY, TRAVEL_START_DELAY, people)
+                    TRAVEL_EVENT_CHANCE, TRAVEL_EVENT_DELAY, TRAVEL_START_DELAY, people, scraps)
 from achievements import event_id_of
-from map_data import ADJACENT, NODES, scenery_for, shortest_path
+from map_data import ADJACENT, NODES, PACIFIC, START, scenery_for, shortest_path
+from .weather import WeatherMixin
 
 
-class TravelMixin:
-    """Trips follow map_data.NODES; the horde keeps advancing while the days of a trip pass."""
+class TravelMixin(WeatherMixin):
+    """Trips follow map_data.NODES; the horde keeps advancing while the days of a trip pass. The weather rules
+    (weather.py) are part of it: Game gets them without a change to core.py."""
     # animate_travel: False (default, headless play and tests): travel() lives through the whole journey at once.
     # True (main.setup() switches it on): the journey is paced by update_travel(dt), one day per delay, so the player
     # sees "TRAVELLING..." and events never follow each other instantly. travel_delay = seconds until the next step.
@@ -33,13 +36,20 @@ class TravelMixin:
         return max((NODES[i].get("wear", ROUTE_WEAR.get(NODES[i]["kind"], 0)) for i in path), default=0)
 
     def scenery(self):
-        """Which background the convoy scene shows right now: "highway" or "desert" (map_data.scenery_for). It follows the
-        stop the convoy is at; on a journey it switches to the destination's scenery once the trip is half over, so
+        """Which background the convoy scene shows right now: "city", "highway", "desert" or "coast" (map_data.scenery_for).
+        It follows the stop the convoy is at. A trip that arrives at the Pacific Coast shows the coast for its whole
+        length (from the moment it leaves the stop before it), and a trip that leaves the Starting Highway keeps the city
+        until it reaches the next stop. Any other trip switches to the destination's scenery once it is half over, so
         driving over the Mountain Pass towards the desert changes the view part-way."""
         stop = self.position
         journey = self.journey
-        if journey and journey["day"] * 2 >= journey["days"]:
-            stop = journey["dest"]
+        if journey:
+            if journey["dest"] == PACIFIC:
+                return "coast"
+            if stop == START:
+                return "city"
+            if journey["day"] * 2 >= journey["days"]:
+                stop = journey["dest"]
         return scenery_for(stop)
 
     def neighbours(self):
@@ -150,12 +160,13 @@ class TravelMixin:
                 "leave": forecast["leave"], "vehicles": forecast["vehicles"]}
 
     def ambush(self):
-        base = random.randint(*AMBUSH_DAMAGE_PCT)
+        base = random.randint(*AMBUSH_DAMAGE_PCT) * self.diff().get("ambush_harm", 1.0)   # Hard hits harder, Easy softer
         reduction = self.defense_reduction()
-        damage = max(AMBUSH_MIN_DAMAGE_PCT, int(base * (100 - reduction) / 100 + 0.5))
+        after_defense = self.escort_damage_percent(base * (100 - reduction) / 100)   # Armored Escort (the Tank) cuts it further
+        damage = max(AMBUSH_MIN_DAMAGE_PCT, int(after_defense + 0.5))
         hurt = self.injure_in_ambush(reduction)   # survivors wounded in the attack (conditions.py)
-        self.say(f"Road ambush! Defense absorbed {reduction}%. Convoy took {damage}% damage."
-                 + (f" {hurt} injured." if hurt else ""))
+        self.say(compose(f"Road ambush! Defense absorbed {reduction}%. ", (f"Convoy took {damage}% damage.", "bad"),
+                         *((" ", (f"{hurt} injured.", "bad")) if hurt else ())))
         self.damage_vehicles(damage)   # after the message, so a wreck is logged below it
 
     def travel(self):
@@ -174,10 +185,10 @@ class TravelMixin:
         trip = self.plan_trip()
         warning = self.supply_warning()
         if self.travel_danger() == "overrun":
-            self.say(f"Too dangerous: going back east to {dest['name']} would drive the convoy into the horde.")
+            self.say(compose((f"Too dangerous: going back east to {dest['name']} would drive the convoy into the horde.", "bad")))
             return
         if self.fuel < trip["fuel"]:
-            self.say(f"Not enough fuel to reach {dest['name']} (need {trip['fuel']}).")
+            self.say(compose((f"Not enough fuel to reach {dest['name']} (need {trip['fuel']}).", "bad")))
             return
         self.fuel -= trip["fuel"]
         self.journey = {"dest": dest_id, "km": trip["km"], "days": trip["days"], "day": 0,
@@ -186,9 +197,11 @@ class TravelMixin:
         self.say(f"Setting off for {dest['name']}: {trip['km']} km, about {trip['days']} days, {trip['fuel']} fuel"
                  + (f", rough road (about {trip['wear']}% wear)." if trip["wear"] else "."))
         if warning:
-            self.say(f"Warning: the {warning['short']} will run out on this trip. Up to {warning['leave']} survivor(s) may "
-                     f"leave" + (f" and up to {warning['vehicles']} vehicle(s) may be lost." if warning["vehicles"] else "."))
+            self.say(compose("Warning: ", (f"the {warning['short']} will run out on this trip", "bad"), ". ",
+                             (f"Up to {warning['leave']} survivor(s) may leave"
+                              + (f" and up to {warning['vehicles']} vehicle(s) may be lost." if warning["vehicles"] else "."), "bad")))
         self.current_location = f"On the road to {dest['name']}"
+        self.update_weather()   # the weather may have changed before setting off (it says so when it did)
         if self.animate_travel:
             self.travel_delay = TRAVEL_START_DELAY   # update_travel() takes it from here
         else:
@@ -246,23 +259,31 @@ class TravelMixin:
         self.advance_time(1)
         if self.status != "playing":
             return
+        self._weather_day()   # the weather may change, delay the journey by a day and damage the vehicles (weather.py)
+        if self.status != "playing":
+            return
         factor = AMBUSH_DAILY_FACTOR
-        ambush_chance = NODES[journey["dest"]].get("ambush", AMBUSH_CHANCE) * factor
+        ambush_chance = NODES[journey["dest"]].get("ambush", AMBUSH_CHANCE) * factor * self.diff().get("ambush", 1.0)   # difficulty
+        ambush_chance *= self.weather_ambush_factor()   # poor visibility (Fog, Storm: weather.py)
         roll = random.random()
         if roll < ambush_chance:
             # An ambush is a decision (fight, flee or sacrifice a vehicle): a popup from the "ambush" events. Only when
             # none can be shown does the old automatic damage apply.
-            if not self.event_manager.start_for_arrival(self, trigger="ambush"):
+            if self.scout_avoids_ambush():   # Scout (the bikes): the ambush is spotted and avoided
+                self.say(compose("Road ambush ahead! ", ("A scout spotted it in time and the convoy avoided it.", "good")))
+            elif self.ambush_negated():   # Experimental Armor (the Prototype): no popup, no damage, no injuries
+                self.say(compose("Road ambush! ", ("Experimental Armor shrugged it off: no damage, no injuries.", "good")))
+            elif not self.event_manager.start_for_arrival(self, trigger="ambush"):
                 self.ambush()
         elif roll < ambush_chance + SCRAP_FIND_CHANCE * factor:
             found = random.randint(2, 5)
             left = self.gain_cargo({"scrap": found})
             if left >= found:
-                self.say("Found scrap beside the highway, but the convoy has no cargo space.")
+                self.say(compose("Found scrap beside the highway, but ", ("the convoy has no cargo space", "bad"), "."))
             elif left > 0:
-                self.say(f"Found {found} scrap beside the highway; only room for {found - left}.")
+                self.say(compose(f"Found {scraps(found)} beside the highway; ", (f"only room for {found - left}", "bad"), "."))
             else:
-                self.say(f"Found {found} scrap beside the highway.")
+                self.say(compose("Found ", (scraps(found), "good"), " beside the highway."))
         self.check_defeat()
         if self.status == "playing" and random.random() < TRAVEL_EVENT_CHANCE:
             self.event_manager.start_for_arrival(self)
@@ -273,7 +294,7 @@ class TravelMixin:
         wear = journey.get("wear", 0)
         if wear and NODES[dest_id]["kind"] != "coast":
             self.damage_vehicles(wear)
-            self.say(f"The rough road cost every vehicle {wear}% of its health.")
+            self.say(compose("The rough road cost every vehicle ", (f"{wear}% of its health", "bad"), "."))
             self.check_defeat()
             if self.status != "playing":
                 return
@@ -307,10 +328,11 @@ class TravelMixin:
         """The run is won. `escaped` / `left`: survivors who boarded the ship and who were left on the dock (the
         evacuation); without them the plain message is used."""
         if escaped is None:
-            self.end_run("won", "You reached the Pacific Coast. The survivors escape by ship!")
+            self.end_run("won", compose(("You reached the Pacific Coast. The survivors escape by ship!", "good")))
         else:
-            ending = f" {people(left)} left behind on the dock." if left else " Nobody was left behind."
-            self.end_run("won", f"{people(escaped)} escaped aboard the last ship from the Pacific Coast!" + ending)
+            ending = f"{people(left)} left behind on the dock." if left else "Nobody was left behind."
+            self.end_run("won", compose((f"{people(escaped)} escaped aboard the last ship from the Pacific Coast!", "good"), " ",
+                                        (ending, "bad" if left else "good")))
         self._achieve("on_victory")
 
     @property
@@ -322,9 +344,15 @@ class TravelMixin:
         event = self.event_manager.current_event   # the event being answered (it is cleared once resolved)
         choices = (event or {}).get("choices", [])
         choice = choices[choice_index] if isinstance(choice_index, int) and 0 <= choice_index < len(choices) else {}
-        outcome = self.event_manager.resolve_choice(self, choice_index)
-        if outcome:
-            self.say(outcome)
+        # Everything logged while the choice is resolved (the effect lines and the outcome with its notes) is the RESULT of the
+        # event; the title was logged when the event opened. The history screen draws results grey (history_log.py).
+        self._say_kind = "result"
+        try:
+            outcome = self.event_manager.resolve_choice(self, choice_index)
+            if outcome:
+                self.say(outcome)
+        finally:
+            self._say_kind = "line"
         if outcome or self.event_manager.result:   # a refused (unaffordable) choice resolves nothing
             manager = getattr(self, "mission_manager", None)
             if choice.get("declines_mission"):

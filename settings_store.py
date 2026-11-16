@@ -1,7 +1,8 @@
 """Saved player settings for THE LAST CONVOY (the accessibility options, fullscreen, text size and music volume),
 kept in settings.json in a folder that belongs to the player (temporary or permanent, see USE_TEMP_FOLDER).
 
-No pygame here. Loading never fails: a missing or damaged file just means the default settings, and a file that
+No pygame is imported at module level: theme (which needs pygame) is only imported inside the functions that
+recolour the game (apply_saved, toggle) or read the live palette (save). Loading never fails: a missing or damaged file just means the default settings, and a file that
 cannot be written is ignored (the options still work for this session).
 """
 import json
@@ -11,7 +12,6 @@ import sys
 import tempfile
 
 import textscale
-import theme
 from platform_web import IS_WEB, storage_read, storage_write
 
 APP_FOLDER = "TheLastConvoy"
@@ -49,14 +49,15 @@ SETTINGS_PATH = os.path.join(_settings_dir(), "settings.json")
 # is no new file yet, so players keep their settings; it is never written. Temporary settings ignore it, so an old
 # permanent file can't bring back values that were meant to be gone.
 LEGACY_PATH = None if USE_TEMP_FOLDER else os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
-KEYS = ("high_contrast", "colorblind")   # the accessibility options (theme.ACCESS)
+KEYS = ("high_contrast", "colorblind", "reduce_motion")   # the accessibility options (theme.ACCESS)
 DISPLAY_KEYS = ("fullscreen",)           # the display options
 
 _display = {key: False for key in DISPLAY_KEYS}   # the display options as last loaded / set
 
 # Options with a value rather than on / off: the text size level (a name such as the one textscale.text_level()
 # returns) and the music volume (0.0-1.0). None means "never saved": the game's own default applies.
-_values = {"text_level": None, "music_volume": None, "music_muted": False, "sfx_volume": None}
+_values = {"text_level": None, "music_volume": None, "music_muted": False, "sfx_volume": None,
+           "keyboard_focus": True}   # keyboard_focus: Tab / arrow keys may move the button focus (on unless switched off)
 
 
 MAX_FILE_BYTES = 64 * 1024   # a real settings file is a few hundred bytes; anything bigger is not ours
@@ -137,6 +138,22 @@ def load_sfx_volume():
     return _volume(_read().get("sfx_volume"))
 
 
+def load_keyboard_focus():
+    """Whether the keyboard may move the button focus (True unless it was saved as off)."""
+    return _read().get("keyboard_focus") is not False
+
+
+def keyboard_focus_enabled():
+    """True when Tab / the arrow keys may move the focus outline between buttons (the settings option)."""
+    return bool(_values["keyboard_focus"])
+
+
+def toggle_keyboard_focus():
+    """Flip the keyboard-focus option and save it."""
+    _values["keyboard_focus"] = not _values["keyboard_focus"]
+    save()
+
+
 def load_music_muted():
     """Whether the music was muted when last saved (False when nothing usable is saved)."""
     return _read().get("music_muted") is True
@@ -144,7 +161,9 @@ def load_music_muted():
 
 def save(options=None):
     """Write the options (default: the accessibility ones currently on in theme.ACCESS) and the display options."""
-    options = theme.ACCESS if options is None else options
+    if options is None:
+        theme = sys.modules.get("theme")   # not loaded (headless): keep the accessibility options already saved
+        options = theme.ACCESS if theme is not None else load()
     data = {key: bool(options.get(key)) for key in KEYS}
     data.update({key: bool(_display[key]) for key in DISPLAY_KEYS})
     data.update({key: value for key, value in _values.items() if value is not None})
@@ -180,12 +199,14 @@ def save(options=None):
 def apply_saved():
     """Switch the palette and the text size to the saved options and remember the saved display and volume options
     (call once at start-up; the music volume is applied where the MusicManager is made, see state.py)."""
+    import theme
     theme.set_accessibility(**load())
     _display.update(load_display())
     _values["text_level"] = load_text_level()
     _values["music_volume"] = load_music_volume()
     _values["music_muted"] = load_music_muted()
     _values["sfx_volume"] = load_sfx_volume()
+    _values["keyboard_focus"] = load_keyboard_focus()
     level = _values["text_level"]
     if level is not None:
         if level in dict(textscale.TEXT_LEVELS):
@@ -196,6 +217,7 @@ def apply_saved():
 
 def toggle(name):
     """Flip one option, recolour the game and save the result."""
+    import theme
     theme.set_accessibility(**{name: not theme.ACCESS[name]})
     save()
 

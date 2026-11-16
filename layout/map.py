@@ -1,15 +1,17 @@
 """Layout of the map screen and the shared hit-testing of its stops (no pygame).
 """
 import map_data
+from config import MAP_INFO_LINE_GAP, MAP_INFO_SECTION_GAP
 from map_data import NODES
 
 from .frame import screen_frame
 from .geometry import LINE_H, buttons_in_row, clamp, fit_ratio, inset, layout_cache, rect_bottom, rect_right, tpx
 
 
-MAP_OLD_AREA = (18, 195, 964, 345)         # where the terrain was drawn on the old 1000 x 680 canvas; the
-                                           # NODES "pos" values are coordinates in that space
+MAP_OLD_AREA = map_data.MAP_AREA           # where the terrain was drawn on the old 1000 x 680 canvas; the NODES "pos" values
+                                           # are coordinates in that space (map_data keeps stops STOP_MARGIN inside it)
 MAP_INFO_MIN_H, MAP_INFO_MAX_H = 92, 150
+MAP_SUBTITLE_H = 20                        # the subtitle row (16 px pixel text needs more than LINE_H)
 # Side-by-side layout (info panel left, map right): used whenever it gives a clearly bigger map than the stacked layout
 # (info panel under the map) in this window, so it follows the window's shape (a wide, low window) and not the text size.
 # It is chosen when its map is at least this many times as wide as the stacked layout's map.
@@ -17,12 +19,20 @@ MAP_SIDE_GAIN = 1.05
 MAP_SIDE_INFO_MIN_H = 210                  # the info column is at least this tall (in 1.0-scale pixels) when the body allows
 MAP_SIDE_INFO_FRAC = 0.30                  # share of the body width taken by the info column
 MAP_SIDE_INFO_MIN_W, MAP_SIDE_INFO_MAX_W = 300, 480
-MAP_SIDE_STATUS_H = 64                     # height of the "Fuel available / Horde gap" strip at the bottom of the column
+MAP_SIDE_STATUS_H = 76                     # height of the "Fuel available / Horde gap" strip at the bottom of the column
+
+
+def _info_extra(k, rows, sections=0):
+    """Extra height the info panel needs for `rows` text rows when config.MAP_INFO_LINE_GAP is above the 2 px the panel was
+    designed with (ui/map_system.draw_map_info steps its rows by line height + that gap), plus `sections` gaps between
+    the groups of rows (config.MAP_INFO_SECTION_GAP). Never negative."""
+    return rows * max(0, tpx(MAP_INFO_LINE_GAP, k) - tpx(2, k)) + sections * tpx(MAP_INFO_SECTION_GAP, k)
 
 
 def _stacked_parts(body, inner, gap, k, lh):
     """(map rectangle, info rectangle, subtitle or None) with the info panel under the map, across the whole body."""
-    info_h = clamp(int(inner[3] * 0.20), tpx(MAP_INFO_MIN_H, k), tpx(MAP_INFO_MAX_H, k))
+    extra = _info_extra(k, 7, 3)   # the panel's worst case: heading, four main rows (a two-line warning) and two minor rows
+    info_h = clamp(int(inner[3] * 0.20) + extra, tpx(MAP_INFO_MIN_H, k) + extra, tpx(MAP_INFO_MAX_H, k) + extra)
     info = (body[0], rect_bottom(body) - info_h, body[2], info_h)
     top = body[1]
     avail_h = info[1] - gap - top
@@ -48,7 +58,7 @@ def _side_parts(body, gap, k, lh):
     map_rect = fit_ratio((area[0], top, area[2], max(1, avail_h)), MAP_OLD_AREA[2], MAP_OLD_AREA[3])
     # The column sits against the map and is as tall as it, so the pair reads as one block; in a low window the map is
     # short, so the column may be taller than the map (down to the bottom of the body) to keep room for its text.
-    info_h = min(body[3], max(map_rect[3], tpx(MAP_SIDE_INFO_MIN_H, k)))
+    info_h = min(body[3], max(map_rect[3], tpx(MAP_SIDE_INFO_MIN_H, k) + _info_extra(k, 7, 3)))
     info_y = min(map_rect[1], rect_bottom(body) - info_h)
     info = (min(rect_right(body) - info_w, rect_right(map_rect) + gap), info_y, info_w, info_h)
     if subtitle:
@@ -70,7 +80,7 @@ def _map_geometry(width, height):
     """
     f = screen_frame(width, height)
     gap, inner, header, body, panel, k = f["gap"], f["inner"], f["header"], f["body"], f["panel"], f["k"]
-    lh = tpx(LINE_H, k)
+    lh = tpx(MAP_SUBTITLE_H, k)   # only the subtitle row uses it
 
     # Lay the screen out both ways and keep the one that shows the bigger map (the map keeps its aspect ratio, so its
     # width says it all). A wide, low window gives the side-by-side layout a bigger map; a tall one the stacked layout.
@@ -88,7 +98,7 @@ def _map_geometry(width, height):
     info_inner = inset(info, 8, 6)
     if side:
         # stacked: the stop's details on top, fuel and horde gap in a strip along the bottom
-        status_h = min(tpx(MAP_SIDE_STATUS_H, k), max(1, info_inner[3] // 3))
+        status_h = min(tpx(MAP_SIDE_STATUS_H, k) + _info_extra(k, 2), max(1, info_inner[3] // 3))
         info_right = (info_inner[0], rect_bottom(info_inner) - status_h, info_inner[2], status_h)
         info_left = (info_inner[0], info_inner[1], info_inner[2], max(1, info_right[1] - gap - info_inner[1]))
     else:
@@ -141,7 +151,11 @@ def map_point_in(area, pos):
     inside `area`: the point's fraction of the old map area, applied to `area`."""
     ox, oy, ow, oh = MAP_OLD_AREA
     ax, ay, aw, ah = area
-    return (ax + int(round((pos[0] - ox) / ow * aw)), ay + int(round((pos[1] - oy) / oh * ah)))
+    # A stop whose "pos" lies a little outside the old map area (a map layout may put one on the edge) is pulled onto
+    # `area`, so that its circle and rings stay inside the map as _map_geometry promises.
+    x = clamp(ax + int(round((pos[0] - ox) / ow * aw)), ax, ax + aw)
+    y = clamp(ay + int(round((pos[1] - oy) / oh * ah)), ay, ay + ah)
+    return (x, y)
 
 
 def map_point(width, height, pos):

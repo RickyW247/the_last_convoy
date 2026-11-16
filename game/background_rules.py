@@ -5,7 +5,7 @@ the rest of the game asks a question ("what does a repair cost?", "does this per
 background's name. Pygame-free, like the rest of the game package.
 
     Military    Military Logistics      military vehicles are cheaper to recover and heal more per REPAIR
-    Police      Emergency Response      "emergency" events cost less time (horde gap)
+    Police      Emergency Response      every horde-gap (time) loss in an event costs less
     Government  Resource Coordination   a scavenge search may yield extra supplies
     Corporate   Fleet Management        REPAIR and recovering a vehicle cost less scrap
     Criminal    Underworld Connections  some sites may hold a stash; events with "background": "Criminal" appear
@@ -14,11 +14,13 @@ background's name. Pygame-free, like the rest of the game package.
 """
 import random
 
+from config import scraps
+from .history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from background_data import (BACKGROUNDS, CIVILIAN_REFUND_EVERY, CIVILIAN_REPAIR_REFUND, CORPORATE_RECOVERY_DISCOUNT,
                              CORPORATE_REPAIR_DISCOUNT, CRIMINAL_RECRUIT_FACTOR, CRIMINAL_SETTLEMENT_REFUSAL_CHANCE,
                              CRIMINAL_STASH_CHANCE, CRIMINAL_STASH_FUEL, CRIMINAL_STASH_SCRAP, CRIMINAL_STASH_SITES,
                              DEFAULT_BACKGROUND, GOVERNMENT_SCAVENGE_CHANCE, GOVERNMENT_SCAVENGE_SHARE,
-                             MILITARY_RECOVERY_DISCOUNT, MILITARY_REPAIR_BONUS, MILITARY_UPGRADE_DISCOUNT,
+                             MILITARY_RECOVERY_DISCOUNT, MILITARY_REPAIR_BONUS, MILITARY_SPEED_BONUS, MILITARY_UPGRADE_DISCOUNT,
                              MILITARY_VEHICLE_TYPES, POLICE_EMERGENCY_TIME_FACTOR)
 
 
@@ -57,7 +59,7 @@ class BackgroundMixin:
         if self.repairs_done % CIVILIAN_REFUND_EVERY:
             return 0
         self.scrap += CIVILIAN_REPAIR_REFUND
-        self.say(f"Improvisation: spare parts made from scraps, {CIVILIAN_REPAIR_REFUND} scrap back.")
+        self.say(compose("Improvisation: spare parts made from scraps, ", (f"{scraps(CIVILIAN_REPAIR_REFUND)} back", "good"), "."))
         return CIVILIAN_REPAIR_REFUND
 
     def upgrade_price(self, upgrade, vehicle_type=None):
@@ -83,6 +85,11 @@ class BackgroundMixin:
             return 1.0 + MILITARY_REPAIR_BONUS
         return 1.0
 
+    def military_speed_factor(self):
+        """Multiplier on the whole convoy's speed: Military Logistics (Military) MILITARY_SPEED_BONUS, whatever vehicles
+        the convoy has; 1.0 for every other background."""
+        return MILITARY_SPEED_BONUS if self.has_background_ability("military_logistics") else 1.0
+
     # ---- scavenging (scavenge.py) -------------------------------------------------------------------------------
     def background_scavenge_bonus(self, fuel, cargo, site=None):
         """Add what the background's luck gives one scavenge search of the site with this key (map_data.SITES). `fuel`
@@ -103,12 +110,12 @@ class BackgroundMixin:
                     cargo[resource] = amount + max(1, int(amount * GOVERNMENT_SCAVENGE_SHARE + 0.5))
                     extra = True
             if extra:
-                self.say("Resource Coordination: your contacts point you to extra supplies.")
+                self.say(compose("Resource Coordination: ", ("your contacts point you to extra supplies.", "good")))
         if (self.has_background_ability("underworld_connections") and site in CRIMINAL_STASH_SITES
                 and random.random() < CRIMINAL_STASH_CHANCE):
             fuel += self.scaled_yield(random.randint(*CRIMINAL_STASH_FUEL))
             cargo["scrap"] = cargo.get("scrap", 0) + self.scaled_yield(random.randint(*CRIMINAL_STASH_SCRAP))
-            self.say("Underworld Connections: an old contact had a stash hidden here.")
+            self.say(compose("Underworld Connections: ", ("an old contact had a stash hidden here.", "good")))
         return fuel, cargo
 
     # ---- recruiting (scavenge.py, effect_handler.fitted_effects) ------------------------------------------------
@@ -117,8 +124,11 @@ class BackgroundMixin:
         return CRIMINAL_RECRUIT_FACTOR if self.has_background_trait("untrusted_reputation") else 1.0
 
     def willing_recruits(self, count):
-        """How many of `count` people who could join actually do: each one rolls recruit_chance_factor()."""
+        """How many of `count` people who could join actually do: each one rolls recruit_chance_factor(), raised by
+        Presidential Authority (the Presidential Limo) when there is a penalty to raise."""
         factor = self.recruit_chance_factor()
+        if factor < 1.0:
+            factor = min(1.0, factor + self.presidential_willing_bonus())
         if factor >= 1.0:
             return max(0, count)
         return sum(1 for _ in range(max(0, count)) if random.random() < factor)
@@ -126,15 +136,16 @@ class BackgroundMixin:
     # ---- events (event_manager.py) ------------------------------------------------------------------------------
     def settlement_refuses(self, event):
         """True when this event is a settlement ("settlement": True) that will not deal with the convoy this time
-        (Untrusted Reputation). Rolled each time an event is drawn, so it is a chance, not a ban."""
+        (Untrusted Reputation). Rolled each time an event is drawn, so it is a chance, not a ban. Presidential Authority
+        (the Presidential Limo) makes it less likely."""
         return bool(event.get("settlement")) and self.has_background_trait("untrusted_reputation") \
-            and random.random() < CRIMINAL_SETTLEMENT_REFUSAL_CHANCE
+            and random.random() < CRIMINAL_SETTLEMENT_REFUSAL_CHANCE * self.presidential_refusal_factor()
 
     def adjust_event_effects(self, event, effects):
-        """(effects, note) for an event choice after the background's say. Emergency Response (Police): in an event
-        marked "emergency": True the horde-gap losses (negative "horde_gap" amounts) are cut by
-        POLICE_EMERGENCY_TIME_FACTOR, never to less than 1 km. `note` is "" when nothing changed."""
-        if not (event or {}).get("emergency") or not self.has_background_ability("emergency_response"):
+        """(effects, note) for an event choice after the background's say. Emergency Response (Police): in EVERY
+        event the horde-gap losses (negative "horde_gap" amounts) are cut by POLICE_EMERGENCY_TIME_FACTOR, never to
+        less than 1 km. `note` is "" when nothing changed."""
+        if not self.has_background_ability("emergency_response"):
             return effects, ""
         changed = False
         adjusted = []

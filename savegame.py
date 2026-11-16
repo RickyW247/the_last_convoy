@@ -11,7 +11,7 @@ thing that must be switched before the last checks (they need the stops), so a f
 layout back.
 
 What is saved is the state of the run (supplies, survivors, vehicles and upgrades, position, journey, horde, day,
-log and history, missions, conditions, run statistics, difficulty and sandbox). Settings (volumes, text size, ...)
+log and history, weather, missions, conditions, run statistics, difficulty and sandbox). Settings (volumes, text size, ...)
 and achievements (achievements.py, achievements.json) are not part of a save: they belong to the player. A run can be saved while it is going on (also mid-journey), not while an event, a result or
 a vehicle choice is waiting for the player.
 """
@@ -24,7 +24,7 @@ import time
 import map_data
 import settings_store
 from platform_web import IS_WEB, storage_delete, storage_exists, storage_read, storage_write
-from config import DIFFICULTIES, HORDE_STATES, TRAVEL_DAY_DELAY
+from config import DIFFICULTIES, HORDE_STATES, TRAVEL_DAY_DELAY, WEATHER
 from game import Vehicle
 from map_data import NODES, load_layout
 from vehicle_data import VEHICLE_SPECS
@@ -214,6 +214,7 @@ def to_dict(game):
         "last_horde_state": game.last_horde_state,
         "horde_attack_streak": getattr(game, "horde_attack_streak", 0),
         "day": game.day,
+        "weather": getattr(game, "weather", "Clear"),   # v2.41; journey["delay"] (the weather's part-day) is saved with the journey
         "journey": journey,
         "travel_count": game.travel_count,
         "scene_scroll": game.scene_scroll,
@@ -229,6 +230,7 @@ def to_dict(game):
         "last_event_ids": list(game.event_manager.last_event_ids),
         "conditions": dict(getattr(game, "conditions", {}) or {}),
         "condition_losses": dict(getattr(game, "condition_losses", {}) or {}),
+        "run_achievements": list(getattr(game, "run_achievements", None) or []),   # shown on the ending screen
     }
     return {
         "version": SAVE_VERSION,
@@ -340,6 +342,8 @@ def _parse(data):
     p["last_horde_state"] = s["last_horde_state"]
     p["horde_attack_streak"] = _num(s.get("horde_attack_streak", 0), "horde attacks", 0, 10 ** 5)
     p["day"] = _num(s.get("day"), "day", 1, 10 ** 6)
+    weather = s.get("weather", "Clear")   # older saves have none; an unknown name (a weather this version lacks) is Clear
+    p["weather"] = weather if isinstance(weather, str) and weather in WEATHER else "Clear"
     p["travel_count"] = _num(s.get("travel_count"), "travels", 0, 10 ** 6)
     p["scene_scroll"] = _num(s.get("scene_scroll"), "scene", -10 ** 6, 10 ** 6)
     for name in ("km_traveled", "vehicles_start", "vehicles_recovered", "vehicles_gained"):
@@ -362,6 +366,9 @@ def _parse(data):
             "fuel": _num(journey.get("fuel"), "journey", 0, 10 ** 5),
             "wear": _num(journey.get("wear", 0), "journey", 0, 100),
         }
+        delay = journey.get("delay")   # the fraction of a day the weather has cost so far (weather.py); older saves have none
+        if delay is not None:
+            p["journey"]["delay"] = _num(delay, "journey", 0, 1, integer=False)
 
     log = s.get("log")
     if not isinstance(log, list) or any(not isinstance(line, str) for line in log) or len(log) > 100:
@@ -400,6 +407,10 @@ def _parse(data):
         if value is not None and not isinstance(value, dict):
             raise SaveError(f"{BAD_FILE} ({name})")
         p[name] = dict(value) if value else None
+    earned = s.get("run_achievements", [])   # older saves have none
+    if not isinstance(earned, list) or len(earned) > 64:
+        raise SaveError(f"{BAD_FILE} (achievements)")
+    p["run_achievements"] = [_text(i, "achievements", 60) for i in earned]
     return p
 
 
@@ -441,6 +452,7 @@ def _commit(game, p):
     game.last_horde_state = p["last_horde_state"]
     game.horde_attack_streak = p["horde_attack_streak"]
     game.day = p["day"]
+    game.weather = p["weather"]
     game.travel_count = p["travel_count"]
     game.scene_scroll = p["scene_scroll"]
     game.log = p["log"]
@@ -452,6 +464,7 @@ def _commit(game, p):
     game.vehicles_start = p["vehicles_start"]
     game.vehicles_recovered = p["vehicles_recovered"]
     game.vehicles_gained = p["vehicles_gained"]
+    game.run_achievements = list(p["run_achievements"])
     game.status = "playing"
     game.end_reason = ""
     game.evacuation = None            # a loaded run is never in the Pacific evacuation (evacuation.py); it cannot be saved there

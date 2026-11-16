@@ -15,14 +15,16 @@ Daily (update_conditions, called from upkeep after the day's food and water are 
     for a few days after the resupply.
   * injuries never appear on their own: injure() is called by horde attacks and events. Untreated, injured
     survivors can turn critical and critical ones can die; both recover slowly, and faster with a Medical Care
-    vehicle (the ambulance). The ambulance does not help hunger or thirst.
+    vehicle (the ambulance). The ambulance does not help hunger or thirst. A Fire Engine (Water Tank) makes thirsty /
+    dehydrated survivors recover faster; it does not help hunger or injuries.
 
 Pygame-free, like the rest of the game package. The rates are in config.py (Survivor conditions).
 """
 import random
 
 from config import (AMBUSH_INJURY_FRACTION, HORDE_ATTACK_INJURY_FRACTION, INJURY_DEATH_RATE, INJURY_RECOVER_RATE, INJURY_WORSEN_RATE,
-                    MEDICAL_RECOVER_RATE, NEED_RECOVER_RATES, SHORTAGE_RATES, people)
+                    MEDICAL_RECOVER_RATE, NEED_RECOVER_RATES, SHORTAGE_RATES, WATER_TANK_THIRST_RECOVER_RATE, people)
+from .history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from vehicle_data import VEHICLE_ABILITIES
 
 STAGES = {"hunger": ("hungry", "starving"), "thirst": ("thirsty", "dehydrated"), "injury": ("injured", "critical")}
@@ -40,7 +42,7 @@ class ConditionsMixin:
 
     def reset_conditions(self):
         self.conditions = {key: 0 for key in CONDITION_KEYS}
-        self.condition_losses = {"hunger": 0, "thirst": 0, "injury": 0}   # survivors lost to each, for the results screen
+        self.condition_losses = {"hunger": 0, "thirst": 0, "injury": 0, "horde": 0, "event": 0, "seats": 0}   # survivors lost to each, for the results screen ("horde": killed by horde attacks, "event": lost to events, "seats": left for lack of seats; older saves lack the last three)
 
     # ---- questions ---------------------------------------------------------------------------------------------
     def has_medical_care(self):
@@ -75,21 +77,28 @@ class ConditionsMixin:
         self.conditions["injured"] += hurt
         return hurt
 
-    def injure_share(self, fraction, defense_reduction=0, minimum=0):
-        """A `fraction` of the survivors is hurt, cut by the convoy's defense and scaled by the difficulty's "horde"
-        multiplier, rounded and at least `minimum`. Returns how many were injured."""
+    def injure_share(self, fraction, defense_reduction=0, minimum=0, scale=None, spared=0):
+        """A `fraction` of the survivors is hurt, cut by the convoy's defense and scaled by `scale` (default: the difficulty's
+        "horde" multiplier), rounded and at least `minimum`, then `spared`
+        fewer (never below 0). Returns how many were injured."""
         if self.survivors <= 0:
             return 0
-        share = fraction * (100 - defense_reduction) / 100 * self.diff()["horde"]
-        return self.injure(max(minimum, int(self.survivors * share + 0.5)))
+        if scale is None:
+            scale = self.diff()["horde"]
+        share = fraction * (100 - defense_reduction) / 100 * scale
+        return self.injure(max(0, max(minimum, int(self.survivors * share + 0.5)) - spared))
 
     def injure_after_attack(self, defense_reduction=0):
-        """A horde attack wounds part of the survivors it did not kill (at least one). Returns how many."""
-        return self.injure_share(HORDE_ATTACK_INJURY_FRACTION, defense_reduction, minimum=1)
+        """A horde attack wounds part of the survivors it did not kill (at least one, unless a Troop Transport spares it).
+        Returns how many."""
+        spared = self.troop_transport_injuries_spared()   # Armored Personnel Carrier (convoy.py)
+        return self.injure_share(HORDE_ATTACK_INJURY_FRACTION, defense_reduction, minimum=1, spared=spared)
 
     def injure_in_ambush(self, defense_reduction=0):
-        """The automatic road ambush wounds part of the survivors (defense can spare them all). Returns how many."""
-        return self.injure_share(AMBUSH_INJURY_FRACTION, defense_reduction)
+        """The automatic road ambush wounds part of the survivors (defense can spare them all), scaled by the difficulty's
+        "ambush_harm" (Easy milder, Hard harsher; the horde multiplier does not apply to ambushes). Returns how many."""
+        return self.injure_share(AMBUSH_INJURY_FRACTION, defense_reduction, scale=self.diff().get("ambush_harm", 1.0),
+                                 spared=self.troop_transport_injuries_spared())   # Armored Personnel Carrier (convoy.py)
 
     def heal_injuries(self, amount):
         """Treat up to `amount` injured survivors outright (an event); the critical ones first. Returns how many."""
@@ -111,6 +120,8 @@ class ConditionsMixin:
             # Fed / watered: no one gets worse, and each survivor may recover one stage (starving -> hungry -> fed).
             # Both rolls use today's counts, so nobody skips a stage in a single day.
             rate = NEED_RECOVER_RATES[need]
+            if need == "thirst" and self.has_ability("water_tank"):   # Fire Engine (vehicle_data.py)
+                rate = WATER_TANK_THIRST_RECOVER_RATE
             better_severe = _roll(c[severe], rate)
             better_mild = _roll(c[mild], rate)
             c[severe] -= better_severe
@@ -129,6 +140,7 @@ class ConditionsMixin:
         """One day of injuries. Returns how many survivors die."""
         c = self.conditions
         rate = MEDICAL_RECOVER_RATE if self.has_medical_care() else INJURY_RECOVER_RATE
+        rate *= self.weather_injury_recovery_factor()   # a Blizzard slows recovery (weather.py)
         dying = _roll(c["critical"], INJURY_DEATH_RATE)
         stabilised = _roll(c["critical"] - dying, rate)
         worsened = _roll(c["injured"], INJURY_WORSEN_RATE)
@@ -154,8 +166,8 @@ class ConditionsMixin:
             if not count:
                 continue
             if need == "injury":
-                self.say(f"{people(count)} died of their injuries.")
+                self.say(compose((f"{people(count)} left behind due to their injuries.", "bad")))
             else:
-                self.say(f"{people(count)} left the convoy: {LEAVE_REASON[need]}.")
+                self.say(compose((f"{people(count)} left the convoy: {LEAVE_REASON[need]}.", "bad")))
         self.sync_conditions()
         self.enforce_limits()   # seats, drivers and records follow the lower survivor count (convoy.py)

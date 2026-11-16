@@ -1,10 +1,15 @@
 """Layout of the background screen (shown after the lore screen). It reuses the lore screen's panel, heading, hint and
-BACK / START GAME buttons, and divides the lore text area into a grid of background cards plus a details box.
+BACK / CONTINUE buttons (CONTINUE opens the difficulty screen, whose START GAME begins the run), and divides the lore text area into a grid of background cards plus a details box.
 The details box holds the text on the left and the background's icon (a square) on the right, and the placeholder note
-in a row of its own along the bottom."""
+in a row of its own along the bottom.
+
+background_info_layout is the read-only version shown during a run (the HUD's background icon button, or the B key): the
+shared frame (HUD above, one panel with a header, the details box as the body and a button row with BACK), with the same
+details box, with the icon the same size as on the selection screen (the same ICON_SHARE / ICON_MAX limits)."""
 from background_data import PLACEHOLDER_NOTE
 from layout import lore_layout
-from .geometry import LINE_H, layout_cache
+from .frame import screen_frame
+from .geometry import LINE_H, buttons_in_row, clamp, layout_cache
 from textscale import text_k, tpx
 
 COLUMNS = 3
@@ -18,6 +23,28 @@ ICON_MIN = 56
 TEXT_MIN = 240
 ICON_GAP = 12
 DETAIL_PAD = 10
+INFO_BACK_W = 150   # the read-only screen's BACK button (text-scaled px)
+
+
+def _detail_split(box, k, share=ICON_SHARE, icon_max=ICON_MAX):
+    """Inside the details box: the text column (left) and the icon (right, top-aligned with the text), as a dict with
+    "note" (the placeholder note's row or None), "icon" (a square or None), "pad" and "detail_text"."""
+    x, y, w, h = box
+    pad = tpx(DETAIL_PAD, k)
+    ix, iy = x + pad, y + pad
+    iw, ih = max(1, w - 2 * pad), max(1, h - 2 * pad)
+    # The placeholder note (if there is one) gets its own full-width row at the bottom, so neither the text nor the icon covers it.
+    note_h = tpx(LINE_H, k) if PLACEHOLDER_NOTE else 0
+    note = (ix, iy + ih - note_h, iw, note_h) if note_h else None
+    ih = max(1, ih - note_h - (tpx(4, k) if note_h else 0))
+    side = min(ih, int(iw * share), tpx(icon_max, k), iw - tpx(ICON_GAP, k) - tpx(TEXT_MIN, k))
+    if side >= tpx(ICON_MIN, k):
+        icon = (ix + iw - side, iy, side, side)
+        text_w = iw - side - tpx(ICON_GAP, k)
+    else:
+        icon = None
+        text_w = iw
+    return {"note": note, "icon": icon, "pad": pad, "detail_text": (ix, iy, text_w, ih)}
 
 
 @layout_cache(16)
@@ -38,21 +65,24 @@ def background_layout(width, height, count=6):
     g["detail"] = (x, top, w, max(1, y + h - top))
     g["k"] = k
 
-    # Inside the details box: the text column (left) and the icon (right, top-aligned with the text).
-    pad = tpx(DETAIL_PAD, k)
-    ix, iy = x + pad, top + pad
-    iw, ih = max(1, w - 2 * pad), max(1, g["detail"][3] - 2 * pad)
-    # The placeholder note (if there is one) gets its own full-width row at the bottom, so neither the text nor the icon covers it.
-    note_h = tpx(LINE_H, k) if PLACEHOLDER_NOTE else 0
-    g["note"] = (ix, iy + ih - note_h, iw, note_h) if note_h else None
-    ih = max(1, ih - note_h - (tpx(4, k) if note_h else 0))
-    side = min(ih, int(iw * ICON_SHARE), tpx(ICON_MAX, k), iw - tpx(ICON_GAP, k) - tpx(TEXT_MIN, k))
-    if side >= tpx(ICON_MIN, k):
-        g["icon"] = (ix + iw - side, iy, side, side)
-        text_w = iw - side - tpx(ICON_GAP, k)
-    else:
-        g["icon"] = None
-        text_w = iw
-    g["pad"] = pad
-    g["detail_text"] = (ix, iy, text_w, ih)
+    g.update(_detail_split(g["detail"], k))
+    return g
+
+
+@layout_cache(16)
+def background_info_layout(width, height):
+    """The read-only background screen of a run: "panel", "header" (the heading), "detail" (the details box, the whole
+    body) with "icon", "detail_text", "pad" and "note" in it (see _detail_split), "back" (the BACK button, bottom right)
+    and "k". Plus the lists the layout tests read ("leaves", "inside")."""
+    f = screen_frame(width, height)
+    k = f["k"]
+    g = {"size": f["size"], "k": k, "hud": f["hud"], "panel": f["panel"], "header": f["header"], "pad": f["pad"]}
+    row = f["button_row"]
+    _left, right = buttons_in_row(row, [], [clamp(tpx(INFO_BACK_W, k), 1, row[2])], f["pad"])
+    g["back"] = right[0]
+    g["detail"] = f["body"]
+    g.update(_detail_split(f["body"], k))   # the same icon size limits as the selection screen
+    g["leaves"] = [("header", g["header"]), ("detail", g["detail"]), ("back", g["back"])]
+    g["inside"] = [("detail_text", g["detail_text"], g["detail"])] + (
+        [("icon", g["icon"], g["detail"])] if g["icon"] else [])
     return g

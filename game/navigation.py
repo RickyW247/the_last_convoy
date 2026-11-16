@@ -17,17 +17,23 @@ class NavigationMixin:
 
     achievement_page = 0    # the achievements screen's page (paging.clamp_pages keeps it valid)
 
+    achievement_return = None   # the screen the achievements screen was opened over from the ending popup (BACK returns there); None: it came from the pause menu
+
     confirm_popup = None    # "restart", "title", "quit", "daycost", "difficulty", "uninstall" or "reset_achievements" while the popup is open, else None
 
     pending_difficulty = None   # for the "difficulty" popup: the level to switch to (and restart with) on YES
+
+    setup_difficulty = False   # True while the difficulty screen is the new-game step (background -> difficulty -> START GAME), not the pause-menu page
 
     day_cost_pending = None   # for the "daycost" popup: {"mark", "retry", "text"} (see SurvivalMixin.confirm_day_cost)
 
     CONFIRM_ACTIONS = ("restart", "title", "quit", "daycost", "difficulty", "uninstall", "reset_achievements")
 
-    RUN_SCREENS = ("convoy", "map", "vehicles", "upgrade", "missions", "survivors", "history")   # the screens of a run in progress
+    RUN_SCREENS = ("convoy", "map", "vehicles", "upgrade", "missions", "survivors", "history", "background_info")   # the screens of a run in progress
 
-    MENU_PAGES = ("difficulty", "settings", "instructions", "credits", "achievements")   # screens reached from the pause menu
+    background_return = "convoy"   # the screen the read-only background screen was opened from (BACK returns there)
+
+    MENU_PAGES = ("difficulty", "settings", "instructions", "credits", "achievements")   # screens reached from the pause menu ("difficulty" is also the new-game step, see setup_difficulty)
 
     @property
     def screen(self):
@@ -42,7 +48,11 @@ class NavigationMixin:
         if value == self._screen:
             return
         self._screen = value
+        if value != "menu" and value not in self.MENU_PAGES:
+            self.menu_stash = None   # the menu was left for good: a confirmation parked under it is dropped
         self.confirm_popup = None   # a pending "are you sure?" never outlives its screen
+        if value != "difficulty":
+            self.setup_difficulty = False   # the new-game difficulty step ends when its screen is left
         self.day_cost_pending = None
         self.pending_difficulty = None
         self.uninstall_pending = None
@@ -89,6 +99,33 @@ class NavigationMixin:
             self.history_scroll = 0
             self.screen = "history"
 
+    def can_open_background_info(self):
+        """True when the player's own background screen can be opened now: from any screen of a run in progress except
+        itself, never over a popup (the same rule as the history, see open_history)."""
+        return bool(getattr(self, "started", True) and self.status == "playing"
+                    and self.screen in self.RUN_SCREENS and self.screen != "background_info"
+                    and not self.site_picker and not self.event_manager.active
+                    and not getattr(self.event_manager, "result", None))
+
+    def open_background_info(self):
+        """The HUD's background icon button / B key: the background the player chose, read only (draw_background_info_screen).
+        BACK returns to the screen it was opened from. No time passes while it is open."""
+        if self.can_open_background_info():
+            self.background_return = self.screen
+            self.screen = "background_info"
+
+    def close_background_info(self):
+        """Leave the background screen for the screen it was opened from."""
+        if self.screen == "background_info":
+            self.screen = self.background_return
+
+    def toggle_background_info(self):
+        """B key and the HUD's background icon button: opens the background screen, and closes it again."""
+        if self.screen == "background_info":
+            self.close_background_info()
+        else:
+            self.open_background_info()
+
     def open_end_history(self):
         """HISTORY on the ending popup (or H there): the event history after the run has ended. BACK returns to the popup."""
         if (self.status != "playing" and self.screen != "history"
@@ -96,6 +133,16 @@ class NavigationMixin:
             self.history_return = self.screen
             self.history_scroll = 0
             self.screen = "history"
+
+    def open_end_achievements(self):
+        """ACHIEVEMENTS on the ending popup (or A there): the achievements screen on its COMPLETED tab, so the player can read
+        what the run earned. BACK returns to the popup."""
+        if (self.status != "playing" and self.screen not in ("history", "achievements")
+                and not self.event_manager.active and not self.event_result):
+            self.achievement_return = self.screen
+            self.achievement_filter = "Completed"
+            self.achievement_page = 0
+            self.screen = "achievements"
 
     def close_history(self):
         """Leave the history screen for the screen it was opened from."""
@@ -151,8 +198,16 @@ class NavigationMixin:
         self.update_music()
 
     def show_background(self):
-        """CONTINUE on the lore screen: the player background screen (START GAME there begins the run)."""
+        """CONTINUE on the lore screen: the player background screen (CONTINUE there opens the difficulty screen, whose START GAME begins the run)."""
         self.screen = "background"
+        self.update_music()
+
+    def show_difficulty_setup(self):
+        """CONTINUE on the background screen: the difficulty screen as the last step before the run (BACK returns to the
+        background screen, START GAME begins the run). Nothing is lost by choosing here (no run has started), so
+        request_difficulty just sets the level."""
+        self.screen = "difficulty"
+        self.setup_difficulty = True   # after the screen change: the screen setter clears it when another screen is shown
         self.update_music()
 
     def select_background(self, name):
@@ -161,7 +216,7 @@ class NavigationMixin:
             self.background = name
 
     def begin_game(self):
-        """START GAME on the background screen: start the convoy journey. The run is rebuilt first, so it starts with
+        """START GAME on the difficulty screen (new-game step): start the convoy journey. The run is rebuilt first, so it starts with
         the chosen background's vehicles (reset reads Game.background). reset() would switch to the game music for a
         moment, so it is told (first_launch) to leave the music alone; update_music below picks the right track."""
         was_first_launch = self.first_launch
@@ -175,11 +230,22 @@ class NavigationMixin:
         self.screen = "convoy"
         self.update_music()
 
+    menu_stash = None   # a confirmation popup (daycost / uninstall) parked while the pause menu is over it
+
+    def popups_suspended(self):
+        """True while the pause menu or one of its pages is showing: the popups of the run underneath (event, result,
+        abandon, SCAVENGE) are hidden and untouchable, and come back when the menu is closed."""
+        return self.screen == "menu" or self.screen in self.MENU_PAGES
+
     def open_menu(self):
-        """Open the pause menu from any screen; its BACK returns to the screen it was opened from. (Opened from one
-        of its own pages, the place it returns to is kept.)"""
+        """Open the pause menu from any screen, also over a popup; its BACK returns to the screen it was opened from
+        (and to the popup). (Opened from one of its own pages, the place it returns to is kept.)"""
         if self.screen != "menu" and self.screen not in self.MENU_PAGES:
             self.menu_return = self.screen
+            # The screen setter ends a pending confirmation, so park it here and put it back in close_menu.
+            self.menu_stash = ({"confirm": self.confirm_popup, "day": self.day_cost_pending,
+                                "difficulty": self.pending_difficulty, "uninstall": self.uninstall_pending}
+                               if self.confirm_popup else None)
         self.screen = "menu"
         self.update_music()
 
@@ -200,8 +266,14 @@ class NavigationMixin:
             self.open_menu()
 
     def close_menu(self):
-        """Leave the pause menu for the screen it was opened from."""
+        """Leave the pause menu for the screen it was opened from (and for the popup that was open when it was opened)."""
+        stash, self.menu_stash = self.menu_stash, None
         self.screen = self.menu_return
+        if stash and self.status == "playing":
+            self.confirm_popup = stash["confirm"]
+            self.day_cost_pending = stash["day"]
+            self.pending_difficulty = stash["difficulty"]
+            self.uninstall_pending = stash["uninstall"]
         self.update_music()
 
     def show_menu_screen(self, screen):
@@ -219,6 +291,7 @@ class NavigationMixin:
         """ACHIEVEMENTS in the pause menu (also reachable from the title screen's menu): the achievements screen. BACK
         returns to the pause menu."""
         self.achievement_page = 0
+        self.achievement_return = None
         self.screen = "achievements"
         self.update_music()
 
@@ -228,10 +301,15 @@ class NavigationMixin:
         if self.achievements is not None:
             self.achievements.reset()
         self.achievement_page = 0
+        self.run_achievements = []   # the ending popup must not list achievements that were just erased
 
     def close_achievements(self):
-        """Back from the achievements screen to the pause menu."""
-        self.show_menu_screen("menu")
+        """Back from the achievements screen: to the ending popup when it was opened from there, else to the pause menu."""
+        back, self.achievement_return = self.achievement_return, None
+        if back is not None and self.status != "playing":
+            self.screen = back
+        else:
+            self.show_menu_screen("menu")
 
     def close_credits(self):
         """Back from the credits screen to the pause menu (which BACK then returns to the title screen)."""
@@ -251,7 +329,7 @@ class NavigationMixin:
             self.return_to_title()
 
     def restart_to_lore(self):
-        """RESTART GAME: a fresh run, but back on the lore screen (CONTINUE, then START GAME on the background screen, begins it), not straight on the convoy
+        """RESTART GAME: a fresh run, but back on the lore screen (CONTINUE, CONTINUE on the background screen, then START GAME on the difficulty screen, begins it), not straight on the convoy
         screen. The difficulty and the music settings stay. reset() would switch to the game music for the convoy
         screen for a moment, so it is told (first_launch) to leave the music alone; show_lore() then picks the music
         of the lore screen."""
@@ -272,7 +350,8 @@ class NavigationMixin:
 
     def request_difficulty(self, name):
         """A difficulty card was chosen. A run in progress has to restart for the new level, so that asks first (the
-        "difficulty" popup); before a run has started nothing is lost and the level is simply set."""
+        "difficulty" popup); before a run has started (including the new-game difficulty step) nothing is lost and the level
+        is simply set."""
         if name == self.difficulty:
             return
         if self.started:

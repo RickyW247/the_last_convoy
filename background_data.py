@@ -10,7 +10,8 @@ recovery_price() (game/convoy.py), _search_site() / find_survivors() (game/scave
 per type). Where the design doc names a specific vehicle, that vehicle is used; a comment beside it says which design doc
 vehicle it is, and which background still uses a stand-in (the Criminal "armoured van").
 """
-from vehicle_data import VEHICLE_SPECS
+from vehicle_data import VEHICLE_SPECS, MILITARY_VEHICLES
+from upgrade_data import get_upgrade
 
 DEFAULT_BACKGROUND = "Civilian"
 
@@ -22,7 +23,7 @@ BACKGROUNDS = {
         "vehicles": ["Military Humvee", "Military Cargo Truck", "Fuel Tanker"],
         "ability": "Military Logistics",
         "ability_key": "military_logistics",
-        "ability_text": "Military vehicles receive reduced maintenance costs.",
+        "ability_text": "Military vehicles cost less to maintain, and the whole convoy travels 10% faster.",
         "playstyle": "A durable starting convoy with strong transport capabilities.",
         "trait": None,
         "trait_key": None,
@@ -32,7 +33,7 @@ BACKGROUNDS = {
         "vehicles": ["Police Sedan", "Prison Transport Bus", "Police SUV"],   # Police patrol car, Police transport van
         "ability": "Emergency Response",
         "ability_key": "emergency_response",
-        "ability_text": "Selected emergency and rescue events incur reduced time penalties.",
+        "ability_text": "Events cost less time: horde-gap penalties are reduced.",
         "playstyle": "A flexible convoy suited to rescue operations and emergencies.",
         "trait": None,
         "trait_key": None,
@@ -49,7 +50,8 @@ BACKGROUNDS = {
     },
     "Corporate": {
         "blurb": "You worked for a logistics or industrial company and took its last vehicles and resources.",
-        "vehicles": ["Semi-Truck", "Pickup Truck", "Delivery Van"],   # Delivery Van = Commercial delivery van
+        "vehicles": ["Delivery Van", "Moving Truck", "Semi-Truck"],   # Delivery Van = Commercial delivery van
+        "starting_upgrades": {"Semi-Truck": ["semi_trailer"]},   # the Semi-Truck starts with its Cargo Trailer installed
         "ability": "Fleet Management",
         "ability_key": "fleet_management",
         "ability_text": "Vehicle repair costs are reduced.",
@@ -83,15 +85,17 @@ BACKGROUNDS = {
 PLACEHOLDER_NOTE = ""
 
 # ---- Ability numbers (first guesses for playtesting) --------------------------------------------------------------
-# Military Logistics: the vehicles below count as "military".
+# Military Logistics: the vehicles below count as "military" (maintenance bonuses); the speed bonus below is for the whole convoy.
 # Recovering one or installing an upgrade on it costs this much less scrap, and a REPAIR heals it this much more
 # (0.4 = 40% more health per repair: 25% becomes 35%). Repair cost is a day, not scrap, so keep the bonus modest.
-MILITARY_VEHICLE_TYPES = ("Military Humvee", "Military Cargo Truck", "Fuel Tanker")
+MILITARY_VEHICLE_TYPES = tuple(sorted(MILITARY_VEHICLES))
 MILITARY_RECOVERY_DISCOUNT = 1
 MILITARY_UPGRADE_DISCOUNT = 1
 MILITARY_REPAIR_BONUS = 0.4
+# The whole convoy (whatever vehicles it has) travels this much faster: 1.10 = +10% on the total convoy speed. It stacks with Pace Car.
+MILITARY_SPEED_BONUS = 1.10
 
-# Emergency Response: events marked "emergency": True (event_data.py) cost this share of their horde-gap time penalty
+# Emergency Response: EVERY event choice costs this share of its horde-gap time penalty
 # (0.5 = half; only losses of gap are cut, never gains). A penalty is never cut below 1 km.
 POLICE_EMERGENCY_TIME_FACTOR = 0.5
 
@@ -129,10 +133,20 @@ def starting_vehicles(background):
     return list(data["vehicles"])
 
 
+def starting_upgrades(background):
+    """{vehicle type: [upgrade ids]} installed for free on the starting vehicles of a run with this background."""
+    data = BACKGROUNDS.get(background) or BACKGROUNDS[DEFAULT_BACKGROUND]
+    return {t: list(ids) for t, ids in data.get("starting_upgrades", {}).items()}
+
+
 # Fails loudly at import if a background names a vehicle type that does not exist or lists one twice.
 for _name, _data in BACKGROUNDS.items():
     _types = _data["vehicles"]
     assert len(set(_types)) == len(_types), f"{_name}: duplicate starting vehicle"
     assert all(t in VEHICLE_SPECS for t in _types), f"{_name}: unknown vehicle in {_types}"
     assert _data.get("ability_key"), f"{_name}: no ability_key"
+    for _t, _ids in _data.get("starting_upgrades", {}).items():
+        assert _t in _types, f"{_name}: starting upgrade on a vehicle it does not start with: {_t}"
+        for _id in _ids:
+            assert get_upgrade(_id) and _t in get_upgrade(_id)["types"], f"{_name}: bad starting upgrade {_id} on {_t}"
 assert all(t in VEHICLE_SPECS for t in MILITARY_VEHICLE_TYPES), "MILITARY_VEHICLE_TYPES names an unknown vehicle"

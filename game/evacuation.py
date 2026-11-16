@@ -26,8 +26,9 @@ class EvacuationMixin:
         return self.evacuation is not None and self.status == "playing"
 
     def berths(self):
-        """Places left on the ship (0 when no evacuation is running)."""
-        return self.evacuation["berths"] if self.evacuation else 0
+        """Places left on the ship (0 when no evacuation is running), including the extra berths of Presidential
+        Authority (the Presidential Limo), which are lost again if the limo is given up."""
+        return self.evacuation["berths"] + self.presidential_berths() if self.evacuation else 0
 
     def add_berths(self, amount):
         """Change the ship's places (an event effect). Never below 0, only while evacuating. Returns the real change."""
@@ -43,7 +44,7 @@ class EvacuationMixin:
             self.finish_victory()
             return
         self.evacuation = {"stage": 0, "berths": EVAC_BASE_BERTHS}
-        self.say(f"The Pacific port at last. One ship is still loading, with room for {EVAC_BASE_BERTHS} people.")
+        self.say(f"The Pacific port at last. One ship is still loading, with room for {self.berths()} people.")
         self._next_evacuation_stage()
 
     def _next_evacuation_stage(self):

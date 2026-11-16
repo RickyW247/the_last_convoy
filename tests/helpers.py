@@ -19,6 +19,8 @@ HAVE_ALL_ASSETS = (
     and os.path.isfile(os.path.join(GAME_DIR, "assets", "backgrounds", "convoy_background.png"))
     and os.path.isfile(os.path.join(GAME_DIR, "assets", "zombies", "zombie.png"))
 )
+HAVE_MAP_BACKGROUND = os.path.isfile(os.path.join(GAME_DIR, "assets", "backgrounds", "map_background.png"))
+needs_map_background = unittest.skipUnless(HAVE_MAP_BACKGROUND, "assets/backgrounds/map_background.png not found")
 needs_vehicle_assets = unittest.skipUnless(HAVE_VEHICLE_ASSETS, "assets/vehicles folder not found")
 needs_all_assets = unittest.skipUnless(HAVE_ALL_ASSETS, "assets folder not found or incomplete")
 
@@ -26,7 +28,7 @@ needs_all_assets = unittest.skipUnless(HAVE_ALL_ASSETS, "assets folder not found
 # map_data.choose_layout). Change it here if your default map is a different one.
 PINNED_LAYOUT = 1
 
-_IGNORED_FOLDERS = {"__pycache__", "venv", "env", "build", "dist", "site-packages"}
+_IGNORED_FOLDERS = {"__pycache__", "venv", "env", "build", "dist", "site-packages", "a_documents"}
 
 
 # ---------------------------------------------------------------------------------------------- project files
@@ -124,8 +126,14 @@ def make_game(opens_event=False, real_events=False):
 
 
 def surface():
+    """A blank window-sized surface. A (hidden) video mode is set first: map_system loads its background with
+    Surface.convert(), which raises "No video mode has been set" without one."""
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")   # no real window; only takes effect before the display starts
     import pygame
     import layout
+    if not pygame.display.get_init() or pygame.display.get_surface() is None:
+        pygame.display.init()
+        pygame.display.set_mode((layout.WIDTH, layout.HEIGHT))
     return pygame.Surface((layout.WIDTH, layout.HEIGHT))
 
 

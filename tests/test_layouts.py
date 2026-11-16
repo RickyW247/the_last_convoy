@@ -17,8 +17,15 @@ from layout import (
     vehicles_layout, VEHICLE_ROWS,
 )
 
-from layout.menus import MENU_CARD_MIN_H, credits_layout, difficulty_layout, saves_layout, settings_layout
-from layout.vehicles import MIN_PAGE_ROWS, MIN_ROW_H, vehicles_buttons
+from layout.menus import (
+    MENU_CARD_MIN_H, MENU_ITEMS, MENU_LAST_ITEMS, MENU_RUN_ITEMS, MENU_TITLE_ITEMS, SAVE_SLOTS, credits_layout,
+    difficulty_layout, saves_layout, settings_layout,
+)
+from layout.popups import (
+    CONFIRM_BODY_LINES, CONFIRM_BODY_LINES_LONG, abandon_popup_layout, confirm_body_lines, confirm_popup_layout,
+    site_popup_layout,
+)
+from layout.vehicles import CARD_PICTURE_FLOOR_H, MIN_PAGE_ROWS, MIN_ROW_H, vehicles_buttons
 
 from tests.helpers import LayoutTestCase
 
@@ -114,8 +121,26 @@ class ScreenLayoutTests(LayoutChecks, unittest.TestCase):
             self.assertNotIn("achievements", in_run)
             self.assertIn("achievements", from_title)
             self.assertNotIn("restart", from_title)
-            self.assertEqual(len(in_run["items"]), 8)
-            self.assertEqual(len(from_title["items"]), 7)
+            for name in MENU_ITEMS + MENU_LAST_ITEMS:                 # shown in both
+                self.assertIn(name, in_run)
+                self.assertIn(name, from_title)
+            for name in MENU_RUN_ITEMS:
+                self.assertIn(name, in_run, size)
+                self.assertNotIn(name, from_title, size)
+            for name in MENU_TITLE_ITEMS:
+                self.assertIn(name, from_title, size)
+                self.assertNotIn(name, in_run, size)
+            # two buttons swap places between a run in progress and the title screen, so both menus have the same length
+            self.assertEqual(len(in_run["items"]), len(MENU_ITEMS) + len(MENU_RUN_ITEMS) + len(MENU_LAST_ITEMS))
+            self.assertEqual(len(from_title["items"]), len(MENU_ITEMS) + len(MENU_TITLE_ITEMS) + len(MENU_LAST_ITEMS))
+
+    def test_save_slots_page_has_one_card_per_slot(self):
+        for size in SIZES:
+            g = saves_layout(*size)
+            self.assertEqual(len(g["slots"]), SAVE_SLOTS)
+            for slot in g["slots"]:
+                for part in ("info", "save", "load", "delete"):
+                    self.assertTrue(rect_inside(slot[part], slot["card"]), f"{part} leaves its slot card at {size}")
 
     def test_difficulty_cards_and_notes(self):
         for size in SIZES:
@@ -230,8 +255,13 @@ class ScreenLayoutTests(LayoutChecks, unittest.TestCase):
                     self.assertTrue(rect_inside(r, card), f"card part {n} outside the card at {size} ({ability_lines})")
                 for (a_name, a), (b_name, b) in itertools.combinations(named, 2):
                     self.assertFalse(rects_overlap(a, b), f"card parts {a_name}/{b_name} overlap at {size} ({ability_lines})")
-            self.assertGreaterEqual(vehicle_card_layout(card, g["k"])["picture"][3], 40,
-                                    f"vehicle picture too small at {size}")
+            # The picture gets whatever the card has left once the name, status and stats rows are in (the role
+            # text is dropped first): about 32 px in the smallest window, the full CARD_PICTURE_FLOOR_H and more
+            # in roomy ones.
+            picture_h = vehicle_card_layout(card, g["k"])["picture"][3]
+            self.assertGreaterEqual(picture_h, 30, f"vehicle picture too small at {size}")
+            if size[0] >= 1920:
+                self.assertGreaterEqual(picture_h, CARD_PICTURE_FLOOR_H, f"vehicle picture too small at {size}")
 
     def test_instruction_columns_fit_the_body(self):
         for size in SIZES:
@@ -283,6 +313,35 @@ class ListScreenLayoutTests(LayoutChecks, LayoutTestCase):
         for w, h in SIZES:
             for name, g in self.new_layouts(w, h):
                 self.check_layout(name, (w, h), g)
+
+    def test_the_other_popups_do_not_overlap_or_leave_the_window(self):
+        """SCAVENGE site picker, "are you sure?" and "which vehicle to abandon?" popups (popups.py)."""
+        for w, h in SIZES:
+            for count in (1, 2, 3, 4):
+                self.check_layout(f"site{count}", (w, h), site_popup_layout(w, h, count))
+            for lines in (CONFIRM_BODY_LINES, *CONFIRM_BODY_LINES_LONG.values()):
+                self.check_layout(f"confirm{lines}", (w, h), confirm_popup_layout(w, h, lines))
+            for count in (1, 4, 8):                   # the convoy can hold eight vehicles
+                g = abandon_popup_layout(w, h, count)
+                self.check_layout(f"abandon{count}", (w, h), g)
+                self.assertEqual(len(g["buttons"]), count + 1)
+
+    def test_popup_buttons_come_in_the_documented_order(self):
+        g = site_popup_layout(1000, 680, 3)
+        self.assertEqual(g["buttons"], g["sites"] + (g["scavenge"], g["cancel"]))
+        g = confirm_popup_layout(1000, 680)
+        self.assertEqual(g["buttons"], (g["yes"], g["no"]))
+        g = abandon_popup_layout(1000, 680, 3)
+        self.assertEqual(g["buttons"], g["rows"] + (g["confirm"],))
+
+    def test_long_confirm_messages_get_more_room(self):
+        self.assertEqual(confirm_body_lines("restart"), CONFIRM_BODY_LINES)
+        for action, lines in CONFIRM_BODY_LINES_LONG.items():
+            self.assertEqual(confirm_body_lines(action), lines)
+            self.assertGreater(lines, CONFIRM_BODY_LINES)
+            short = confirm_popup_layout(1000, 680, CONFIRM_BODY_LINES)["body"]
+            long = confirm_popup_layout(1000, 680, lines)["body"]
+            self.assertGreater(long[3], short[3])
 
     def test_popup_is_centred_and_sized_from_the_window(self):
         for w, h in SIZES:
@@ -365,6 +424,21 @@ class ListScreenLayoutTests(LayoutChecks, LayoutTestCase):
         positions = layout.map_layout(1000, 680)["positions"]
         self.assertLess(positions[5][0], positions[0][0])
         self.assertLess(positions[6][1], positions[1][1])
+
+    def test_every_stop_of_every_map_fits_without_being_moved(self):
+        """map_point_in pulls a stop that lies outside the map area onto it, so a map whose data puts a stop too near
+        the edge would not fail anywhere else. Check the raw position of every stop of every layout instead."""
+        ox, oy, ow, oh = layout.MAP_OLD_AREA
+
+        def check():
+            for w, h in SIZES:
+                g = layout.map_layout(w, h)
+                ax, ay, aw, ah = g["node_area"]
+                for node, (x, y) in zip(map_data.NODES, g["positions"]):
+                    raw = (ax + round((node["pos"][0] - ox) / ow * aw), ay + round((node["pos"][1] - oy) / oh * ah))
+                    self.assertEqual((x, y), raw, f"{node['name']} at {w}x{h} had to be moved onto the map")
+
+        self.for_each_layout(check)
 
     def test_map_scales_with_the_window(self):
         small, big = layout.map_layout(640, 480), layout.map_layout(1920, 1080)

@@ -21,6 +21,14 @@ def filtered_missions(game):
     return [(mid, state) for mid, state in manager.missions.items() if (state["status"] == "Completed") == wanted]
 
 
+def filtered_achievements(game):
+    """The achievements the achievements screen lists: the completed ones (game.achievement_filter "Completed") or all
+    the others ("Open", the default). Read-only, like filtered_missions."""
+    tracker = getattr(game, "achievements", None)
+    wanted = getattr(game, "achievement_filter", "Open") == "Completed"
+    return [a for a in ACHIEVEMENTS if (tracker is not None and bool(tracker.is_complete(a["id"]))) == wanted]
+
+
 def survivor_total(game):
     manager = getattr(game, "survivor_manager", None)
     return len(manager.get_survivors()) if manager is not None else 0
@@ -40,7 +48,7 @@ def clamp_pages(game, size):
         pages = page_count(len(filtered_missions(game)), missions_layout(int(size[0]), int(size[1]))["per_page"])
         game.mission_page = max(0, min(game.mission_page, pages - 1))
     elif game.screen == "achievements":
-        pages = page_count(len(ACHIEVEMENTS), achievements_layout(int(size[0]), int(size[1]))["per_page"])
+        pages = page_count(len(filtered_achievements(game)), achievements_layout(int(size[0]), int(size[1]))["per_page"])
         game.achievement_page = max(0, min(getattr(game, "achievement_page", 0), pages - 1))
 
 

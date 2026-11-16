@@ -10,7 +10,8 @@ from .geometry import (
 
 
 LIST_PAD = 6                               # padding inside a list panel
-LIST_FOOTER_H = 20                         # the "Showing 1-8 of 12" / "PAGE 1/2" row at the bottom of a list
+SUBTITLE_H = 20                            # the subtitle row under the title (16 px pixel text needs more than LINE_H)
+LIST_FOOTER_H = 24                         # the "Showing 1-8 of 12" / "PAGE 1/2" row at the bottom of a list
 SURVIVOR_ROW_MIN_H, SURVIVOR_ROW_MAX_H = 30, 36
 SURVIVOR_COLUMNS = (0.34, 0.16, 0.10, 0.40)   # NAME, GENDER, AGE, VEHICLE as fractions of the list width
 MISSION_CARD_MIN_H, MISSION_CARD_MAX_H = 114, 144   # the pitch (card height + gap) of the mission cards
@@ -43,15 +44,16 @@ def survivors_layout(width, height):
     f = screen_frame(width, height)
     gap, inner, header, panel, k = f["gap"], f["inner"], f["header"], f["panel"], f["k"]
     lh = tpx(LINE_H, k)
+    sub_h = tpx(SUBTITLE_H, k)
     info_y = rect_bottom(header) + 2
     sub_w = int(inner[2] * 0.62)
-    subtitle = (inner[0], info_y, sub_w, lh)
-    total = (inner[0] + sub_w + gap, info_y, inner[2] - sub_w - gap, lh)
+    subtitle = (inner[0], info_y, sub_w, sub_h)
+    total = (inner[0] + sub_w + gap, info_y, inner[2] - sub_w - gap, sub_h)
     cond_y = rect_bottom(subtitle) + 2
     cond_w = inner[2] // 3
     widths = (cond_w - gap, cond_w - gap, inner[2] - 2 * cond_w)   # the last cell takes what is left of the width
-    conditions = tuple((inner[0] + i * cond_w, cond_y, widths[i], lh) for i in range(3))   # hunger, thirst, injury
-    top = rect_bottom(subtitle) + 2 + lh + gap
+    conditions = tuple((inner[0] + i * cond_w, cond_y, widths[i], sub_h) for i in range(3))   # hunger, thirst, injury
+    top = rect_bottom(subtitle) + 2 + sub_h + gap
     list_rect, content, footer = _list_panel(inner, top, f["button_row"][1] - gap, k)
 
     heading = (content[0], content[1], content[2], tpx(TABLE_HEADER_H, k))
@@ -125,7 +127,7 @@ def missions_layout(width, height):
     fw = clamp(int(inner[2] * 0.17), tpx(90, k), tpx(150, k))
     _, filters = buttons_in_row(header, [], [fw, fw], gap)
     title = (header[0], header[1], max(1, filters[0][0] - gap - header[0]), header[3])
-    subtitle = (inner[0], rect_bottom(header) + 2, inner[2], lh)
+    subtitle = (inner[0], rect_bottom(header) + 2, inner[2], tpx(SUBTITLE_H, k))
     top = rect_bottom(subtitle) + gap
     list_rect, content, footer = _list_panel(inner, top, f["button_row"][1] - gap, k)
 

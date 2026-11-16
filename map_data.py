@@ -8,7 +8,7 @@ import random
 
 __all__ = ["SURVIVOR_FINDS", "SITE_VEHICLES", "RARE_FUEL", "FUEL_SITES", "SITES", "NODES", "START", "PACIFIC", "MILITARY_BASE",
            "MILITARY_SITE_KEYS", "ROAD_EDGES", "ADJACENT", "shortest_path", "is_military_base",
-           "LAYOUTS", "choose_layout", "load_layout", "layout_name", "scenery_for"]
+           "LAYOUTS", "choose_layout", "load_layout", "layout_name", "scenery_for", "MAP_AREA", "MAP_BOUNDS", "STOP_MARGIN"]
 
 # Survivor groups found while scavenging: (chance per scavenge, smallest group, largest group).
 # Not affected by difficulty. Keyed by the site key (see SITES).
@@ -60,11 +60,11 @@ SITES = {
               "finds": {}, "rare_fuel": (0.15, 2, 4), "no_survivors": "No one was found along the highway."},
     "fuel": {"name": "Gas Station", "short": "Gas Station",
              "detail": "Potential supplies: fuel and basic provisions. Survivors sometimes found.",
-             "finds": {"fuel": (5, 12), "food": (0, 3)},
+             "finds": {"fuel": (5, 12), "food": (0, 3), "water": (1, 4)},
              "message": "Scavenged fuel and a few supplies from the gas station."},
     "food": {"name": "Supermarket", "short": "Supermarket",
              "detail": "Potential supplies: canned food and bottled water. Survivors may be found.",
-             "finds": {"food": (6, 12), "water": (3, 8)},
+             "finds": {"food": (6, 12), "water": (3, 9)},
              "message": "Found canned food and bottled water in the supermarket."},
     "mixed": {"name": "Truck Stop", "short": "Truck Stop",
               "detail": "Potential supplies: mixed supplies. Survivors are most likely here.",
@@ -96,11 +96,11 @@ SITES = {
                    "message": "Drained fuel and stripped scrap in the motor pool."},
     "town": {"name": "Small Town", "short": "Small Town",
              "detail": "Mixed supplies. Survivors are likely here.",
-             "finds": {"food": (2, 6), "water": (3, 7), "scrap": (1, 4)},
+             "finds": {"food": (2, 6), "water": (5, 8), "scrap": (1, 4)},
              "message": "Scavenging party returned with mixed supplies."},
     "diner": {"name": "Diner", "short": "Diner",
               "detail": "Meals and drinks left in the kitchen. Survivors sometimes found.",
-              "finds": {"food": (4, 9), "water": (3, 6)},
+              "finds": {"food": (4, 9), "water": (4, 7)},
               "message": "Found meals and drinks in the diner's kitchen."},
     "hardware": {"name": "Hardware Store", "short": "Hardware",
                  "detail": "Plenty of scrap. Survivors are unlikely.",
@@ -116,7 +116,7 @@ SITES = {
                   "message": "Broke open crates in the warehouse."},
     "water": {"name": "Water Tower", "short": "Water Tower",
               "detail": "A lot of clean water. Survivors are rare.",
-              "finds": {"water": (7, 13)},
+              "finds": {"water": (10, 14)},
               "message": "Filled up on clean water at the water tower."},
     "garage": {"name": "Auto Garage", "short": "Auto Garage",
                "detail": "Fuel and scrap. Survivors sometimes found.",
@@ -136,7 +136,7 @@ SITES = {
                "message": "Searched the police station for scrap and fuel."},
     "school": {"name": "School", "short": "School",
                "detail": "Food and water from the cafeteria. Survivors are likely here.",
-               "finds": {"food": (2, 5), "water": (2, 4)},
+               "finds": {"food": (2, 5), "water": (2, 5)},
                "message": "Searched the school cafeteria and classrooms."},
     "church": {"name": "Church", "short": "Church",
                "detail": "Few supplies, but survivors often shelter here.",
@@ -148,7 +148,7 @@ SITES = {
                 "message": "Picked fruit and filled bottles at the orchard."},
     "convenience": {"name": "Convenience Store", "short": "Corner Store",
                     "detail": "Snacks and bottled drinks. Survivors may be found.",
-                    "finds": {"food": (2, 6), "water": (2, 5)},
+                    "finds": {"food": (2, 6), "water": (3, 5)},
                     "message": "Cleared the shelves of the convenience store."},
     "marina": {"name": "Marina", "short": "Marina",
                "detail": "Boat fuel and fresh water. Survivors sometimes found.",
@@ -241,7 +241,7 @@ START, PACIFIC, MILITARY_BASE = 0, 5, 11
 _STOP_SITES = {
     "City 1": ["fuel", "farm", "diner"],
     "City 2": ["food", "hospital", "school"],
-    "City 3": ["mixed", "scrapyard", "warehouse"],
+    "City 3": ["mixed", "scrapyard", "water"],
     "City 4": ["repair", "town", "hardware"],
     "City 5": ["orchard", "water", "shelter"],
     "City 6": ["hospital", "police", "pharmacy"],
@@ -291,39 +291,39 @@ _MAIN = [(0, 1, 100, "main"), (1, 2, 120, "main"), (2, 3, 140, "main"), (3, 4, 1
 LAYOUTS = [
     {   # 1: the original map: dead-end side cities and a Mountain Pass that bypasses City 3
         "name": "Classic",
-        "nodes": _core([(925, 300), (790, 350), (640, 300), (480, 350), (310, 300), (110, 350)]) + [
-            _stop("City 5", 90, (840, 215), "5"),
-            _stop("City 6", 200, (700, 195), "6"),
-            _stop("City 7", 310, (430, 470), "7", ambush=0.35),
-            _stop("City 8", 430, (250, 430), "8"),
-            _node("Mountain Pass", "pass", 320, (470, 195), "P", ["pass"], ambush=0.40),
-        ] + _extras((430, (280, 190)), (90, (800, 470)), (200, (620, 420))),
+        "nodes": _core([(925, 340), (790, 385), (640, 340), (480, 385), (310, 340), (110, 385)]) + [
+            _stop("City 5", 90, (840, 260), "5"),
+            _stop("City 6", 200, (700, 240), "6"),
+            _stop("City 7", 310, (430, 500), "7", ambush=0.35),
+            _stop("City 8", 430, (250, 460), "8"),
+            _node("Mountain Pass", "pass", 320, (470, 240), "P", ["pass"], ambush=0.40),
+        ] + _extras((430, (280, 235)), (90, (800, 500)), (200, (620, 455))),
         "edges": _MAIN + [(1, 6, 40, "spur"), (2, 7, 40, "spur"), (3, 8, 40, "spur"), (4, 9, 40, "spur"),
                           (4, 11, 40, "spur"), (1, 12, 40, "spur"), (2, 13, 40, "spur"),
                           (2, 10, 125, "alt"), (10, 4, 110, "alt")],
     },
     {   # 2: the pass is a risky shortcut that skips City 2 (225 km instead of 260)
         "name": "Northern Bypass",
-        "nodes": _core([(925, 320), (795, 380), (650, 360), (485, 370), (310, 310), (105, 380)]) + [
-            _stop("City 5", 90, (860, 260), "5"),
-            _stop("City 6", 200, (640, 470), "6"),
-            _stop("City 7", 310, (440, 480), "7", ambush=0.35),
-            _stop("City 8", 430, (320, 200), "8"),
-            _node("Mountain Pass", "pass", 210, (600, 180), "P", ["pass"], ambush=0.40),
-        ] + _extras((430, (290, 430)), (90, (800, 500)), (310, (400, 260))),
+        "nodes": _core([(925, 350), (795, 400), (650, 385), (485, 390), (310, 345), (105, 400)]) + [
+            _stop("City 5", 90, (860, 300), "5"),
+            _stop("City 6", 200, (640, 475), "6"),
+            _stop("City 7", 310, (440, 485), "7", ambush=0.35),
+            _stop("City 8", 430, (320, 250), "8"),
+            _node("Mountain Pass", "pass", 210, (600, 235), "P", ["pass"], ambush=0.40),
+        ] + _extras((430, (290, 440)), (90, (800, 500)), (310, (400, 300))),
         "edges": _MAIN + [(1, 6, 40, "spur"), (2, 7, 40, "spur"), (3, 8, 40, "spur"), (4, 9, 40, "spur"),
                           (4, 11, 40, "spur"), (1, 12, 40, "spur"), (3, 13, 40, "spur"),
                           (1, 10, 125, "alt"), (10, 3, 100, "alt")],
     },
     {   # 3: City 7 sits on a safe southern road that skips City 3; the pass is a quicker, riskier northern road over it
         "name": "Southern Detour",
-        "nodes": _core([(910, 250), (770, 310), (610, 260), (450, 300), (280, 270), (105, 340)]) + [
-            _stop("City 5", 90, (770, 440), "5"),
-            _stop("City 6", 200, (660, 160), "6"),
-            _stop("City 7", 320, (500, 480), "7", ambush=0.30),
-            _stop("City 8", 430, (260, 170), "8"),
-            _node("Mountain Pass", "pass", 310, (450, 170), "P", ["pass"], ambush=0.40),
-        ] + _extras((90, (790, 190)), (430, (240, 400)), (90, (890, 390))),
+        "nodes": _core([(910, 310), (770, 360), (610, 320), (450, 350), (280, 325), (105, 385)]) + [
+            _stop("City 5", 90, (770, 465), "5"),
+            _stop("City 6", 200, (660, 235), "6"),
+            _stop("City 7", 320, (500, 500), "7", ambush=0.30),
+            _stop("City 8", 430, (260, 245), "8"),
+            _node("Mountain Pass", "pass", 310, (450, 245), "P", ["pass"], ambush=0.40),
+        ] + _extras((90, (790, 260)), (430, (240, 435)), (90, (890, 425))),
         "edges": _MAIN + [(1, 6, 40, "spur"), (2, 7, 40, "spur"), (4, 9, 40, "spur"),
                           (1, 11, 40, "spur"), (4, 12, 40, "spur"), (1, 13, 40, "spur"),
                           (2, 8, 130, "alt"), (8, 4, 130, "alt"),
@@ -331,26 +331,26 @@ LAYOUTS = [
     },
     {   # 4: two parallel roads between City 1 and City 4; the northern one runs through the pass: slightly shorter, more dangerous
         "name": "Twin Roads",
-        "nodes": _core([(920, 330), (780, 330), (620, 400), (450, 430), (270, 330), (105, 330)]) + [
-            _stop("City 5", 170, (680, 220), "5", ambush=0.25),
-            _stop("City 6", 300, (480, 215), "6", ambush=0.30),
-            _stop("City 7", 200, (650, 490), "7"),
-            _stop("City 8", 310, (350, 470), "8"),
-            _node("Mountain Pass", "pass", 370, (330, 215), "P", ["pass"], ambush=0.40),
-        ] + _extras((90, (800, 460)), (430, (210, 200)), (310, (490, 520))),
+        "nodes": _core([(920, 345), (780, 345), (620, 400), (450, 425), (270, 345), (105, 345)]) + [
+            _stop("City 5", 170, (680, 250), "5", ambush=0.25),
+            _stop("City 6", 300, (480, 245), "6", ambush=0.30),
+            _stop("City 7", 200, (650, 475), "7"),
+            _stop("City 8", 310, (350, 460), "8"),
+            _node("Mountain Pass", "pass", 370, (330, 245), "P", ["pass"], ambush=0.40),
+        ] + _extras((90, (800, 450)), (430, (210, 235)), (310, (490, 500))),
         "edges": _MAIN + [(2, 8, 40, "spur"), (3, 9, 40, "spur"),
                           (1, 11, 40, "spur"), (4, 12, 40, "spur"), (3, 13, 40, "spur"),
                           (1, 6, 90, "alt"), (6, 7, 140, "alt"), (7, 10, 100, "alt"), (10, 4, 65, "alt")],
     },
     {   # 5: long roads, side towns off every city and two optional loops through them
         "name": "Frontier",
-        "nodes": _core([(910, 250), (770, 310), (620, 260), (460, 330), (290, 270), (105, 330)]) + [
-            _stop("City 5", 90, (760, 180), "5"),
-            _stop("City 6", 200, (630, 150), "6"),
-            _stop("City 7", 310, (440, 440), "7", ambush=0.35),
-            _stop("City 8", 430, (290, 420), "8"),
-            _node("Mountain Pass", "pass", 310, (450, 190), "P", ["pass"], ambush=0.40),
-        ] + _extras((90, (800, 430)), (200, (610, 380)), (430, (200, 180))),
+        "nodes": _core([(910, 325), (770, 380), (620, 335), (460, 400), (290, 345), (105, 400)]) + [
+            _stop("City 5", 90, (760, 260), "5"),
+            _stop("City 6", 200, (630, 235), "6"),
+            _stop("City 7", 310, (440, 500), "7", ambush=0.35),
+            _stop("City 8", 430, (290, 480), "8"),
+            _node("Mountain Pass", "pass", 310, (450, 270), "P", ["pass"], ambush=0.40),
+        ] + _extras((90, (800, 490)), (200, (610, 445)), (430, (200, 260))),
         "edges": [(0, 1, 110, "main"), (1, 2, 140, "main"), (2, 3, 160, "main"), (3, 4, 170, "main"),
                   (4, 5, 150, "main"),
                   (1, 6, 40, "spur"), (2, 7, 40, "spur"), (3, 8, 40, "spur"), (4, 9, 40, "spur"),
@@ -370,7 +370,14 @@ ROAD_GAP = 26
 NODE_CLEARANCE = 34
 MIN_ROAD_ANGLE = 28
 MIN_STOP_DISTANCE = 70
-MAP_BOUNDS = (60, 120, 980, 560)   # left, top, right, bottom of the area stops may be drawn in
+# The map screen draws the terrain in MAP_AREA (x, y, width, height in the same 1000 x 680 map space as "pos"; the map
+# screen in layout/map.py takes it from here). A stop is drawn as a circle with rings round it, so its centre must stay
+# STOP_MARGIN inside that area, or the circle is cut by the map's frame. STOP_MARGIN is the marker's reach in map-space
+# units in the smallest window (the markers have a minimum size, so the margin grows as the map shrinks).
+MAP_AREA = (18, 195, 964, 345)
+STOP_MARGIN = 40
+MAP_BOUNDS = (MAP_AREA[0] + STOP_MARGIN, MAP_AREA[1] + STOP_MARGIN,
+              MAP_AREA[0] + MAP_AREA[2] - STOP_MARGIN, MAP_AREA[1] + MAP_AREA[3] - STOP_MARGIN)   # left, top, right, bottom of the area stop centres may be put in: (58, 235, 942, 500)
 
 
 def _validate_sites():
@@ -457,7 +464,8 @@ def _validate_geometry(layout):
     for node in nodes:
         x, y = node["pos"]
         if not (left <= x <= right and top <= y <= bottom):
-            raise ValueError(f"layout {name}: {node['name']} is drawn outside the map area {MAP_BOUNDS}")
+            raise ValueError(f"layout {name}: {node['name']} at {node['pos']} is outside the area stops may be put in {MAP_BOUNDS} "
+                             f"(the map is {MAP_AREA} and a stop needs {STOP_MARGIN} to spare for its circle)")
     for i, first in enumerate(nodes):
         for second in nodes[i + 1:]:
             if abs(first["pos"][0] - second["pos"][0]) + abs(first["pos"][1] - second["pos"][1]) < MIN_STOP_DISTANCE:
@@ -592,10 +600,15 @@ def is_military_base(stop):
 
 
 def scenery_for(stop):
-    """The look of the convoy scene at stop id `stop`: "highway" (the original background) or "desert". Every stop whose
-    axis position lies beyond the Mountain Pass (further west, towards the coast) is desert, so the scenery changes once
-    the convoy is past the pass, whichever of the five layouts is loaded (the pass sits at a different axis km in each).
-    The pass itself and all stops before it keep the highway."""
+    """The look of the convoy scene at stop id `stop`: "city" at the Starting Highway, "coast" at the Pacific Coast,
+    otherwise "highway" or "desert". Every other stop whose axis position lies beyond the Mountain Pass (further west,
+    towards the coast) is desert, so the scenery changes once the convoy is past the pass, whichever of the five layouts
+    is loaded (the pass sits at a different axis km in each). The pass itself and all stops before it keep the highway.
+    (Game.scenery also uses "city" / "coast" for the whole of a trip that leaves the start or arrives at the coast.)"""
+    if stop == START:
+        return "city"
+    if stop == PACIFIC:
+        return "coast"
     pass_axis = next((node["axis"] for node in NODES if node["kind"] == "pass"), None)
     if pass_axis is None or not 0 <= stop < len(NODES):
         return "highway"

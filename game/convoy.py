@@ -1,12 +1,23 @@
 """The convoy of THE LAST CONVOY: vehicle totals, cargo capacity, gaining and trimming supplies, the driver and seat
 rules, recovering / abandoning / repairing / upgrading vehicles and who rides in which vehicle.
 """
-from config import (DEFENSE_REDUCTION_CAP, DEFENSE_REDUCTION_PER_POINT, RECOVERY_SITE_KEYS,
-                    RECOVERY_SUPPORT_RECOVERY_DISCOUNT, RECOVERY_SUPPORT_REPAIR_DISCOUNT, REINFORCED_PROTECTION_BONUS,
-                    REPAIR_FRACTION, REPAIR_SCRAP_COST)
+import math
+import random
+
+from config import (ARMORED_ESCORT_DAMAGE_CUT_PCT, RECOVERED_VEHICLE_HEALTH, DEFENSE_REDUCTION_CAP, DEFENSE_REDUCTION_PER_POINT,
+                    EXPERIMENTAL_ARMOR_NEGATE_CHANCE, RECOVERY_SITE_KEYS, RECOVERY_SUPPORT_RECOVERY_DISCOUNT,
+                    RECOVERY_SUPPORT_REPAIR_DISCOUNT, REPAIR_FRACTION, REPAIR_SCRAP_COST, SUPPLY_RUN_SCRAP_BONUS,
+                    COLD_STORAGE_FOOD_BONUS, WATER_PURIFICATION_BONUS, FRESH_RATIONS_SURVIVORS_PER_FOOD_BONUS, FUEL_RESERVE_BONUS,
+                    LOCAL_KNOWLEDGE_FIND_FACTOR, SCOUT_AMBUSH_AVOID_CHANCE, SURVIVORS_PER_FOOD,
+                    FUNERAL_PROCESSION_HORDE_SLOWDOWN_KM, CROWD_CRUSHER_KILLS_CUT, DEFENSE_KILLS_CUT_FACTOR, DEFENSE_ZOMBIES_PER_SURVIVOR, TROOP_TRANSPORT_INJURIES_SPARED,
+                    TACTICAL_COMMAND_SURVIVORS_SPARED, PACE_CAR_SPEED_FACTOR, SIGHTSEERS_SPECIAL_EVENT_FACTOR,
+                    PRESIDENTIAL_WILLING_BONUS, PRESIDENTIAL_SETTLEMENT_REFUSAL_FACTOR, PRESIDENTIAL_JOIN_COST_CUT,
+                    PRESIDENTIAL_EVAC_BERTHS, HIGH_ROLLER_SCRAP_DISCOUNT, CHILD_JOIN_CHANCE, CURFEW_PATROL_CHILD_FACTOR, REST_STOP_USE_FACTOR, SALVAGE_BAY_SCRAP, CLOWN_CAR_GIFTS, scraps)
+from .history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from map_data import NODES, SITES, is_military_base
 from upgrade_data import get_upgrade, upgrades_for
-from vehicle_data import BONUS_VEHICLES, MILITARY_VEHICLES, STANDARD_VEHICLES, VEHICLE_ABILITIES, VEHICLE_SPECS
+from vehicle_data import (BONUS_VEHICLES, MILITARY_VEHICLES, STANDARD_VEHICLES, VEHICLE_SPECS, defense_bonus,
+                          vehicle_ability_keys)
 
 from .vehicle import Vehicle, recovery_cost
 
@@ -39,8 +50,9 @@ class ConvoyMixin:
                 "defense": 0, "fuel_capacity": 0, "fuel_consumption": 0,
             }
         return {
-            # The slowest vehicle determines the convoy's travel speed.
-            "speed": min(vehicle.stats["speed"] for vehicle in self.vehicles),
+            # The slowest vehicle determines the convoy's travel speed; Pace Car (the Formula 1 Car) and Military Logistics
+            # (Military background) then speed it up.
+            "speed": self.convoy_speed(min(vehicle.stats["speed"] for vehicle in self.vehicles)),
             "health": sum(vehicle.health for vehicle in self.vehicles),
             "max_health": sum(vehicle.stats["health"] for vehicle in self.vehicles),
             "passengers": sum(vehicle.stats["passengers"] for vehicle in self.vehicles),
@@ -49,6 +61,24 @@ class ConvoyMixin:
             "fuel_capacity": sum(vehicle.stats["fuel_capacity"] for vehicle in self.vehicles),
             "fuel_consumption": sum(vehicle.stats["fuel_consumption"] for vehicle in self.vehicles),
         }
+
+    def pace_car_factor(self):
+        """Multiplier on the convoy's speed from Pace Car (the Formula 1 Car): PACE_CAR_SPEED_FACTOR; 1.0 without it."""
+        return PACE_CAR_SPEED_FACTOR if self.has_ability("pace_car") else 1.0
+
+    def convoy_speed(self, speed):
+        """The convoy's speed from its slowest vehicle's `speed`, after Pace Car and Military Logistics (the Military
+        background: military_speed_factor). The bonuses stack and the result is rounded once; unchanged without them."""
+        factor = self.pace_car_factor() * self.military_speed_factor()
+        return speed if factor == 1.0 else int(speed * factor + 0.5)
+
+    def pace_car_speed(self, speed):
+        """Kept for older callers: the speed after the speed bonuses (see convoy_speed)."""
+        return self.convoy_speed(speed)
+
+    def special_event_factor(self):
+        """Multiplier on the selection weight of the special survivor events: Sightseers (the Tourist Bus); 1 without it."""
+        return SIGHTSEERS_SPECIAL_EVENT_FACTOR if self.has_ability("sightseers") else 1
 
     def owned_vehicle_types(self):
         return {vehicle.vehicle_type for vehicle in self.vehicles}
@@ -154,7 +184,8 @@ class ConvoyMixin:
         self.abandon_marks = None
         for vehicle in lost:
             self.vehicles.remove(vehicle)
-            self.say(f"The {vehicle.vehicle_type} was abandoned: no one left to drive it.")
+            self.say(compose((f"The {vehicle.vehicle_type} was abandoned: no one left to drive it.", "bad")))
+        self._salvage_remains(len(lost))
         self.enforce_limits()
         if self.journey and self.status == "playing" and not self.abandon_pick_needed():
             self.continue_journey()
@@ -169,7 +200,8 @@ class ConvoyMixin:
             return False
         lost = min(reversed(self.vehicles), key=self._vehicle_value)
         self.vehicles.remove(lost)
-        self.say(f"The {lost.vehicle_type} was abandoned: no one left to drive it.")
+        self.say(compose((f"The {lost.vehicle_type} was abandoned: no one left to drive it.", "bad")))
+        self._salvage_remains(1)
         return True
 
     def convoy_health_pct(self):
@@ -185,15 +217,205 @@ class ConvoyMixin:
 
     # ---- Special abilities (vehicle_data.VEHICLE_ABILITIES; the numbers are in config.py) ----
     def has_ability(self, ability):
-        """True while a vehicle with this special ability key ("medical_care", "reinforced_protection",
-        "recovery_support") is in the convoy."""
-        return any(VEHICLE_ABILITIES.get(vehicle.vehicle_type) == ability for vehicle in self.vehicles)
+        """True while a vehicle with this special ability key (\"medical_care\", \"reinforced_protection\",
+        \"recovery_support\", \"troop_transport\", the other military ones...) is in the convoy."""
+        return any(ability in vehicle_ability_keys(vehicle.vehicle_type) for vehicle in self.vehicles)
 
     def total_defense(self):
-        """The convoy's defense: its vehicles' defense stats plus the Reinforced Protection bonus (the Humvee). This, not
+        """The convoy's defense: its vehicles' defense stats plus the defense bonus of every military vehicle
+        that has one (vehicle_data.defense_bonus: each vehicle's own number; they add up). This, not
         convoy_stats()["defense"] (the plain sum the vehicle table's numbers add up to), is what absorbs damage."""
-        bonus = REINFORCED_PROTECTION_BONUS if self.has_ability("reinforced_protection") else 0
+        bonus = sum(defense_bonus(vehicle.vehicle_type) for vehicle in self.vehicles)
         return self.convoy_stats()["defense"] + bonus
+
+    # Military abilities. These only answer "how much?"; travel.py (ambushes), the horde code and scavenge.py call them.
+    def troop_transport_injuries_spared(self):
+        """Survivors an ambush / horde attack wounds fewer thanks to Troop Transport (the APC); 0 without it."""
+        return TROOP_TRANSPORT_INJURIES_SPARED if self.has_ability("troop_transport") else 0
+
+    def tactical_command_survivors_spared(self):
+        """Survivors an event choice costs fewer thanks to Tactical Command (the Mobile Command Vehicle); 0 without it."""
+        return TACTICAL_COMMAND_SURVIVORS_SPARED if self.has_ability("tactical_command") else 0
+
+    def horde_kills_after_crusher(self, kills):
+        """Survivors a horde attack kills after Crowd Crusher (the Monster Truck) cut it by CROWD_CRUSHER_KILLS_CUT; unchanged
+        without it. Never below 1 while there is anyone to kill."""
+        if kills <= 0 or not self.has_ability("crowd_crusher"):
+            return kills
+        return max(1, int(kills * (1 - CROWD_CRUSHER_KILLS_CUT) + 0.5))
+
+    def horde_kills_after_defense(self, kills, reduction):
+        """Survivors a horde attack kills after the convoy's defense: `reduction` (percent) x DEFENSE_KILLS_CUT_FACTOR cuts it (at most
+        15% at the 60% cap), applied after Crowd Crusher. Never below 1 while there is anyone to kill."""
+        if kills <= 0 or reduction <= 0:
+            return kills
+        cut = reduction * DEFENSE_KILLS_CUT_FACTOR / 100
+        return max(1, int(kills * (1 - cut) + 0.5))
+
+    def defense_zombies_killed(self, kills, reduction):
+        """Zombies the defense is credited with in a horde attack that would have killed `kills` survivors: the survivors it saved
+        (unrounded) x DEFENSE_ZOMBIES_PER_SURVIVOR, rounded up. 0 without defense. Display only."""
+        if kills <= 0 or reduction <= 0:
+            return 0
+        saved = kills * reduction * DEFENSE_KILLS_CUT_FACTOR / 100
+        return math.ceil(round(saved * DEFENSE_ZOMBIES_PER_SURVIVOR, 6))
+
+    def escort_damage_percent(self, percent):
+        """An ambush / horde-attack damage percentage after Armored Escort (the Tank) cut it; unchanged without it."""
+        if not self.has_ability("armored_escort"):
+            return percent
+        return percent * (100 - ARMORED_ESCORT_DAMAGE_CUT_PCT) / 100
+
+    def supply_run_scrap(self):
+        """Extra scrap a successful search gives right now: Supply Run (the Military Cargo Truck) at the Military Base."""
+        return SUPPLY_RUN_SCRAP_BONUS if self.has_ability("supply_run") and self.at_military_base() else 0
+
+    def cold_storage_food(self):
+        """Extra food a search that found food gives: Cold Storage (the Refrigerated Truck); 0 without it."""
+        return COLD_STORAGE_FOOD_BONUS if self.has_ability("cold_storage") else 0
+
+    def survivors_per_food(self):
+        """How many survivors one food feeds per day: SURVIVORS_PER_FOOD, one more with Fresh Rations (the Food Truck)."""
+        return SURVIVORS_PER_FOOD + (FRESH_RATIONS_SURVIVORS_PER_FOOD_BONUS if self.has_ability("fresh_rations") else 0)
+
+    def rest_use_factor(self):
+        """Multiplier on the day's food and water use on a rest day (repair, scavenge, upgrade, recover): Rest Stop (the
+        Motorhome); 1.0 without it. Travel days are never reduced."""
+        return REST_STOP_USE_FACTOR if self.has_ability("rest_stop") else 1.0
+
+    def salvage_bay_scrap(self, vehicles_lost):
+        """Scrap Salvage Bay (the Car Carrier Truck) gives back for this many vehicles that were just wrecked or
+        abandoned; 0 without it (so also 0 when the carrier itself was one of them: call this after the removal)."""
+        return SALVAGE_BAY_SCRAP * vehicles_lost if self.has_ability("salvage_bay") else 0
+
+    def _salvage_remains(self, vehicles_lost):
+        """Pay out Salvage Bay for vehicles just taken out of the convoy and say so. Call after they are removed."""
+        scrap = self.salvage_bay_scrap(vehicles_lost)
+        if scrap <= 0:
+            return
+        saved = scrap - self.gain("scrap", scrap)   # what fits in the cargo space
+        if saved > 0:
+            self.say(compose(("Salvage Bay: ", "good"), (f"+{scraps(saved)}", "good"), " from the remains."))
+
+    def _clown_car_pool(self):
+        """Vehicle types the Clown Car could pull out: standard, non-military, not owned (bonus vehicles stay behind their
+        achievements, military ones behind the Military Base)."""
+        owned = self.owned_vehicle_types()
+        return [t for t in STANDARD_VEHICLES if t not in owned and t not in MILITARY_VEHICLES]
+
+    def _clown_car_options(self):
+        """The gifts (CLOWN_CAR_GIFTS keys) that would actually help the convoy today."""
+        options = []
+        if self.cargo_free() > 0:
+            options += ["food", "water", "scrap"]
+        elif self.scrap_is_uncapped():
+            options.append("scrap")   # Hidden Stash: scrap always fits
+        if self.convoy_stats()["fuel_capacity"] - self.fuel > 0:
+            options.append("fuel")
+        if self.needs_repair():
+            options.append("repair")
+        if self.convoy_stats()["passengers"] - self.survivors > 0:
+            options.append("survivor")
+        if self.adult_count() > len(self.vehicles) and self._clown_car_pool():
+            options.append("vehicle")
+        return [key for key in CLOWN_CAR_GIFTS if key in options]
+
+    def clown_car_day(self):
+        """Big Top Surprise (the Clown Car): one random gift for the day, chosen by CLOWN_CAR_GIFTS weights among the gifts
+        that could help (_clown_car_options). Called once a day from survival.advance_time; does nothing without the ability."""
+        if not self.has_ability("clown_car") or self.status != "playing" or self.survivors <= 0:
+            return
+        options = self._clown_car_options()
+        if not options:
+            return
+        kind = random.choices(options, weights=[CLOWN_CAR_GIFTS[key][0] for key in options])[0]
+        low, high = CLOWN_CAR_GIFTS[kind][1]
+        if kind in ("food", "water", "scrap", "fuel"):
+            amount = self.scaled_yield(random.randint(low, high))
+            got = amount - self.gain(kind, amount)
+            if got > 0:
+                self.say(compose(("Clown Car: ", "good"), (f"+{scraps(got) if kind == 'scrap' else f'{got} {kind}'}", "good"), " tumbled out."))
+        elif kind == "repair":
+            target = min((v for v in self.vehicles if v.health < v.stats["health"]),
+                         key=lambda v: v.health / max(1, v.stats["health"]))
+            pct = random.randint(low, high)
+            restored = min(target.stats["health"] - target.health, max(1, int(target.stats["health"] * pct / 100 + 0.5)))
+            target.health += restored
+            self.say(compose(("Clown Car: ", "good"), (f"+{restored} health", "good"), f" for the {target.vehicle_type}."))
+        elif kind == "survivor":
+            if self.recruit_survivors(1):
+                self.say(compose(("Clown Car: ", "good"), ("a stray survivor climbed aboard!", "good")))
+        else:
+            vehicle_type = random.choice(self._clown_car_pool())
+            self.say(compose(("Clown Car: ", "good"), (f"a {vehicle_type} turned up!", "good")))
+            self.take_found_vehicle(vehicle_type)   # free, damaged, needs a driver (scavenge.py)
+
+    def water_purification_water(self):
+        """Extra water a search that found water gives: Water Purification (the Mobile Laboratory); 0 without it."""
+        return WATER_PURIFICATION_BONUS if self.has_ability("water_purification") else 0
+
+    def fuel_reserve_fuel(self):
+        """Extra fuel a search that found fuel gives: Fuel Reserve (the Fuel Tanker); 0 without it."""
+        return FUEL_RESERVE_BONUS if self.has_ability("fuel_reserve") else 0
+
+    def scout_count(self):
+        """How many Scout vehicles (Motorcycle, Dirt Bike, Scooter) are in the convoy."""
+        return sum("scout" in vehicle_ability_keys(vehicle.vehicle_type) for vehicle in self.vehicles)
+
+    def scout_avoid_chance(self):
+        """Chance the convoy's scouts spot a road ambush. Each scout gets its own SCOUT_AMBUSH_AVOID_CHANCE try, so
+        the total has diminishing returns: 1 - (1 - chance) ** scouts (25% / 44% / 58% with one / two / three)."""
+        return 1 - (1 - SCOUT_AMBUSH_AVOID_CHANCE) ** self.scout_count()
+
+    def scout_avoids_ambush(self, roll=None):
+        """True when Scout (Motorcycle, Dirt Bike or Scooter) spots this road ambush and the convoy avoids it. More
+        scouts stack with diminishing returns (see scout_avoid_chance). `roll` is a random number in [0, 1) (a test
+        can pass one)."""
+        if not self.has_ability("scout"):
+            return False
+        return (random.random() if roll is None else roll) < self.scout_avoid_chance()
+
+    def local_knowledge_factor(self):
+        """Multiplier on the chance of finding survivors or a vehicle while scavenging: Local Knowledge (the Postal Van)."""
+        return LOCAL_KNOWLEDGE_FIND_FACTOR if self.has_ability("local_knowledge") else 1.0
+
+    def ambush_negated(self, roll=None):
+        """True when Experimental Armor (the Prototype) shrugs this ambush off. `roll` is a random number in [0, 1) (a test
+        can pass one); a new one is drawn when it is None."""
+        if not self.has_ability("experimental_armor"):
+            return False
+        return (random.random() if roll is None else roll) < EXPERIMENTAL_ARMOR_NEGATE_CHANCE
+
+    def horde_slowdown_km(self):
+        """Km the horde's daily advance is cut by Funeral Procession (the Hearse); 0 without it."""
+        return FUNERAL_PROCESSION_HORDE_SLOWDOWN_KM if self.has_ability("funeral_procession") else 0
+
+    def presidential_willing_bonus(self):
+        """Chance added to each person's willingness to join: Presidential Authority (the Presidential Limo); 0 without it."""
+        return PRESIDENTIAL_WILLING_BONUS if self.has_ability("presidential_authority") else 0.0
+
+    def presidential_refusal_factor(self):
+        """Multiplier on how often a settlement refuses the convoy: Presidential Authority; 1.0 without it."""
+        return PRESIDENTIAL_SETTLEMENT_REFUSAL_FACTOR if self.has_ability("presidential_authority") else 1.0
+
+    def presidential_join_cost_cut(self):
+        """Share of each resource cost cut from a choice that takes survivors aboard: Presidential Authority; 0 without
+        it, and 0 for the Criminal background (its Untrusted Reputation gets the willingness / settlement help instead)."""
+        if not self.has_ability("presidential_authority") or self.has_background_trait("untrusted_reputation"):
+            return 0.0
+        return PRESIDENTIAL_JOIN_COST_CUT
+
+    def child_join_chance(self):
+        """Chance each extra member of a joining group is a child: CHILD_JOIN_CHANCE, lower with Curfew Patrol (the Vintage Police Car)."""
+        return CHILD_JOIN_CHANCE * (CURFEW_PATROL_CHILD_FACTOR if self.has_ability("curfew_patrol") else 1.0)
+
+    def high_roller_discount(self):
+        """Scrap cut from each scrap cost of a payment event choice and from an upgrade: High Roller (the Limousine); 0 without it."""
+        return HIGH_ROLLER_SCRAP_DISCOUNT if self.has_ability("high_roller") else 0
+
+    def presidential_berths(self):
+        """Extra berths on the last ship: Presidential Authority; 0 without it."""
+        return PRESIDENTIAL_EVAC_BERTHS if self.has_ability("presidential_authority") else 0
 
     def repair_cost(self):
         """Scrap one REPAIR costs: REPAIR_SCRAP_COST, less with Recovery Support (the Tow/Recovery Truck) and with the
@@ -210,7 +432,7 @@ class ConvoyMixin:
         return max(1, recovery_cost(vehicle_type) - discount)
 
     def defense_reduction(self):
-        """Percent of ambush damage absorbed by the convoy's total defense (total_defense: includes the Humvee's bonus)."""
+        """Percent of ambush damage absorbed by the convoy's total defense (total_defense: includes the military defense bonuses)."""
         return min(DEFENSE_REDUCTION_CAP, self.total_defense() * DEFENSE_REDUCTION_PER_POINT)
 
     def current_stop(self):
@@ -238,8 +460,14 @@ class ConvoyMixin:
             return False
         return not is_military_vehicle(vehicle_type) or self.at_military_base()
 
+    def scrap_is_uncapped(self):
+        """True while Hidden Stash (the Armored Cash Truck) is in the convoy: scrap is kept in the truck's hidden
+        compartments, does not count towards the cargo limit and has no upper limit."""
+        return self.has_ability("hidden_stash")
+
     def cargo_used(self):
-        return self.food + self.water + self.scrap
+        """Cargo space in use: food + water + scrap, but without the scrap while Hidden Stash is active."""
+        return self.food + self.water + (0 if self.scrap_is_uncapped() else self.scrap)
 
     def cargo_free(self):
         return max(0, self.convoy_stats()["cargo"] - self.cargo_used())
@@ -251,6 +479,8 @@ class ConvoyMixin:
 
         if resource == "fuel":
             room = max(0, self.convoy_stats()["fuel_capacity"] - self.fuel)
+        elif resource == "scrap" and self.scrap_is_uncapped():
+            room = amount   # Hidden Stash: scrap never runs out of room
         else:
             room = self.cargo_free()
 
@@ -275,6 +505,17 @@ class ConvoyMixin:
             for resource, amount in found.items()
             if amount > 0
         }
+
+        if self.scrap_is_uncapped() and "scrap" in found:
+            # Hidden Stash: the scrap always fits; only food and water share the cargo space.
+            scrap = found.pop("scrap")
+            left = self.gain_cargo(found) if found else 0
+            self.scrap += scrap
+            manager = getattr(self, "mission_manager", None)
+            if manager:
+                manager.on_resource_collected(self, "scrap", scrap)
+                manager.on_resources_changed(self)
+            return left
 
         total = sum(found.values())
 
@@ -355,7 +596,8 @@ class ConvoyMixin:
         excess = self.cargo_used() - caps["cargo"]
         while excess > 0:
             # Drop one unit at a time from the largest stock so no single resource is wiped out.
-            resource = max(("food", "water", "scrap"), key=lambda r: getattr(self, r))
+            kinds = ("food", "water") if self.scrap_is_uncapped() else ("food", "water", "scrap")
+            resource = max(kinds, key=lambda r: getattr(self, r))
             setattr(self, resource, getattr(self, resource) - 1)
             excess -= 1
             lost_cargo += 1
@@ -367,7 +609,7 @@ class ConvoyMixin:
         if lost_fuel:
             parts.append(f"{lost_fuel} fuel")
         if parts:
-            self.say("Not enough room: " + " and ".join(parts) + " left behind.")
+            self.say(compose(("Not enough room: " + " and ".join(parts) + " left behind.", "bad")))
 
     def enforce_limits(self):
         """Keep the convoy consistent: a driver per vehicle, supplies within capacity, a seat per survivor."""
@@ -393,11 +635,9 @@ class ConvoyMixin:
             if self.survivors > seats:
                 extra = self.survivors - seats
                 self.survivors -= extra
+                self.condition_losses["seats"] = self.condition_losses.get("seats", 0) + extra   # the results screen
 
-                self.say(
-                    f"{extra} survivor(s) left: "
-                    "not enough seats for everyone."
-                )
+                self.say(compose((f"{extra} survivor(s) left: not enough seats for everyone.", "bad")))
                 continue
 
             break
@@ -435,12 +675,12 @@ class ConvoyMixin:
             self.say(f"Your convoy already has a {vehicle_type}.")
             return
         if self.adult_count() <= len(self.vehicles):
-            self.say("No spare adult survivor to drive another vehicle.")
+            self.say(compose(("No spare adult survivor to drive another vehicle.", "bad")))
             return
 
         cost = self.recovery_price(vehicle_type)
         if self.scrap < cost:
-            self.say(f"Need {cost} scrap to recover the {vehicle_type}.")
+            self.say(compose((f"Need {scraps(cost)} to recover the {vehicle_type}.", "bad")))
             return
 
         # Every check above must pass first: YES in the popup runs this method again from the top.
@@ -452,14 +692,15 @@ class ConvoyMixin:
         # A vehicle that was given up earlier comes back with the upgrades it had (vehicle_upgrades).
         vehicle = Vehicle(vehicle_type, self.vehicle_upgrades.get(vehicle_type, ()))
         # Recovered vehicles are damaged and need maintenance, giving recovery a trade-off.
-        vehicle.health = max(1, int(vehicle.stats["health"] * 0.7))
+        vehicle.health = max(1, int(vehicle.stats["health"] * RECOVERED_VEHICLE_HEALTH))
         self.vehicles.append(vehicle)
         self.vehicles_recovered += 1
         self.selected_vehicle_type = vehicle_type
         self.assign_survivors_to_vehicles()   # a driver (and seats) for the new vehicle
-        self.say(f"Recovered a {vehicle_type} at {self.current_location} for {cost} scrap.")
+        self.say(compose((f"Recovered a {vehicle_type}", "good"), f" at {self.current_location} for ",
+                         (scraps(cost), "bad"), "."))
         self._achieve("on_vehicle_recovered")   # lifetime count for "Salvage Legend" (also re-checks the other counts)
-        self.advance_time(1)
+        self.advance_time(1, rest=True)
 
     def sandbox_recoverable_types(self):
         """Vehicle types RECOVER ALL would bring in right now (sandbox mode only; empty otherwise): every listed type the
@@ -482,7 +723,7 @@ class ConvoyMixin:
             return 0
         for vehicle_type in types:
             vehicle = Vehicle(vehicle_type, self.vehicle_upgrades.get(vehicle_type, ()))
-            vehicle.health = max(1, int(vehicle.stats["health"] * 0.7))
+            vehicle.health = max(1, int(vehicle.stats["health"] * RECOVERED_VEHICLE_HEALTH))
             self.vehicles.append(vehicle)
         self.vehicles_recovered += len(types)
         spawned = 0
@@ -547,9 +788,9 @@ class ConvoyMixin:
             return "That upgrade does not fit."
         if not self.can_upgrade_here():
             return self.UPGRADE_PLACE_MESSAGE
-        price = self.upgrade_price(upgrade)
+        price = max(1, self.upgrade_price(upgrade) - self.high_roller_discount())   # High Roller
         if self.scrap < price:
-            return f"Need {price} scrap for the {upgrade['name']}."
+            return f"Need {scraps(price)} for the {upgrade['name']}."
         return ""
 
     def install_upgrade(self, upgrade_id=None):
@@ -568,13 +809,15 @@ class ConvoyMixin:
         if not self.confirm_day_cost("install", "INSTALL UPGRADE",
                                      retry=lambda: self.install_upgrade(upgrade_id)):
             return False
-        price = self.upgrade_price(upgrade, vehicle.vehicle_type)   # Military Logistics: cheaper on military vehicles
+        price = max(1, self.upgrade_price(upgrade, vehicle.vehicle_type)   # Military Logistics: cheaper on military vehicles
+                    - self.high_roller_discount())   # High Roller: 1 scrap less
         self.scrap -= price
         vehicle.install_upgrade(upgrade_id)
         self.vehicle_upgrades.setdefault(vehicle.vehicle_type, []).append(upgrade_id)
         self.assign_survivors_to_vehicles()   # more seats change who rides where
-        self.say(f"Installed {upgrade['name']} on the {vehicle.vehicle_type} for {price} scrap.")
-        self.advance_time(1)
+        self.say(compose((f"Installed {upgrade['name']} on the {vehicle.vehicle_type}", "good"), " for ",
+                         (scraps(price), "bad"), "."))
+        self.advance_time(1, rest=True)
         return True
 
     uninstall_pending = None      # (vehicle type, upgrade id) while the "uninstall?" popup is open
@@ -681,7 +924,8 @@ class ConvoyMixin:
             self.say("You can't abandon your last vehicle.")
             return
         self.vehicles.remove(vehicle)
-        self.say(f"Abandoned the {vehicle_type}.")
+        self.say(compose((f"Abandoned the {vehicle_type}.", "bad")))
+        self._salvage_remains(1)
         self.enforce_limits()
 
     def repair(self):
@@ -694,7 +938,7 @@ class ConvoyMixin:
             return
         cost = self.repair_cost()
         if self.scrap < cost:
-            self.say(f"Need {cost} scrap to repair the convoy.")
+            self.say(compose((f"Need {scraps(cost)} to repair the convoy.", "bad")))
             return
         if not self.needs_repair():
             self.say("The convoy is already in good condition.")
@@ -707,9 +951,10 @@ class ConvoyMixin:
             maximum = vehicle.stats["health"]
             restored = int(maximum * REPAIR_FRACTION * self.repair_multiplier(vehicle) + 0.5)   # Military: more for its own
             vehicle.health = min(maximum, vehicle.health + restored)
-        self.say(f"Used {cost} scrap to repair {int(REPAIR_FRACTION * 100)}% of every vehicle's health.")
+        self.say(compose("Used ", (scraps(cost), "bad"), " to repair ",
+                         (f"{int(REPAIR_FRACTION * 100)}% of every vehicle's health", "good"), "."))
         self.improvisation_refund()   # Civilian background: some repairs give a scrap back (background_rules.py)
-        self.advance_time(1)
+        self.advance_time(1, rest=True)
 
     def damage_vehicles(self, percent, keep_one=False, quiet=False):
         """Damage every vehicle by a percentage of its own maximum health, then remove the ones that are wrecked
@@ -740,7 +985,8 @@ class ConvoyMixin:
             self.vehicles.remove(vehicle)
             self.vehicles_wrecked = getattr(self, "vehicles_wrecked", 0) + 1   # destroyed, not abandoned: "Scorched Earth"
             if not quiet:
-                self.say(f"The {vehicle.vehicle_type} was wrecked and left behind.")
+                self.say(compose((f"The {vehicle.vehicle_type} was wrecked and left behind.", "bad")))
+        self._salvage_remains(len(wrecked))   # Salvage Bay (the Car Carrier Truck), unless the carrier itself was wrecked
         if wrecked and not quiet:
             self.enforce_limits()
         return wrecked
@@ -755,7 +1001,7 @@ class ConvoyMixin:
         if joined <= 0:
             return 0
         if joined >= 2:
-            self.survivor_manager.add_family(joined)
+            self.survivor_manager.add_family(joined, self.child_join_chance())   # Curfew Patrol
         else:
             self.survivor_manager.add_survivors(joined)
         self.survivors += joined

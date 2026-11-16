@@ -10,9 +10,11 @@ from unittest import mock
 
 import widgets
 from game import event_data, event_manager
-from game.effect_handler import check_events, is_payment, shortfalls, unmet_requirement_notes
+from game.effect_handler import check_events, crew_of, is_payment, shortfalls, unmet_requirement_notes
 
-from tests.helpers import make_game
+from tests.helpers import make_game, surface
+
+from ui import event_ui
 
 
 def make_event(event_id, weight=1, **extra):
@@ -82,8 +84,18 @@ class EventDataTests(unittest.TestCase):
                 self.assertTrue(event.get("description"))
                 # Number keys 1-4 select a choice, and a single choice is not a decision.
                 self.assertTrue(2 <= len(event["choices"]) <= 4, "events need 2-4 choices")
-                lines = widgets.wrap_text(event["description"], 76)
-                self.assertLessEqual(len(lines), 3, "description is too long for the overlay")
+
+    def test_descriptions_fit_the_event_popup_without_shrinking(self):
+        """The popup draws the description in the options' font size; it must fit the body without a smaller font
+        and without being cut. Add the window sizes you support to the list."""
+        import layout
+        surface()   # hidden display, so the fonts exist
+        for size in ((layout.WIDTH, layout.HEIGHT), (1920, 1080)):
+            for event in event_data.EVENTS:
+                with self.subTest(size=size, event=event["id"]):
+                    _font, _lines, _gap, cut, shrunk = event_ui.plan_description(event, size)
+                    self.assertFalse(cut, "description is cut off with '...'")
+                    self.assertFalse(shrunk, "description needs a smaller font than the options use")
 
     def test_every_choice_is_complete(self):
         for event in event_data.EVENTS:
@@ -150,11 +162,15 @@ class EventDataTests(unittest.TestCase):
                         self.assertGreaterEqual(requirement(event, choice, "free_seats_at_least"), 1)
 
     def test_vehicle_gain_events_need_a_slot_and_are_very_rare(self):
+        """A plain vehicle_gain needs a spare driver and an unowned type ("vehicle_slot"). A CREWED one (a vehicle that
+        arrives with its own people: "crew" / "special") brings its own driver and seats, so it needs no slot."""
         for event in event_data.EVENTS:
             for choice in event["choices"]:
-                if any(e.get("type") == "vehicle_gain" for e in choice["effects"]):
+                gains = [e for e in choice["effects"] if e.get("type") == "vehicle_gain"]
+                if gains:
                     with self.subTest(event=event["id"], choice=choice["label"]):
-                        self.assertTrue(requirement(event, choice, "vehicle_slot"))
+                        if any(crew_of(e) == (0, []) for e in gains):
+                            self.assertTrue(requirement(event, choice, "vehicle_slot"))
                         self.assertLess(event["weight"], 1)
 
     def test_vehicle_loss_choices_need_at_least_two_vehicles(self):
@@ -173,7 +189,7 @@ class MissionEventDataTests(unittest.TestCase):
     """The dedicated events of the multi-stage missions (mission_event_data.py)."""
 
     def test_the_mission_events_are_part_of_the_event_list(self):
-        from game.mission_event_data import MISSION_EVENTS
+        from game.event_data.mission_event_data import MISSION_EVENTS
         self.assertTrue(MISSION_EVENTS)
         ids = {event["id"] for event in event_data.EVENTS}
         for event in MISSION_EVENTS:
@@ -231,11 +247,104 @@ class MissionEventDataTests(unittest.TestCase):
         self.assertTrue(any(str(line).startswith("Mission: The Armoured Depot") for line in game.log), game.log)
         self.assertIsNone(manager.start_event(game, "heavy_machinery"))   # one is open already
 
-    def test_a_vehicle_choice_is_locked_without_the_vehicle(self):
-        game, manager = make_game(), event_manager.EventManager()
-        manager.current_event = next(e for e in mission_events() if e["id"] == "heavy_machinery")
-        self.assertFalse(manager.can_choose(game, 0))   # needs the Excavator
-        self.assertTrue(manager.can_choose(game, 1))    # "Not now"
+    def test_the_right_vehicle_raises_the_chance_of_a_risky_mission_choice(self):
+        """heavy_machinery: an Excavator / Bulldozer / Tow Truck no longer unlocks a choice, it adds to its chance."""
+        from game.effect_handler import CHANCE_MAX, success_chance
+        from game.vehicle import Vehicle
+        event = next(e for e in mission_events() if e["id"] == "heavy_machinery")
+        risky = [c for c in event["choices"] if c.get("chance_bonus")]
+        self.assertTrue(risky)
+        checked = 0
+        for choice in risky:
+            for bonus in choice["chance_bonus"]:
+                wanted = bonus["requires"].get("vehicle")
+                if not wanted:
+                    continue
+                wanted = [wanted] if isinstance(wanted, str) else list(wanted)
+                game = make_game()
+                base = success_chance(game, choice)
+                self.assertEqual(base, choice["success_chance"])      # a fresh convoy owns none of these
+                game.vehicles.append(Vehicle(wanted[0]))
+                self.assertAlmostEqual(success_chance(game, choice), min(CHANCE_MAX, base + bonus["amount"]))
+                checked += 1
+        self.assertGreater(checked, 0)
+
+    def test_a_vehicle_gain_choice_is_locked_without_a_spare_driver(self):
+        """news_van_signal: "Take the van" needs a vehicle slot (an adult left over to drive it)."""
+        event = next(e for e in mission_events() if e["id"] == "news_van_signal")
+        manager = event_manager.EventManager()
+        manager.current_event = event
+        take = next(i for i, c in enumerate(event["choices"]) if (c.get("requires") or {}).get("vehicle_slot"))
+        game = make_game()
+        self.assertTrue(manager.can_choose(game, take))
+        game.survivors = len(game.vehicles)                          # every adult is already driving
+        game.survivor_manager.sync_count(game.survivors)
+        self.assertFalse(manager.can_choose(game, take))
+        for index, choice in enumerate(event["choices"]):
+            if choice.get("declines_mission"):
+                self.assertTrue(manager.can_choose(game, index), choice["label"])   # "Not now" is always open
+
+    def test_not_now_can_always_be_picked_on_a_fresh_game(self):
+        for event in mission_events():
+            for index, choice in enumerate(event["choices"]):
+                if choice.get("declines_mission"):
+                    with self.subTest(event=event["id"]):
+                        manager = event_manager.EventManager()
+                        manager.current_event = event
+                        self.assertTrue(manager.can_choose(make_game(), index))
+
+
+class CrewedVehicleTests(unittest.TestCase):
+    """A vehicle that arrives with its people (vehicle_gain with "crew"), see effect_handler.py."""
+
+    def setUp(self):
+        from vehicle_data import VEHICLE_SPECS
+        from game.vehicle import Vehicle
+        self.Vehicle = Vehicle
+        self.g = make_game()
+        owned = {v.vehicle_type for v in self.g.vehicles}
+        self.kind = next(name for name, spec in VEHICLE_SPECS.items() if name not in owned and spec["passengers"] >= 3)
+        self.effect = {"type": "vehicle_gain", "vehicle": self.kind, "crew": 2}
+        self.choice = {"label": "Take them in", "outcome": "They join.", "effects": [self.effect]}
+
+    def test_the_vehicle_and_its_people_come_together(self):
+        from game.effect_handler import apply_effects
+        g = self.g
+        vehicles, survivors = len(g.vehicles), g.survivors
+        notes = apply_effects(g, [self.effect])
+        self.assertEqual(len(g.vehicles), vehicles + 1)
+        self.assertIn(self.kind, [v.vehicle_type for v in g.vehicles])
+        self.assertGreater(g.survivors, survivors)
+        self.assertTrue(any(note.startswith("New vehicle") for note in notes), notes)
+
+    def test_an_owned_vehicle_turns_the_gain_into_plain_people(self):
+        from game.effect_handler import crewed_vehicle_type, fitted_effects, vehicle_fallback, without_vehicle
+        g = self.g
+        self.assertEqual(crewed_vehicle_type(g, self.effect), self.kind)
+        self.assertFalse(vehicle_fallback(g, self.choice))
+        g.vehicles.append(self.Vehicle(self.kind))
+        self.assertIsNone(crewed_vehicle_type(g, self.effect))
+        self.assertTrue(vehicle_fallback(g, self.choice))
+        self.assertEqual(without_vehicle(self.effect), [{"type": "survivors", "amount": 2}])
+        effects, _note = fitted_effects(g, self.choice)
+        self.assertEqual([e["type"] for e in effects], ["survivors"])
+
+    def test_without_the_vehicle_the_choice_is_locked_when_no_seat_is_free(self):
+        from game.effect_handler import choice_available, no_seat_for_fallback, unmet_requirement_notes
+        g = self.g
+        g.vehicles.append(self.Vehicle(self.kind))
+        g.survivors = g.convoy_stats()["passengers"]
+        self.assertTrue(no_seat_for_fallback(g, self.choice))
+        self.assertFalse(choice_available(g, self.choice))
+        self.assertTrue(unmet_requirement_notes(g, self.choice))     # the player is told why
+        g.survivors -= 1
+        self.assertTrue(choice_available(g, self.choice))
+
+    def test_a_crewed_vehicle_needs_no_free_seat(self):
+        from game.effect_handler import choice_available
+        g = self.g
+        g.survivors = g.convoy_stats()["passengers"]
+        self.assertTrue(choice_available(g, self.choice))
 
 
 class EventManagerTests(unittest.TestCase):

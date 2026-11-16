@@ -6,20 +6,27 @@ What the bars mean:
   CONVOY HP   combined vehicle health / combined maximum (the bar changes colour like the vehicle bars)
   HORDE       the gap to the horde in km (a full bar is far away), with its danger state in words and colour
   CARGO       ONE bar shared by FOOD, WATER and SCRAP against the cargo capacity; the empty part is free space
+              (with Hidden Stash the bar holds only FOOD and WATER: scrap is not stored in the cargo space)
   SURVIVORS   survivors / seats; when some are hungry, thirsty or injured the label also lists how many of each (orange,
               red as soon as one of them is starving / dehydrated / critical), as far as the cell is wide enough
+
+Between the title block and the stat cells is the player's background icon, a button that opens the background screen
+(B does the same): as tall as the HUD when there is room, else a smaller square under the MENU button (layout.hud_layout
+decides). Hovering it shows "BACKGROUND" under it (draw_hud_tooltip, called last so nothing covers it). The button
+(app/buttons.HudButton) draws nothing itself: this module does.
 """
 import pygame
 
-from widgets import draw_panel
+from background_icons import get_icon
+from widgets import draw_frame, draw_panel
 
-from config import HORDE_BAR_MAX_KM
+from config import HORDE_BAR_MAX_KM, HUD_LINE_GAP, HUD_LINE_GAP_MAX, HUD_TOP_PAD_MAX
 from layout import calculate_layout, hud_layout
 from textscale import tpx
-from theme import (BLUE, GREEN, HORDE_STATE_COLORS, MUTED, ORANGE, PANEL, RED, TEXT_FONTS, TINY, TITLE, WHITE,
-                   YELLOW)
+from theme import (BLUE, BORDER, DARK, GREEN, HORDE_STATE_COLORS, MUTED, ORANGE, PANEL, PANEL_LIGHT, RED, TEXT_FONTS, TINY,
+                   TITLE, WHITE, YELLOW)
 from widgets import (Button, draw_bar, draw_segmented_bar, draw_text, fit_text, heading_fonts, scaled_font,
-                     wrap_pixels)
+                     text_surface, wrap_pixels)
 
 # Cargo parts in bar order (left to right), with the colour of each.
 CARGO_PARTS = (("food", "FOOD", "F", GREEN), ("water", "WATER", "W", BLUE), ("scrap", "SCRAP", "S", ORANGE))
@@ -190,7 +197,7 @@ def _draw_identity(surface, game, layout, parts, fonts):
     _hx, hy, _hw, hh = layout["hud"]
     k = layout["k"]
     x, _y, width, _h = parts["identity"]
-    margin, gap = tpx(6, k), tpx(4, k)
+    margin, gap = tpx(6, k), tpx(HUD_LINE_GAP, k)   # gap between title / location / day: config.HUD_LINE_GAP
     room = hh - 2 * margin
 
     title = "THE LAST CONVOY"
@@ -237,6 +244,19 @@ def _draw_identity(surface, game, layout, parts, fonts):
         return
 
     title_font, loc_font, loc_lines, day_font = chosen
+
+    # Spread the rows: the gap used for fitting is only the minimum. Whatever height is left over is shared between the
+    # gaps (up to HUD_LINE_GAP_MAX) and the space above the first line (up to HUD_TOP_PAD_MAX), so the lines sit
+    # evenly in the panel instead of bunching at the top. The bottom keeps whatever remains.
+    rows = ([title_font.get_linesize()] if title_font is not None else []) \
+        + [loc_font.get_linesize()] * len(loc_lines) + [day_font.get_linesize()]
+    spare = room - sum(rows)
+    slots = len(rows) + 1   # the gaps between rows, plus the space above and below the block
+    if len(rows) > 1:
+        gap = max(gap, min(tpx(HUD_LINE_GAP_MAX, k), spare // slots))
+    top_pad = min(tpx(HUD_TOP_PAD_MAX, k), max(0, (spare - gap * (len(rows) - 1)) // 2))
+    y += top_pad
+
     if title_font is not None:
         draw_text(surface, title, x, y, WHITE, title_font)
         y += title_font.get_linesize() + gap
@@ -246,7 +266,63 @@ def _draw_identity(surface, game, layout, parts, fonts):
     draw_text(surface, day, x, y, YELLOW, day_font)
 
 
-def draw_hud(surface, game, layout=None, menu_button=None):
+BACKGROUND_BUTTON_LABEL = "BACKGROUND"   # the label of the HUD's icon button (app/buttons.py builds it, app/keys.py finds it)
+BACKGROUND_TOOLTIP = "BACKGROUND"
+
+
+def _draw_background_button(surface, game, rect, button, k):
+    """The background icon button: the background's icon (a letter in a box when its file is missing) on a raised panel.
+    Hovered it lights up and names itself; with the keyboard focus it gets the yellow ring; disabled (no run in
+    progress on this screen, travelling, a popup) it is dimmed. (The hover label is draw_hud_tooltip.)"""
+    rect = pygame.Rect(rect)
+    enabled = button.enabled if button is not None else game.status == "playing"
+    hovered = _background_hovered(game, rect, button)
+    draw_panel(surface, rect, PANEL_LIGHT if hovered else PANEL, 1)
+    inner = rect.inflate(-2 * tpx(5, k), -2 * tpx(5, k))
+    icon = get_icon(game.background, inner.w) if inner.w >= 1 else None
+    if icon is not None:
+        surface.blit(icon, icon.get_rect(center=rect.center))
+    else:   # no icon file: the first letter of the background's name
+        font = scaled_font(surface.get_size(), 23)
+        letter = text_surface(game.background[:1].upper(), font, WHITE)
+        surface.blit(letter, letter.get_rect(center=rect.center))
+    if not enabled:
+        veil = pygame.Surface(rect.size, pygame.SRCALPHA)
+        veil.fill((*DARK, 150))
+        surface.blit(veil, rect.topleft)
+    elif hovered:
+        draw_frame(surface, rect, BORDER)
+    if button is not None and button.focused and enabled:
+        draw_frame(surface, rect, YELLOW)   # keyboard focus ring
+
+
+def _background_hovered(game, rect, button):
+    """True when the mouse is over the background icon and the button is enabled."""
+    enabled = button.enabled if button is not None else game.status == "playing"
+    return enabled and pygame.Rect(rect).collidepoint(pygame.mouse.get_pos())
+
+
+def draw_hud_tooltip(surface, game, layout=None, background_button=None):
+    """The "BACKGROUND" label under the icon while the mouse is over it. Drawn after everything else of the frame (the
+    convoy scene is drawn after the HUD and would cover it), so the callers (app/rendering.py) call it last."""
+    if not getattr(game, "started", True):
+        return
+    if layout is None:
+        layout = calculate_layout(*surface.get_size())
+    rect = hud_layout(layout)["background"]
+    if rect is None or not _background_hovered(game, rect, background_button):
+        return
+    k = layout["k"]
+    font = scaled_font(surface.get_size(), 13)
+    label = text_surface(BACKGROUND_TOOLTIP, font, WHITE)
+    pad = tpx(4, k)
+    tip = label.get_rect(midtop=(rect[0] + rect[2] // 2, rect[1] + rect[3] + tpx(4, k))).inflate(2 * pad, 2 * pad)
+    tip.clamp_ip(surface.get_rect())   # an icon near the window's edge (under MENU) keeps its label on screen
+    draw_panel(surface, tip, DARK, 1)
+    surface.blit(label, label.get_rect(center=tip.center))
+
+
+def draw_hud(surface, game, layout=None, menu_button=None, background_button=None):
     if not getattr(game, "started", True):
         return   # no run yet (the pause menu opened from the title screen): there is nothing for a HUD to show
     if layout is None:
@@ -292,7 +368,11 @@ def draw_hud(surface, game, layout=None, menu_button=None):
             draw_bar(surface, bx, by, bw, bh, game.survivors, max(1, totals["passengers"]), WHITE)
         elif name == "cargo":
             # Food, water and scrap share the cargo space, so they share one bar: its length is the capacity.
-            segments = [(getattr(game, key), color) for key, _long, _short, color in CARGO_PARTS]
+            # Hidden Stash (the Armored Cash Truck): scrap does not use cargo space, so it is left out of the bar (its number
+            # still shows in the label).
+            uncapped = game.scrap_is_uncapped()
+            segments = [(getattr(game, key), color) for key, _long, _short, color in CARGO_PARTS
+                        if not (uncapped and key == "scrap")]
             if values["sandbox"]:   # unlimited: the bar is full, in three equal parts
                 draw_segmented_bar(surface, bx, by, bw, bh, [(1, color) for _v, color in segments], 3)
             else:
@@ -307,3 +387,6 @@ def draw_hud(surface, game, layout=None, menu_button=None):
         )
 
     menu_button.draw(surface)
+
+    if parts["background"] is not None:
+        _draw_background_button(surface, game, parts["background"], background_button, layout["k"])

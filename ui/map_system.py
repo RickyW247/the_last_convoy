@@ -14,10 +14,11 @@ from widgets import PIX, draw_frame, draw_panel
 import os
 
 import map_data
-from config import MAP_BG_PIXEL_ART
+from config import MAP_BG_PIXEL_ART, MAP_INFO_LINE_GAP, MAP_INFO_SECTION_GAP
 from layout import calculate_layout, map_point_in
 from map_data import NODES, PACIFIC, ROAD_EDGES, SITES, START
 from .pixel_art import ART_BLOCK, pixelate
+from textscale import text_k, tpx
 from theme import (ACCESS, BLUE, DARK, DISABLED_BG, DISABLED_TEXT, FONT, GREEN, HORDE_STATE_COLORS, LARGE, MEDIUM, MUTED, ORANGE, PANEL, PANEL_LIGHT,
                    RED, SMALL, TINY, WHITE, YELLOW)
 from widgets import (clamp, draw_text, ellipsize, fit_variants, pick_font, scaled_font, screen_fonts, text_in_rect,
@@ -169,6 +170,11 @@ def _visited(game, i):
     return i == START or i in game.visited
 
 
+# Minimap stop size: radius = clamp(card width // MINI_NODE_CARD_DIV, MINI_NODE_MIN, MINI_NODE_MAX). 8 px or more lets the
+# stop's tag use the 16 px pixel font; raise these for even bigger stops (lower the divisor to grow them with the card).
+MINI_NODE_MIN, MINI_NODE_MAX, MINI_NODE_CARD_DIV = 8, 14, 24
+
+
 def _mini_bounds():
     """The box (left, top, right, bottom) in map space that the minimap has to show: every stop, plus the strip east of
     the start where the horde walks in from."""
@@ -182,7 +188,7 @@ def mini_point(x, y, card):
     only), so the minimap uses its whole box; `card` is the minimap rectangle."""
     cx, cy, cw, ch = card
     x0, y0, x1, y1 = _mini_bounds()
-    pad_x, pad_y = max(10, cw // 28), max(14, ch // 9)   # room for the circles and the CONVOY label
+    pad_x, pad_y = max(16, cw // 20), max(22, ch // 7)   # room for the (bigger) circles and the CONVOY label
     sx = (cw - 2 * pad_x) / max(1, x1 - x0)
     sy = min((ch - 2 * pad_y) / max(1, y1 - y0), sx * 1.6)   # stretch vertically, but not too much
     ox = cx + (cw - (x1 - x0) * sx) / 2
@@ -242,16 +248,18 @@ def draw_minimap(surface, game, card=None):
         else:
             fill = PANEL_LIGHT
 
-        radius = max(3, min(7, cw // 55))
+        # Bigger stops (MINI_NODE_MIN / MINI_NODE_MAX / MINI_NODE_CARD_DIV) so the tag (1, 2, M ...) can use the 16 px font.
+        radius = max(MINI_NODE_MIN, min(MINI_NODE_MAX, cw // MINI_NODE_CARD_DIV))
         pygame.draw.circle(surface, fill, (x, y), radius)
-        pygame.draw.circle(surface, outline, (x, y), radius, 1)
+        pygame.draw.circle(surface, outline, (x, y), radius, 2 if radius >= 8 else 1)
 
         label = (
             "X" if danger == "overrun"
             else "!" if danger == "risky"
             else NODES[i]["tag"]
         )
-        label_img = text_surface(label, TINY, DARK if fill == YELLOW else WHITE)
+        tag_font = pick_font((FONT, SMALL, TINY), [label], 2 * radius, 2 * radius + 2)
+        label_img = text_surface(label, tag_font, DARK if fill == YELLOW else WHITE)
         surface.blit(label_img, label_img.get_rect(center=(x, y)))
 
         if i == pos:
@@ -262,7 +270,8 @@ def draw_minimap(surface, game, card=None):
                 min(x - convoy_label.get_width() // 2,
                     cx0 + cw - convoy_label.get_width() - 3)
             )
-            ly = y - 19 if y - 19 >= cy0 + 2 else y + 10
+            above = y - radius - 4 - convoy_label.get_height() - 2
+            ly = above if above >= cy0 + 2 else y + radius + 6
             _backing(surface, pygame.Rect(lx - 2, ly, convoy_label.get_width() + 4, convoy_label.get_height()), 110)
             surface.blit(convoy_label, (lx, ly))
 
@@ -320,26 +329,33 @@ def _label_font(unit):
 _LABEL_CACHE = {}
 
 
-def _static_labels(g, font):
+def _static_labels(g, font, here=None):
     """Where each stop's name goes (a Rect, or None when it would not fit without touching something).
 
     Candidates are below, above, right and left of the circle; a label is kept inside the map, away from the other
-    stops' circles and from the labels already placed. Cached per window size, font and map layout.
+    stops' circles and from the labels already placed. The stop the convoy is at (`here`) has the yellow ring around
+    it, so its label starts outside the ring and the other labels keep clear of the ring. Cached per window size,
+    font, map layout and convoy stop.
     """
-    key = (g["size"], font, map_data.LAYOUT_VERSION)   # the stops move with each run's map layout
+    key = (g["size"], font, map_data.LAYOUT_VERSION, here)   # the stops move with each run's map layout
     cached = _LABEL_CACHE.get(key)
     if cached is not None:
         return cached
     map_rect = pygame.Rect(g["map"])
     r, positions = g["radius"], g["positions"]
+    ring_r = r + g["ring"] + max(2, int(round(3 * g["unit"])))   # outer edge of the CONVOY ring
     circles = [pygame.Rect(x - r - 2, y - r - 2, 2 * r + 4, 2 * r + 4) for x, y in positions]
+    if here is not None and 0 <= here < len(positions):
+        hx, hy = positions[here]
+        circles[here] = pygame.Rect(hx - ring_r - 1, hy - ring_r - 1, 2 * ring_r + 2, 2 * ring_r + 2)
     placed, result = [], []
     for i, node in enumerate(NODES):
         x, y = positions[i]
         w, h = font.size(node["label"])
         chosen = None
-        for sx, sy in ((x - w // 2, y + r + 3), (x - w // 2, y - r - 3 - h),
-                       (x + r + 4, y - h // 2), (x - r - 4 - w, y - h // 2)):
+        out = (ring_r + 2) if i == here else (r + 3)   # distance from the centre to the label's near edge
+        for sx, sy in ((x - w // 2, y + out), (x - w // 2, y - out - h),
+                       (x + out + 1, y - h // 2), (x - out - 1 - w, y - h // 2)):
             rect = pygame.Rect(int(clamp(sx, map_rect.x + 2, map_rect.right - w - 2)), sy, w, h)
             if not map_rect.contains(rect):
                 continue
@@ -410,7 +426,7 @@ def draw_map(surface, game, g):
 
     symbols = radius < 12            # small map: X / ! inside the circle instead of OVERRUN / RISKY text
     label_font = _label_font(unit)
-    labels = _static_labels(g, label_font)
+    labels = _static_labels(g, label_font, game.position)
     circles = [pygame.Rect(x - radius - 2, y - radius - 2, 2 * radius + 4, 2 * radius + 4) for x, y in positions]
     taken = [lab for lab in labels if lab is not None]   # rectangles later text must keep clear of
     dangers = set()
@@ -444,8 +460,7 @@ def draw_map(surface, game, g):
 
         label = labels[i]
         if label is not None:
-            if label.right >= hx - jag:   # over the horde: a dark box keeps the name readable
-                _backing(surface, label.inflate(4, 2))
+            _backing(surface, label.inflate(6, 2), 175 if label.right >= hx - jag else 140)   # always a dark box; darker over the horde
             surface.blit(text_surface(node["label"], label_font, MUTED if disabled else WHITE), label.topleft)
             if danger and not symbols:
                 word = "OVERRUN" if danger == "overrun" else "RISKY"
@@ -492,11 +507,13 @@ def draw_map(surface, game, g):
 
 
 def draw_map_info(surface, game, g):
-    """The info panel under the map: the selected stop, trip costs, route, a danger line and what the stop holds,
+    """The info panel under the map: the selected stop, trip costs, a danger line and what the stop holds,
     with fuel and the horde gap in a column on the right. Lower priority lines are dropped when space is tight."""
     info = pygame.Rect(g["info"])
     dest = NODES[game.selected]
     trip = game.plan_trip()
+    low, high = game.horde_daily_range()
+    gap_change = trip["delta"] - int(round(trip["days"] * (low + high) / 2))   # km along the line minus the horde's advance
     danger = game.travel_danger()
     state = game.horde_state()
     draw_panel(surface, info, PANEL, 1)
@@ -508,20 +525,39 @@ def draw_map_info(surface, game, g):
     # "minor"); the largest set in which every row fits the panel's height is chosen below, so a larger text size
     # shrinks the text back rather than dropping rows.
     size = surface.get_size()
+    gap = tpx(MAP_INFO_LINE_GAP, text_k(*size))   # extra pixels between the rows: config.MAP_INFO_LINE_GAP
     medium, body, small, tiny = screen_fonts(size)
-    sets = ([(medium, small)] if big else []) + [(small, tiny), (tiny, tiny)]
+    section = tpx(MAP_INFO_SECTION_GAP, text_k(*size))   # extra space between the groups of rows
+    roomy = [(medium, body)] if big and body.get_linesize() > small.get_linesize() else []
+    sets = roomy + ([(medium, small)] if big else []) + [(small, tiny), (tiny, tiny)]
     heading_fonts = (scaled_font(size, 23), body) if big else (body, small)
     heading = f"SELECTED: {dest['name']}"
 
-    rows = [((heading,), WHITE, "heading")]
-    banners = {}   # row index -> banner colour: NOT ENOUGH FUEL (red) and the supplies warning (orange) stand out
-    if trip["km"] == 0:
-        rows.append((("The convoy is already here.",), YELLOW, "main"))
-    else:
+    def build(long):
+        """The info rows. The short form (the default) has a "Fuel | km | days" line and a gap line; the long form (used
+        only when it fits the panel) has three lines: Fuel required, Distance (with the gap) and Travel time."""
+        rows = [((heading,), WHITE, "heading")]
+        starts = set()   # row indices that begin a new group (trip costs / warnings, then status, then the description)
+        wraps = {}       # row index -> full text to wrap over several lines instead of shortening it
+        banners = {}     # row index -> banner colour: NOT ENOUGH FUEL (red) and the supplies warning (orange) stand out
+        suffixes = {}    # row index -> (text, colour) drawn after the row's text in its own colour (the gap, long form)
+        must_fit = []    # rows of the long form whose full text has to fit the panel's width
+        if trip["km"] == 0:
+            rows.append((("The convoy is already here.",), YELLOW, "main"))
+            return rows, starts, wraps, banners, suffixes, must_fit
+        starts.add(len(rows))
         direction = "WEST" if trip["delta"] > 0 else ("EAST (backwards)" if trip["delta"] < 0 else "DETOUR")
-        rows.append(((f"Fuel required: {trip['fuel']}  |  {trip['km']} km {direction}  |  {trip['days']} day(s)",
-                      f"Fuel {trip['fuel']} | {trip['km']} km {direction} | {trip['days']} day(s)",
-                      f"{trip['km']} km {direction}, {trip['days']} day(s)"), YELLOW, "main"))
+        distance_row = None
+        if long:
+            must_fit.extend((len(rows), len(rows) + 2))   # the Distance line may wrap, the other two may not
+            distance_row = len(rows) + 1
+            rows.append(((f"Fuel required: {trip['fuel']}",), YELLOW, "main"))
+            rows.append(((f"Distance: {trip['km']} km {direction}",), YELLOW, "main"))
+            rows.append(((f"Travel time: {trip['days']} day(s)",), YELLOW, "main"))
+        else:
+            rows.append(((f"Fuel required: {trip['fuel']}  |  {trip['km']} km {direction}  |  {trip['days']} day(s)",
+                          f"Fuel {trip['fuel']} | {trip['km']} km {direction} | {trip['days']} day(s)",
+                          f"{trip['km']} km {direction}, {trip['days']} day(s)"), YELLOW, "main"))
         reachable = game.selected == game.position or game.can_travel_to(game.selected)
         if reachable and game.fuel < trip["fuel"]:   # the same test that disables TRAVEL
             banners[len(rows)] = RED
@@ -532,12 +568,15 @@ def draw_map_info(surface, game, g):
         if warning:   # the food / water will not last the trip: survivors leave (and vehicles can be lost with them)
             lost = f", up to {warning['vehicles']} vehicle(s) lost" if warning["vehicles"] else ""
             banners[len(rows)] = ORANGE
-            rows.append(((f"WARNING: not enough {warning['short']} for this trip: up to {warning['leave']} survivor(s) leave{lost}",
-                          f"LOW {warning['short'].upper()}: up to {warning['leave']} survivor(s) leave{lost}",
+            full = f"LOW {warning['short'].upper()}: up to {warning['leave']} survivor(s) leave{lost}"
+            wraps[len(rows)] = full   # drawn wrapped over several lines (full text) when there is room
+            rows.append(((full,
+                          f"LOW {warning['short'].upper()}: up to {warning['leave']} survivor(s) leave",
                           f"LOW {warning['short'].upper()}: survivors leave", "LOW SUPPLIES"),
                          DARK, "main"))
         not_connected = game.selected != game.position and not game.can_travel_to(game.selected)
         statuses = []   # (text variants, colour); a stop can be not connected and overrun / risky at once
+        gap_note = None   # the horde gap change, which the long form puts on the Distance line instead of its own row
         if not_connected:
             statuses.append((("NOT CONNECTED: you can only drive to a stop one road away (the bright ones on the map).",
                               "NOT CONNECTED: pick a bright stop one road away.", "Not connected."), ORANGE))
@@ -549,45 +588,60 @@ def draw_map_info(surface, game, g):
                               "RISKY: the horde may catch the convoy.", "RISKY: possible attack."), ORANGE))
         elif not_connected:
             pass
-        elif trip["delta"] > 0:
-            statuses.append(((f"Horde gap grows by {trip['delta']} km (before time passes).",
-                              f"Horde gap +{trip['delta']} km (before time passes).", f"Gap +{trip['delta']} km."), GREEN))
-        elif trip["delta"] < 0:
-            statuses.append(((f"Horde gap shrinks by {-trip['delta']} km (before time passes).",
-                              f"Horde gap -{-trip['delta']} km (before time passes).", f"Gap -{-trip['delta']} km."), RED))
+        elif trip["delta"] != 0:
+            # The gap on arrival changes by the km moved along the line minus what the horde advances on the way
+            # (the average of its daily range for every travel day): one estimated number, + = pulling ahead.
+            net = gap_change
+            word = "grows" if net > 0 else ("shrinks" if net < 0 else "stays the same")
+            sign = "+" if net > 0 else ("-" if net < 0 else "")
+            amount = f"{sign}{abs(net)}"
+            gap_note = (f"(GAP {amount} km)", GREEN if net > 0 else (RED if net < 0 else ORANGE))
+            if not long:
+                statuses.append(((f"Horde gap {word} by about {abs(net)} km." if net else "Horde gap stays about the same.",
+                                  f"Horde gap {amount} km." if net else "Horde gap unchanged.",
+                                  f"Gap {amount} km." if net else "Gap unchanged."), gap_note[1]))
         else:
-            statuses.append((("Detour: the gap doesn't change, but time passes and the horde closes in.",
-                              "Detour: gap unchanged, but the horde closes in.", "Detour: gap unchanged."), ORANGE))
+            closing = abs(gap_change)   # a detour goes nowhere along the line, so the horde only gains
+            statuses.append(((f"Detour: no progress west, the horde closes in by about {closing} km.",
+                              f"Detour: horde closes in by about {closing} km.", f"Detour: gap -{closing} km."), ORANGE))
+        if long and gap_note:   # the long form shows the gap on the Distance line, so its own row goes
+            suffixes[distance_row] = (" " + gap_note[0], gap_note[1])
+        starts.add(len(rows))
         for variants, color in statuses:
             rows.append((variants, color, "minor"))
         if trip.get("wear") and not not_connected:   # the road itself hurts, whatever happens on the way (travel.route_wear)
             rows.append(((f"ROUGH ROAD: every vehicle loses about {trip['wear']}% health on arrival.",
                           f"ROUGH ROAD: -{trip['wear']}% health on arrival.", f"Rough road: -{trip['wear']}% health."),
                          ORANGE, "minor"))
-        route = "direct road" if not trip["through"] else "via " + ", ".join(trip["through"])
-        rows.append(((f"Route: {route} ({trip['km']} km)", f"Route: {route}", route), MUTED, "minor"))
+        report = getattr(game, "weather_forecast", None)   # Weather Report (TV Broadcasting Van): the trip's likely weather
+        report = report(game.selected) if callable(report) and not not_connected else None
+        if report:
+            likely, severe = report["likely"], report["severe"]
+            tone = ORANGE if severe >= 20 else WHITE
+            names = [name for name, _ in likely]
+            percents = [f"{name} {pct}%" for name, pct in likely]
+            rows.append(((f"Weather Report: {', '.join(percents)}",
+                          f"Weather: {', '.join(percents)}",
+                          f"Weather: {', '.join(percents[:2])}",
+                          f"Weather: {', '.join(names)}",
+                          f"Weather: {', '.join(names[:2])}",
+                          f"Weather: {names[0]}"), tone, "minor"))
+            if long and severe > 0:   # the long form also says how often the weather can damage the vehicles
+                rows.append(((f"Damaging weather on about {severe}% of days.",
+                              f"Damaging weather: ~{severe}% of days.", f"Damaging: ~{severe}%"), tone, "minor"))
+        return rows, starts, wraps, banners, suffixes, must_fit
 
-    # Size the fonts for the worst case a stop can show (fuel line + NOT ENOUGH FUEL + supply warning, and up to three
+    # Size the fonts for the worst case a stop can show (fuel line + NOT ENOUGH FUEL + a two-line supply warning, and up to two
     # minor rows), not for this stop's rows, so the text size is the same for every stop. Rows that still do not fit
     # are dropped by the drawing loop below.
-    worst_case = ("heading", "main", "main", "main", "minor", "minor", "minor")
+    worst_case = ("heading", "main", "main", "main", "main", "minor", "minor")
+    has_ability = getattr(game, "has_ability", None)
+    if callable(has_ability) and has_ability("weather_report"):
+        worst_case += ("minor",)   # the Weather Report's row
     for main_font, minor_font in sets:
         fonts = {"heading": pick_font(heading_fonts, [heading], lw), "main": main_font, "minor": minor_font}
-        if sum(fonts[key].get_linesize() + 2 for key in worst_case) <= lh:
+        if sum(fonts[key].get_linesize() + gap for key in worst_case) + 3 * section <= lh:
             break
-
-    y = ly
-    dropped = False   # a row that did not fit: then the stop's description has no room either
-    for index, (variants, color, key) in enumerate(rows):
-        font = fonts[key]
-        step = font.get_linesize() + 2
-        if y + step > ly + lh:
-            dropped = True
-            break
-        if index in banners:
-            draw_panel(surface, (lx - 4, y, lw + 8, step), banners[index], 1)
-        text_in_rect(surface, fit_variants(font, lw, variants), (lx, y, lw, step), color, font)
-        y += step
 
     sites = dest.get("sites", [])
     if dest["kind"] == "coast":
@@ -598,7 +652,102 @@ def draw_map_info(surface, game, g):
         detail = "Sites: " + ", ".join(SITES[site]["name"] for site in sites) + ". Scavenge one at a time."
     else:
         detail = "Explore this location."
-    step = minor_font.get_linesize() + 2
+    detail_h = len(wrap_pixels(detail, minor_font, lw)) * (minor_font.get_linesize() + gap)
+
+    def wrap_segments(segments, font, width):
+        """Word-wrap coloured text. `segments` is [(text, colour), ...]; returns lines, each a list of (piece, colour)."""
+        words = []   # the first segment wraps word by word; each later one (the "(GAP +110 km)" note) moves as one piece
+        for position, (text, color) in enumerate(segments):
+            if position == 0:
+                words.extend((word, color) for word in text.split(" ") if word)
+            elif text.strip():
+                words.append((text.strip(), color))
+        lines, current, shown = [], [], ""
+        for word, color in words:
+            trial = f"{shown} {word}" if shown else word
+            if current and font.size(trial)[0] > width:
+                lines.append(current)
+                current, shown = [(word, color)], word
+            else:
+                current.append((word, color))
+                shown = trial
+        lines.append(current)
+        return lines
+
+    def rich_lines(built_, index_):
+        """The wrapped lines of a row that has a coloured suffix (the Distance line of the long form), or None."""
+        rows_, suffixes_ = built_[0], built_[4]
+        if index_ not in suffixes_:
+            return None
+        variants_, color_, key_ = rows_[index_]
+        return wrap_segments([(variants_[0], color_), suffixes_[index_]], fonts[key_], lw)
+
+    def measure(built):
+        """(height the rows and the description need, number of gaps between the groups) for a build() result."""
+        rows_, starts_, wraps_ = built[0], built[1], built[2]
+        needed_ = detail_h
+        for index_, (variants_, color_, key_) in enumerate(rows_):
+            font_ = fonts[key_]
+            rich_ = rich_lines(built, index_)
+            count_ = len(rich_) if rich_ else (len(wrap_pixels(wraps_[index_], font_, lw)) if index_ in wraps_ else 1)
+            needed_ += (font_.get_linesize() + gap) * count_
+        return needed_, len([i for i in starts_ if i > 0]) + 1
+
+    built = build(False)   # the short form is always there; the long form replaces it when it fits (height and width)
+    if trip["km"] > 0:
+        long_built = build(True)
+        rows_l = long_built[0]
+        needed_l, breaks_l = measure(long_built)
+        wide_enough = all(fonts["main"].size(rows_l[i][0][0])[0] <= lw
+                          for i in long_built[5])
+        if wide_enough and needed_l + breaks_l * section <= lh:
+            built = long_built
+    rows, starts, wraps, banners, suffixes, _ = built
+
+    # Spare height in the panel goes to the gaps between the groups (up to 3x the base gap) instead of leaving an empty
+    # block under the text.
+    needed, breaks = measure(built)
+    spare = lh - needed - breaks * section
+    if spare > 0:
+        section += min(spare // breaks, 2 * section)
+
+    y = ly
+    dropped = False   # a row that did not fit: then the stop's description has no room either
+    for index, (variants, color, key) in enumerate(rows):
+        font = fonts[key]
+        step = font.get_linesize() + gap
+        lead = section if (index in starts and index > 0) else 0
+        lines = None
+        rich = rich_lines(built, index)   # the Distance line of the long form wraps word by word, keeping its colours
+        if index in wraps:   # the full warning, wrapped, if it fits; otherwise the shortened single-line variants
+            wrapped = wrap_pixels(wraps[index], font, lw)
+            if len(wrapped) > 1 and y + lead + step * len(wrapped) <= ly + lh:
+                lines = wrapped
+        count = len(lines) if lines else (len(rich) if rich else 1)
+        if y + lead + step * count > ly + lh:
+            dropped = True
+            break
+        if lead:
+            y += lead
+        if index in banners:
+            draw_panel(surface, (lx - 4, y, lw + 8, step * count), banners[index], 1)
+        if lines:
+            for n, line in enumerate(lines):
+                text_in_rect(surface, line, (lx, y + n * step, lw, step), color, font)
+        elif rich:
+            for n, line in enumerate(rich):
+                x = 0
+                for position, (word, word_color) in enumerate(line):
+                    text = word + (" " if position < len(line) - 1 else "")
+                    text_in_rect(surface, text, (lx + x, y + n * step, max(1, lw - x), step), word_color, font)
+                    x += font.size(text)[0]
+        else:
+            text_in_rect(surface, fit_variants(font, lw, variants), (lx, y, lw, step), color, font)
+        y += step * count
+
+    step = minor_font.get_linesize() + gap
+    if y > ly and not dropped and y + section + step <= ly + lh:
+        y += section
     room = (ly + lh - y) // step                       # the stop's description is the first thing to go
     if room >= 1 and not dropped:
         lines = wrap_pixels(detail, minor_font, lw)
@@ -619,7 +768,7 @@ def draw_map_info(surface, game, g):
          HORDE_STATE_COLORS[state]),
     ]
     y = ry
-    step = main_font.get_linesize() + 2
+    step = main_font.get_linesize() + gap
     for variants, color in right_rows:
         if y + step > ry + rh:
             break

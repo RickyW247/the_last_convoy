@@ -20,7 +20,7 @@ from layout import credits_layout
 from textscale import tpx
 from widgets import scaled_font, wrap_pixels
 
-HEADING_SPACE, LINE_SPACE, COLUMN_GAP = 14, 3, 30   # pixels (default text size) above a heading / a line, between the two columns
+HEADING_SPACE, LINE_SPACE, ENTRY_SPACE, COLUMN_GAP = 22, 8, 16, 30   # pixels (default text size) above a heading / a line / a new entry, between the two columns
 FOOTER_PAD = 4                                       # pixels between the last credits line and the page indicator
 
 
@@ -41,8 +41,12 @@ def _sections(col_w, font, k=1.0):
         section = [(heading, "heading", tpx(HEADING_SPACE, k), None)]
         for line in lines:
             url = getattr(line, "url", None)   # a credits_data.Link carries its address
-            for part in wrap_pixels(line, font, col_w):
-                section.append((part, "link" if url else "text", tpx(LINE_SPACE, k), url))
+            kind = "link" if url else "text"
+            for i, part in enumerate(wrap_pixels(line, font, col_w)):
+                gap = LINE_SPACE
+                if i == 0 and kind == "text" and section[-1][1] == "link":
+                    gap = ENTRY_SPACE   # a new entry after the previous one's links
+                section.append((part, kind, tpx(gap, k), url))
         sections.append(section)
     return sections
 
@@ -113,7 +117,8 @@ def credits_pages(width, height):
     pages = _paginate(tx, ty, tw, th, size, k)
     if len(pages) == 1:
         return pages, None
-    footer_h = scaled_font(size, 13).get_linesize() + FOOTER_PAD
+    # The page indicator uses the 16 px font (logical 17; 13 and 15 are both 8 px), so its row is that font's line height.
+    footer_h = scaled_font(size, 17).get_linesize() + FOOTER_PAD
     pages = _paginate(tx, ty, tw, max(0, th - footer_h), size, k)
     return pages, (tx, ty + th - footer_h + FOOTER_PAD, tw, footer_h - FOOTER_PAD)
 

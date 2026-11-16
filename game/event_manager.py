@@ -1,8 +1,11 @@
 """Weighted random event selection and event lifecycle management."""
+import math
 import random
-from .event_data import EVENTS
-from .effect_handler import (affordable_flags, apply_effects, event_available, fitted_effects, roll_choice,
-                             vehicle_fallback)
+from .history_log import with_notes
+from config import SPECIAL_EVENTS_GROUP, scraps
+from .event_data import BERTH_PRICES, EVENTS
+from .effect_handler import (affordable_flags, ambush_scaled, apply_effects, command_adjusted, discounted_scrap, event_available,
+                             fitted_effects, obstacle_adjusted, roll_choice, vehicle_fallback)
 
 
 def snapshot(game):
@@ -30,6 +33,135 @@ def changes(before, game):
 
 
 
+# ---------------------------------------------------------------------------
+# The harbour master's quota (evac_quota -> evac_berths): the choices of the second stage are built from the live game,
+# so the number of berths on offer follows the survivors in the convoy and what the convoy can pay (BERTH_PRICES).
+# ---------------------------------------------------------------------------
+def berth_numbers(game):
+    """(berths the ship has for the convoy, survivors who would still be left on the quay)."""
+    berths = getattr(game, "berths", None)
+    have = berths() if callable(berths) else 0
+    return have, max(0, game.survivors - have)
+
+
+def berth_status(game):
+    """One plain sentence about the berths, shown under the event text so the player knows whether to buy any."""
+    have, short = berth_numbers(game)
+    if short == 0:
+        return f"The ship has {have} berths and your convoy has {game.survivors} survivors: everyone already has a place."
+    return (f"The ship has {have} berths for your {game.survivors} survivors: {short} would be left on the quay "
+            f"unless you buy {short} more.")
+
+
+def berth_cost(method, units):
+    """What `units` purchases cost with a method: the resources, damage %, injuries, vehicles and horde gap km (all
+    rounded up whole numbers). A unit is one berth, or one vehicle for the "vehicle" method."""
+    price = BERTH_PRICES[method]
+    if method == "resource":
+        return {"food": math.ceil(price["food"] * units), "water": math.ceil(price["water"] * units),
+                "scrap": math.ceil(price["scrap"] * units), "gap": math.ceil(price["horde"] * units)}
+    if method == "health":
+        return {"damage": price["damage_pct"] * units, "injuries": price["injuries"] * units,
+                "gap": price["horde"] * units}
+    return {"vehicles": units, "gap": price["horde"] * units}
+
+
+def berth_requires(method, units):
+    """The "requires" that locks a purchase the convoy cannot pay (the popup then says what is missing)."""
+    cost = berth_cost(method, units)
+    if method == "resource":
+        return {"food_at_least": cost["food"], "water_at_least": cost["water"], "scrap_at_least": cost["scrap"]}
+    if method == "health":
+        return {"health_at_least": cost["damage"] + BERTH_PRICES["health"]["keep_health"]}
+    return {"vehicles_at_least": units + 1}   # the last vehicle is never given up
+
+
+def _price_text(method):
+    price = BERTH_PRICES[method]
+    if method == "resource":
+        return f"{price['food']:g} food, {price['water']:g} water, {scraps(price['scrap'])}"
+    if method == "health":
+        return f"{price['damage_pct']}% damage, {price['injuries']} injured"
+    return f"{price['berths_each']} berths each"
+
+
+def _steps(total, shown=5):
+    """Which purchase sizes to offer for `total` units: all of them when few, otherwise evenly spread and always ending
+    at `total` (enough for everybody)."""
+    if total <= shown:
+        return list(range(1, total + 1))
+    return sorted({max(1, round(total * i / shown)) for i in range(1, shown + 1)})
+
+
+def berth_offers(game, method):
+    """The choices of evac_berths: keep what you have, or buy more with `method`. The biggest offer is always enough for
+    every survivor; the ones the convoy cannot pay stay in the list, locked, so the player sees what everyone would cost."""
+    have, short = berth_numbers(game)
+    keep = {"label": "Keep the places you have", "outcome": "You ask for nothing more and take the places you have.",
+            "effects": []}
+    if short == 0 or method not in BERTH_PRICES:
+        return [keep]
+    per_unit = BERTH_PRICES["vehicle"]["berths_each"] if method == "vehicle" else 1
+    offers = [keep]
+    for units in _steps(math.ceil(short / per_unit)):
+        berths, cost = units * per_unit, berth_cost(method, units)
+        everyone = berths >= short
+        noun = "berth" if berths == 1 else "berths"
+        if method == "resource":
+            label = f"Buy {berths} {noun}: {cost['food']} food, {cost['water']} water, {scraps(cost['scrap'])}"
+            outcome = f"The harbour master takes the supplies and crosses {berths} more names onto his list."
+            effects = [{"type": "resource", "resource": "food", "amount": -cost["food"]},
+                       {"type": "resource", "resource": "water", "amount": -cost["water"]},
+                       {"type": "resource", "resource": "scrap", "amount": -cost["scrap"]}]
+        elif method == "health":
+            label = f"Buy {berths} {noun}: {cost['damage']}% vehicle damage, {cost['injuries']} injured"
+            outcome = (f"Your crews clear the lower deck and the ramp of the infected, taking knocks as they go. "
+                       f"The harbour master grudgingly finds room for {berths} more.")
+            effects = [{"type": "vehicle_damage_pct", "amount": cost["damage"], "defense": True},
+                       {"type": "injury", "amount": cost["injuries"], "defense": True}]
+        else:
+            label = f"Buy {berths} {noun}: hand over {units} vehicle{'s' if units != 1 else ''}"
+            outcome = (f"The harbour master takes the keys of your most battered vehicle{'s' if units != 1 else ''}"
+                       f" and finds room for {berths} more people. Anyone who lost a seat with them may be lost too.")
+            effects = [{"type": "vehicle_loss"} for _ in range(units)]
+        offer = {"label": ("All aboard! " if everyone else "") + label, "outcome": outcome,
+                 "effects": effects + [{"type": "berths", "amount": berths}, {"type": "horde_gap", "amount": -cost["gap"]}],
+                 "requires": berth_requires(method, units)}
+        if method == "resource":
+            offer["payment"] = True
+        offers.append(offer)
+    return offers
+
+
+def prepared_event(game, event, method=None):
+    """The event as the player sees it. Stage events of the quota get live berth numbers (and, in stage 1, the price of
+    each method; a method the convoy cannot pay even one berth with is locked); every other event is returned as is.
+    The data in EVENTS is never changed: this is a copy."""
+    stage = event.get("stage")
+    if stage == "berth_method":
+        _, short = berth_numbers(game)
+        shown = dict(event, description=f"{event['description']} {berth_status(game)}")
+        if short == 0:
+            shown["choices"] = [dict(c, label="Board with the places you have") for c in event["choices"]
+                                if "next_event" not in c]
+            return shown
+        choices = []
+        for choice in event["choices"]:
+            if "next_event" in choice:
+                method_key = choice["method"]
+                unit = 1
+                choice = dict(choice, label=f"{choice['label']} ({_price_text(method_key)})",
+                              requires=berth_requires(method_key, unit))
+            choices.append(choice)
+        shown["choices"] = choices
+        return shown
+    if stage == "berth_count":
+        have, short = berth_numbers(game)
+        text = f"{event['description']} {berth_status(game)} {event.get('hint', '')}".strip()
+        return dict(event, description=text, choices=berth_offers(game, method))
+    return event
+
+
 class EventManager:
     def __init__(self):
         self.current_event = None
@@ -38,6 +170,7 @@ class EventManager:
         # {"title", "choice", "outcome", "changes"} or None.
         self.result = None
         self.last_failed = False   # True when the last risky choice failed its roll (see effect_handler.roll_choice)
+        self.berth_method = None   # how the player chose to pay in the first stage of the harbour master's quota
 
     @property
     def active(self):
@@ -57,7 +190,10 @@ class EventManager:
             return None
         fresh = [event for event in candidates if event.get("id") not in self.last_event_ids]
         pool = fresh or candidates
-        selected = random.choices(pool, weights=[event.get("weight", 1) for event in pool], k=1)[0]
+        special_factor = game.special_event_factor()   # Sightseers (the Tourist Bus): special survivors turn up more often
+        weights = [event.get("weight", 1) * (special_factor if event.get("group") == SPECIAL_EVENTS_GROUP else 1)
+                   for event in pool]
+        selected = random.choices(pool, weights=weights, k=1)[0]
         self.current_event = selected
         self.last_event_ids.append(selected.get("id"))
         self.last_event_ids = self.last_event_ids[-2:]
@@ -73,9 +209,22 @@ class EventManager:
         event = next((e for e in EVENTS if e.get("id") == event_id), None)
         if event is None:
             return None
-        self.current_event = event
+        self.berth_method = None
+        self.current_event = prepared_event(game, event)   # the quota shows the live berth numbers
         game.say(f"{announce}: {event['title']}.")
-        return event
+        return self.current_event
+
+    def advance_stage(self, game, choice):
+        """A choice with "next_event" does not end the event: it opens that event as its next stage (the harbour master's
+        quota, first how to pay, then how many berths). Nothing is applied and no result screen opens in between, so
+        current_event is never empty and the popup simply shows the next stage. Returns a short line, or None when the
+        next event does not exist (the choice is then resolved like any other)."""
+        following = next((e for e in EVENTS if e.get("id") == choice.get("next_event")), None)
+        if following is None:
+            return None
+        self.berth_method = choice.get("method")
+        self.current_event = prepared_event(game, following, self.berth_method)
+        return f"{self.current_event['title']}: choose how many."
 
     def can_choose(self, game, choice_index):
         """True if the open event has this choice and the convoy can pay for it (effect_handler.affordable_flags).
@@ -91,10 +240,24 @@ class EventManager:
         if not self.can_choose(game, choice_index):
             return None
         choices = self.current_event.get("choices", [])
+        if "next_event" in choices[choice_index]:
+            staged = self.advance_stage(game, choices[choice_index])
+            if staged is not None:
+                return staged
         choice, self.last_failed = roll_choice(game, choices[choice_index])   # risky choices can go wrong
         before = snapshot(game)
         no_car = vehicle_fallback(game, choice)   # the people come without their vehicle: the convoy owns it already
         effects, fit_note = fitted_effects(game, choice)   # a rescue that does not fit costs only what actually came
+        effects = ambush_scaled(game, self.current_event, effects)   # road-ambush losses follow the difficulty
+        effects, obstacle_note = obstacle_adjusted(game, choice, effects, self.last_failed)   # construction vehicles' abilities
+        if obstacle_note:
+            fit_note = (fit_note + " " + obstacle_note).strip()
+        effects, scrap_note = discounted_scrap(game, choice, effects)   # High Roller (Limousine)
+        if scrap_note:
+            fit_note = (fit_note + " " + scrap_note).strip()
+        effects, command_note = command_adjusted(game, effects)   # Tactical Command (Mobile Command Vehicle)
+        if command_note:
+            fit_note = (fit_note + " " + command_note).strip()
         effects, background_note = game.adjust_event_effects(self.current_event, effects)   # Emergency Response (Police)
         if background_note:
             fit_note = (fit_note + " " + background_note).strip()
@@ -106,8 +269,9 @@ class EventManager:
                          outcome,                     # the result screen lists the changes separately
                          changes(before, game))
         if notes:
-            outcome += " (" + "; ".join(notes) + ")"  # the event log keeps the short notes
+            outcome = with_notes(outcome, notes)   # the event log keeps the short notes, with which of them are good / bad
         self.current_event = None
+        self.berth_method = None
         return outcome
 
     def show_result(self, title, choice, outcome, change_lines):

@@ -15,11 +15,11 @@ import settings_store
 import theme
 from platform_web import IS_WEB, open_url
 from background_data import BACKGROUND_ORDER
-from config import DIFFICULTY_ORDER
+from config import HARD_UNLOCK_CLICKS, SECRET_DIFFICULTY, SECRET_REPLACES, difficulty_names
 from credits_items import credits_items, credits_page_count, credits_page_index, turn_credits_page
 from instructions_data import PAGE_COUNT
 from ui.history import history_max_scroll, history_page_rows
-from ui.convoy import convoy_scroll_state, scene_rect, scroll_arrow_rects, scroll_convoy
+from ui.convoy import convoy_scroll_state, game_scenery, scene_rect, scroll_arrow_rects, scroll_convoy
 from layout import (
     END_STAT_ROWS, WIDTH, HEIGHT, calculate_layout, confirm_popup_layout, credits_layout, difficulty_layout, fit_ratio,
     history_layout, instructions_layout,
@@ -27,17 +27,21 @@ from layout import (
     site_popup_layout, survivors_layout, title_layout, vehicles_layout,
 )
 from layout.popups import abandon_popup_layout, confirm_body_lines
-from layout.backgrounds import background_layout   # the background screen (after the lore screen)
+from layout.backgrounds import background_info_layout, background_layout   # the background screen (after the lore screen) and its read-only version in a run
+from layout.hud import hud_layout   # where the HUD's background icon button goes (imported from its module: layout/__init__.py is not edited for it)
+from ui.hud import BACKGROUND_BUTTON_LABEL   # its label
 from layout.vehicles import vehicles_buttons   # the vehicles screen's button row, with room for RECOVER ALL
 from layout.upgrade import upgrade_layout   # the upgrade screen's layout lives in its own module too   # imported from its module: layout/__init__.py is not edited for it
 from layout.menus import saves_layout   # the SAVE / LOAD page of the pause menu (savegame.py)
 from map_data import SITES
 from textscale import cycle_text_level, text_level, tpx
-from achievement_data import ACHIEVEMENTS
 from layout.achievements import achievements_layout
-from paging import filtered_missions, survivor_total, turn_upgrade_page, upgrade_page
+from paging import filtered_achievements, filtered_missions, survivor_total, turn_upgrade_page, upgrade_page
 from ui.vehicles_screen import vehicle_table_order   # the rows the vehicles table lists (owned vehicles + the standard ones)
 from widgets import Button, pick_font, text_ladder
+
+
+WIDE_ACTION_ROWS = (("TRAVEL", "SCAVENGE", "REPAIR"), ("VEHICLES", "SURVIVORS", "MISSIONS"))   # wide convoy screen, left to right
 
 
 def _big_font(size, rect, labels, base=21):
@@ -88,14 +92,15 @@ def request_scavenge(game):
 
 
 def make_end_buttons(game, size):
-    """PLAY AGAIN, HISTORY and TITLE SCREEN on the victory / game over popup of a window of this size (none while the game
-    is still running). The rectangles are the ones ui.draw_end_overlay draws the popup with."""
+    """PLAY AGAIN, HISTORY, ACHIEVEMENTS and TITLE SCREEN on the victory / game over popup of a window of this size (none
+    while the game is still running). The rectangles are the ones ui.draw_end_overlay draws the popup with."""
     if game.status == "playing":
         return []
-    play, history, title = popup_layout(int(size[0]), int(size[1]), "end", END_STAT_ROWS)["buttons"]
+    play, history, achievements, title = popup_layout(int(size[0]), int(size[1]), "end", END_STAT_ROWS)["buttons"]
     return _with_click_sounds(game, [
         Button(play, "PLAY AGAIN", game.reset),
         Button(history, "HISTORY", game.open_end_history),
+        Button(achievements, "ACHIEVEMENTS", game.open_end_achievements),   # the achievements screen on its COMPLETED tab
         Button(title, "TITLE SCREEN", game.return_to_title),
     ])
 
@@ -235,8 +240,42 @@ def _sandbox_rect(g):
     return rect
 
 
+def _pick_difficulty(game, name):
+    """A click on a difficulty card. Clicking HARD five times in a row unlocks EXTRA HARD: the card changes and it is
+    chosen. Clicking any other card starts the count again."""
+    if name == SECRET_REPLACES and not getattr(game, "extra_hard_unlocked", False):
+        game.hard_clicks = getattr(game, "hard_clicks", 0) + 1
+        if game.hard_clicks >= HARD_UNLOCK_CLICKS:
+            game.extra_hard_unlocked = True
+            name = SECRET_DIFFICULTY
+            game.sound_manager.note_button("EXTRA HARD UNLOCK")   # the click played after this press: click35.wav (sound_manager.BUTTON_CLICK_SOUNDS)
+    elif name != SECRET_DIFFICULTY:
+        game.hard_clicks = 0
+    game.request_difficulty(name)
+
+
 MENU_BUTTON_SCREENS = ("map", "vehicles", "upgrade", "missions", "survivors", "history", "menu", "difficulty", "settings", "credits",
-                       "instructions", "achievements")   # screens that get the HUD's MENU button (the convoy and title screens have their own)
+                       "instructions", "achievements", "background_info")   # screens that get the HUD's MENU button (the convoy and title screens have their own)
+
+
+class HudButton(Button):
+    """A button the HUD draws itself (ui/hud.py), so the screens that draw their whole button list (the convoy screen's
+    lower part, for one) must not draw it again on top of the HUD's picture."""
+
+    def draw(self, surface, selected=False):
+        pass
+
+
+def _background_button(game, layout):
+    """The HUD's background icon button (the screen's last button, so the keyboard order of the others is unchanged), or
+    None when the window has no room for it (layout.hud_layout; the B key still works). It opens the player's own
+    background screen (Game.toggle_background_info) and is enabled wherever that can be opened and the convoy is not
+    on the road (only MENU is clickable then)."""
+    rect = hud_layout(layout)["background"]
+    if rect is None:
+        return None
+    enabled = game.can_open_background_info() or game.screen == "background_info"
+    return HudButton(rect, BACKGROUND_BUTTON_LABEL, game.toggle_background_info, enabled and not game.on_road())
 
 
 def make_buttons(game, layout=None):
@@ -248,6 +287,10 @@ def make_buttons(game, layout=None):
     if game.screen in MENU_BUTTON_SCREENS and getattr(game, "started", True):   # no HUD (so no MENU button) before a run
         mx, my, mw, mh = layout["menu"]
         buttons.append(Button((mx, my, mw, mh), "MENU", game.toggle_menu, game.status == "playing"))
+    if game.screen in MENU_BUTTON_SCREENS + ("convoy",) and getattr(game, "started", True):   # the HUD is on these screens
+        background = _background_button(game, layout)
+        if background is not None:
+            buttons.append(background)
     return _with_click_sounds(game, buttons)
 
 
@@ -294,9 +337,13 @@ def _screen_buttons(game, layout):
         ]
         buttons += [
             Button(g["back"], "BACK", game.show_lore),
-            Button(g["start"], "START GAME", game.begin_game),
+            Button(g["start"], "CONTINUE", game.show_difficulty_setup),   # the difficulty screen is next; START GAME is there
         ]
         return buttons
+
+    if game.screen == "background_info":   # the player's own background, read only (BACK / ESC / B / the HUD icon return)
+        g = background_info_layout(*size)
+        return [Button(g["back"], "BACK", game.close_background_info)]
 
     if game.screen == "map":
         trip = game.plan_trip()
@@ -421,13 +468,19 @@ def _screen_buttons(game, layout):
         return buttons
 
     if game.screen == "difficulty":
-        g = difficulty_layout(*size)
+        g = difficulty_layout(*size, game.setup_difficulty)
         buttons = [
             Button(g["difficulty_buttons"][i], name,
-                   lambda n=name: game.request_difficulty(n))
-            for i, name in enumerate(DIFFICULTY_ORDER)
+                   lambda n=name: _pick_difficulty(game, n))
+            for i, name in enumerate(difficulty_names(game))
         ]
-        buttons.append(Button(_sandbox_rect(g), "SANDBOX: ON" if game.sandbox else "SANDBOX: OFF", game.toggle_sandbox))
+        sandbox_label = "SANDBOX: ON" if game.sandbox else "SANDBOX: OFF"
+        if game.setup_difficulty:   # the new-game step (see layout.menus.difficulty_layout)
+            buttons.append(Button(g["sandbox"], sandbox_label, game.toggle_sandbox))   # top right, above the last card
+            buttons.append(Button(g["start"], "START GAME", game.begin_game))   # same rectangle as the lore / background CONTINUE
+            buttons.append(Button(g["back"], "BACK", game.show_background))   # where the pause-menu page has it
+            return buttons
+        buttons.append(Button(_sandbox_rect(g), sandbox_label, game.toggle_sandbox))
         buttons.append(Button(g["back"], "BACK", lambda: game.show_menu_screen("settings")))   # difficulty is a page of the settings
         return buttons
 
@@ -442,10 +495,14 @@ def _screen_buttons(game, layout):
             Button(g["textsize"], text_level().upper(), lambda: _cycle_and_save_text_level(game)),
             Button(g["fullscreen"], "ON" if game.fullscreen else "OFF", game.toggle_fullscreen),
             Button(g["difficulty"], game.difficulty.upper(), lambda: _open_difficulty(game)),
+            Button(g["keyfocus"], "ON" if settings_store.keyboard_focus_enabled() else "OFF",
+                   settings_store.toggle_keyboard_focus),
             Button(g["contrast"], "ON" if theme.ACCESS["high_contrast"] else "OFF",
                    lambda: settings_store.toggle("high_contrast")),
             Button(g["colorblind"], "ON" if theme.ACCESS["colorblind"] else "OFF",
                    lambda: settings_store.toggle("colorblind")),
+            Button(g["motion"], "ON" if theme.ACCESS["reduce_motion"] else "OFF",
+                   lambda: settings_store.toggle("reduce_motion")),
             Button(g["back"], "BACK", lambda: game.show_menu_screen("menu")),
         ]
 
@@ -495,9 +552,17 @@ def _screen_buttons(game, layout):
 
     if game.screen == "achievements":
         g = achievements_layout(*size)
-        total_pages = page_count(len(ACHIEVEMENTS), g["per_page"])
+        total_pages = page_count(len(filtered_achievements(game)), g["per_page"])
         page = max(0, min(game.achievement_page, total_pages - 1))   # shown page; clamp_pages stores it
-        return [
+
+        def set_achievement_filter(name):
+            if getattr(game, "achievement_filter", "Open") != name:
+                game.achievement_filter = name
+                game.achievement_page = 0
+
+        return [   # both tabs stay enabled: the open one is drawn highlighted (ui/achievements_screen.py)
+            Button(g["open"], "OPEN", lambda: set_achievement_filter("Open")),
+            Button(g["completed"], "COMPLETED", lambda: set_achievement_filter("Completed")),
             Button(g["prev"], "PREVIOUS",
                    lambda: setattr(game, "achievement_page", max(0, page - 1)), page > 0),
             Button(g["next"], "NEXT",
@@ -545,40 +610,13 @@ def _screen_buttons(game, layout):
     buttons = []
 
     if layout["mode"] == "wide":
-        # The layout package returns (x, y, width, height) tuples.
-        px, py, pw, ph = layout["sidebar"]
-
-        k = layout["k"]   # the text factor: the rows scale with the fonts
-        pad = 12
-        header_h = tpx(28, k)
-        gap = 7
-        x = px + pad
-        w = max(1, pw - 2 * pad)
-        button_h = min(tpx(42, k), max(tpx(30, k), (ph - tpx(134, k)) // 6))
-        y = py + 10
-        panel_bottom = py + ph
-
-        buttons.append(
-            Button((x, y, w, header_h), "ACTIONS", lambda: None, False)
-        )
-        y += header_h + gap
-
-        for index, (label, action, enabled) in enumerate(actions):
-            if index == 3:
-                y += gap
-                buttons.append(
-                    Button((x, y, w, header_h),
-                           "MANAGEMENT", lambda: None, False)
-                )
-                y += header_h + gap
-
-            if y + button_h > panel_bottom - 5:
-                break
-
-            buttons.append(
-                Button((x, y, w, button_h), label, action, enabled)
-            )
-            y += button_h + gap
+        # Two rows under the events bar: a header (ACTIONS / MANAGEMENT, drawn by ui.convoy.draw_lower: it is not a
+        # button) followed by three buttons. The list is in reading order, which is also the keyboard's Left / Right order.
+        by_label = {label: (action, enabled) for label, action, enabled in actions}
+        for row_rects, labels in zip(layout["action_grid"], WIDE_ACTION_ROWS):
+            for rect, label in zip(row_rects[1:], labels):
+                action, enabled = by_label[label]
+                buttons.append(Button(tuple(rect), label, action, enabled))
 
     else:
         # Compact layout: two columns in the bottom-left panel.
@@ -611,7 +649,7 @@ def _screen_buttons(game, layout):
     scene = scene_rect(layout["scene"])
     scrolling, can_left, can_right = convoy_scroll_state(game, scene)
     if scrolling:
-        left_rect, right_rect = scroll_arrow_rects(scene)
+        left_rect, right_rect = scroll_arrow_rects(scene, game_scenery(game))
         buttons.append(Button(left_rect, "<", lambda: scroll_convoy(game, -1, scene), can_left))
         buttons.append(Button(right_rect, ">", lambda: scroll_convoy(game, 1, scene), can_right))
 
