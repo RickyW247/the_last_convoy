@@ -3,8 +3,9 @@ rules, recovering / abandoning / repairing / upgrading vehicles and who rides in
 """
 import math
 import random
+from types import MappingProxyType
 
-from config import (ARMORED_ESCORT_DAMAGE_CUT_PCT, RECOVERED_VEHICLE_HEALTH, DEFENSE_REDUCTION_CAP, DEFENSE_REDUCTION_PER_POINT,
+from config import (FRONT_DEFENSE_BONUS_FACTOR, DAMAGE_FRONT_BIAS, DAMAGE_HIT_SIZE, ARMORED_ESCORT_DAMAGE_CUT_PCT, RECOVERED_VEHICLE_HEALTH, DEFENSE_REDUCTION_CAP, DEFENSE_REDUCTION_PER_POINT,
                     EXPERIMENTAL_ARMOR_NEGATE_CHANCE, RECOVERY_SITE_KEYS, RECOVERY_SUPPORT_RECOVERY_DISCOUNT,
                     RECOVERY_SUPPORT_REPAIR_DISCOUNT, REPAIR_FRACTION, REPAIR_SCRAP_COST, SUPPLY_RUN_SCRAP_BONUS,
                     COLD_STORAGE_FOOD_BONUS, WATER_PURIFICATION_BONUS, FRESH_RATIONS_SURVIVORS_PER_FOOD_BONUS, FUEL_RESERVE_BONUS,
@@ -13,11 +14,11 @@ from config import (ARMORED_ESCORT_DAMAGE_CUT_PCT, RECOVERED_VEHICLE_HEALTH, DEF
                     TACTICAL_COMMAND_SURVIVORS_SPARED, PACE_CAR_SPEED_FACTOR, SIGHTSEERS_SPECIAL_EVENT_FACTOR,
                     PRESIDENTIAL_WILLING_BONUS, PRESIDENTIAL_SETTLEMENT_REFUSAL_FACTOR, PRESIDENTIAL_JOIN_COST_CUT,
                     PRESIDENTIAL_EVAC_BERTHS, HIGH_ROLLER_SCRAP_DISCOUNT, CHILD_JOIN_CHANCE, CURFEW_PATROL_CHILD_FACTOR, REST_STOP_USE_FACTOR, SALVAGE_BAY_SCRAP, CLOWN_CAR_GIFTS, scraps)
-from .history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
+from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from map_data import NODES, SITES, is_military_base
 from upgrade_data import get_upgrade, upgrades_for
 from vehicle_data import (BONUS_VEHICLES, MILITARY_VEHICLES, STANDARD_VEHICLES, VEHICLE_SPECS, defense_bonus,
-                          vehicle_ability_keys)
+                          vehicle_ability_keys, random_find_types)
 
 from .vehicle import Vehicle, recovery_cost
 
@@ -221,12 +222,26 @@ class ConvoyMixin:
         \"recovery_support\", \"troop_transport\", the other military ones...) is in the convoy."""
         return any(ability in vehicle_ability_keys(vehicle.vehicle_type) for vehicle in self.vehicles)
 
+    def front_defense_bonus(self):
+        """Defense points the vehicle at the front of the convoy (the first one) adds on top of its own defense stat:
+        config.FRONT_DEFENSE_BONUS_FACTOR of it, rounded. 0 for an empty convoy. It rewards putting a tough vehicle in
+        the lead, where most of the damage lands (damage_vehicles)."""
+        if not self.vehicles:
+            return 0
+        return self.front_bonus_of(self.vehicles[0])
+
+    @staticmethod
+    def front_bonus_of(vehicle):
+        """The front-line bonus `vehicle` adds (or would add) to the convoy's defense while it is the first vehicle."""
+        return int(vehicle.stats["defense"] * FRONT_DEFENSE_BONUS_FACTOR + 0.5)
+
     def total_defense(self):
         """The convoy's defense: its vehicles' defense stats plus the defense bonus of every military vehicle
-        that has one (vehicle_data.defense_bonus: each vehicle's own number; they add up). This, not
-        convoy_stats()["defense"] (the plain sum the vehicle table's numbers add up to), is what absorbs damage."""
+        that has one (vehicle_data.defense_bonus: each vehicle's own number; they add up) plus the front-line bonus
+        (front_defense_bonus). This, not convoy_stats()["defense"] (the plain sum the vehicle table's numbers add up
+        to), is what absorbs damage."""
         bonus = sum(defense_bonus(vehicle.vehicle_type) for vehicle in self.vehicles)
-        return self.convoy_stats()["defense"] + bonus
+        return self.convoy_stats()["defense"] + bonus + self.front_defense_bonus()
 
     # Military abilities. These only answer "how much?"; travel.py (ambushes), the horde code and scavenge.py call them.
     def troop_transport_injuries_spared(self):
@@ -259,6 +274,134 @@ class ConvoyMixin:
             return 0
         saved = kills * reduction * DEFENSE_KILLS_CUT_FACTOR / 100
         return math.ceil(round(saved * DEFENSE_ZOMBIES_PER_SURVIVOR, 6))
+
+    # ---- Convoy order (the arrows next to a selected vehicle's name on the convoy scene) ----
+    convoy_cursor = None     # vehicle type highlighted by the keyboard (reset() sets these three for every run)
+    convoy_selected = None   # vehicle type selected: its controls show and it can be moved
+    convoy_reveal = None     # vehicle type the scene scrolls into view on its next draw
+    convoy_drag = None       # a pressed name label: {type, start, x, active, dead, order, ...}; drawn and edge-scrolled by convoy_ui
+    DRAG_SLOP = 8            # pixels the pointer must travel from a label press before it is a drag and not a click
+
+    def clear_convoy_focus(self):
+        """No vehicle highlighted or selected on the convoy scene."""
+        self.convoy_cursor = self.convoy_selected = self.convoy_reveal = self.convoy_drag = None
+
+    def sync_convoy_focus(self):
+        """Called once a frame: the highlight / selection only exist on the convoy screen of a run in progress while the convoy
+        is stopped, and only for a vehicle that is still in the convoy."""
+        if self.screen != "convoy" or self.status != "playing" or self.journey:
+            self.clear_convoy_focus()
+            return
+        owned = self.owned_vehicle_types()
+        if self.convoy_drag is not None and self.convoy_drag["type"] not in owned:
+            self.convoy_drag = None
+        if self.convoy_selected not in owned:
+            self.convoy_selected = None
+        if self.convoy_cursor not in owned:
+            self.convoy_cursor = self.convoy_selected
+
+    def select_convoy_vehicle(self, vehicle_type, keyboard=False):
+        """Select a vehicle (a click on its label, or ENTER on the highlighted one); doing it to the selected vehicle again
+        deselects it. Only one vehicle is selected at a time. After a deselect the keyboard highlight stays on it, a mouse
+        deselect leaves nothing highlighted."""
+        if self.status != "playing" or self.journey or vehicle_type not in self.owned_vehicle_types():
+            return
+        if self.convoy_selected == vehicle_type:
+            self.convoy_selected = None
+            self.convoy_cursor = vehicle_type if keyboard else None
+        else:
+            self.convoy_selected = self.convoy_cursor = vehicle_type
+            self.convoy_reveal = vehicle_type
+
+    # ---- Dragging a name label (mouse or finger): the vehicle follows the pointer and the line re-orders live ----
+    def begin_convoy_press(self, vehicle_type, pos):
+        """The pointer went down on a vehicle's name label. Nothing happens yet: a release without travel is a click (select /
+        deselect), travel past DRAG_SLOP makes it a drag."""
+        if self.status != "playing" or self.journey or vehicle_type not in self.owned_vehicle_types():
+            return
+        self.convoy_drag = {"type": vehicle_type, "start": tuple(pos), "x": pos[0], "active": False, "dead": False,
+                            "order": None, "left0": None, "edge": 0, "since": 0, "paged": False}
+
+    def convoy_drag_motion(self, pos):
+        """The pointer moved with a label pressed. Past the slop the press becomes a drag and that vehicle is selected."""
+        drag = self.convoy_drag
+        if drag is None or drag["dead"]:
+            return
+        drag["x"] = pos[0]
+        if not drag["active"]:
+            dx, dy = pos[0] - drag["start"][0], pos[1] - drag["start"][1]
+            if dx * dx + dy * dy <= self.DRAG_SLOP * self.DRAG_SLOP or self.status != "playing" or self.journey:
+                return
+            drag["active"] = True
+            drag["order"] = [vehicle.vehicle_type for vehicle in self.vehicles]   # kept so ESC can put everything back
+            self.convoy_selected = self.convoy_cursor = drag["type"]
+
+    def end_convoy_press(self):
+        """The pointer was released. Returns "click" (the vehicle was selected / deselected), "drop" (a drag ended; the order
+        is already where it was dropped) or None (nothing was pressed, or the press was cancelled)."""
+        drag, self.convoy_drag = self.convoy_drag, None
+        if drag is None or drag["dead"]:
+            return None
+        if drag["active"]:
+            self.convoy_reveal = drag["type"]
+            return "drop"
+        self.select_convoy_vehicle(drag["type"])
+        return "click"
+
+    def cancel_convoy_drag(self):
+        """ESC during a drag: the line goes back to the order it had before the drag. Returns True when a drag was cancelled
+        (the release that follows is then ignored)."""
+        drag = self.convoy_drag
+        if drag is None or not drag["active"]:
+            return False
+        by_type = {vehicle.vehicle_type: vehicle for vehicle in self.vehicles}
+        back = [by_type[t] for t in drag["order"] if t in by_type]
+        self.vehicles[:] = back + [v for v in self.vehicles if v not in back]
+        self.assign_survivors_to_vehicles()
+        drag["active"], drag["dead"] = False, True
+        return True
+
+    def move_convoy_cursor(self, step):
+        """Keyboard highlight: the next (+1) / previous (-1) vehicle of the convoy, wrapping round."""
+        types = [vehicle.vehicle_type for vehicle in self.vehicles]
+        if not types or self.status != "playing" or self.journey:
+            return
+        if self.convoy_cursor in types:
+            index = (types.index(self.convoy_cursor) + step) % len(types)
+        else:
+            index = 0 if step > 0 else len(types) - 1
+        self.convoy_cursor = types[index]
+        self.convoy_reveal = self.convoy_cursor
+
+    def step_back_convoy_focus(self):
+        """ESC on the convoy scene: a drag is cancelled, else selected -> highlighted -> nothing. Returns True when it changed something."""
+        if self.cancel_convoy_drag():
+            return True
+        if self.convoy_selected is not None:
+            self.convoy_selected = None
+            return True
+        if self.convoy_cursor is not None:
+            self.convoy_cursor = None
+            return True
+        return False
+
+    def move_vehicle(self, vehicle_type, step, reveal=True):
+        """Swap an owned vehicle with its neighbour in the line (step -1: towards the front / left, +1: towards the back).
+        Free and instant, not on the road. Re-assigns drivers and seats and keeps the vehicle in view. Returns True when moved."""
+        if self.status != "playing" or self.journey:
+            return False
+        types = [vehicle.vehicle_type for vehicle in self.vehicles]
+        if vehicle_type not in types:
+            return False
+        here = types.index(vehicle_type)
+        there = here + step
+        if not 0 <= there < len(self.vehicles):
+            return False
+        self.vehicles[here], self.vehicles[there] = self.vehicles[there], self.vehicles[here]
+        self.assign_survivors_to_vehicles()
+        if reveal:   # (a drag moves the vehicle under the pointer and scrolls the scene itself)
+            self.convoy_reveal = vehicle_type
+        return True
 
     def escort_damage_percent(self, percent):
         """An ambush / horde-attack damage percentage after Armored Escort (the Tank) cut it; unchanged without it."""
@@ -301,7 +444,7 @@ class ConvoyMixin:
         """Vehicle types the Clown Car could pull out: standard, non-military, not owned (bonus vehicles stay behind their
         achievements, military ones behind the Military Base)."""
         owned = self.owned_vehicle_types()
-        return [t for t in STANDARD_VEHICLES if t not in owned and t not in MILITARY_VEHICLES]
+        return random_find_types(owned)
 
     def _clown_car_options(self):
         """The gifts (CLOWN_CAR_GIFTS keys) that would actually help the convoy today."""
@@ -405,9 +548,14 @@ class ConvoyMixin:
             return 0.0
         return PRESIDENTIAL_JOIN_COST_CUT
 
-    def child_join_chance(self):
-        """Chance each extra member of a joining group is a child: CHILD_JOIN_CHANCE, lower with Curfew Patrol (the Vintage Police Car)."""
-        return CHILD_JOIN_CHANCE * (CURFEW_PATROL_CHILD_FACTOR if self.has_ability("curfew_patrol") else 1.0)
+    def child_join_chance(self, site_factor=1.0):
+        """Chance each extra member of a joining group is a child: CHILD_JOIN_CHANCE times the site's factor (map_data.
+        SURVIVOR_FINDS: higher at a school; 1.0 for events and other joins that are not a site find), lower with
+        Curfew Patrol (the Vintage Police Car). Never above 1.0."""
+        chance = CHILD_JOIN_CHANCE * site_factor
+        if self.has_ability("curfew_patrol"):
+            chance *= CURFEW_PATROL_CHILD_FACTOR
+        return min(1.0, chance)
 
     def high_roller_discount(self):
         """Scrap cut from each scrap cost of a payment event choice and from an upgrade: High Roller (the Limousine); 0 without it."""
@@ -738,19 +886,28 @@ class ConvoyMixin:
         return len(types)
 
     # ---- Upgrades (upgrade_data.py) ----
-    UPGRADE_PLACE_MESSAGE = "Upgrades need a stop with a Truck Stop, Repair Depot or Military Installation."
     UPGRADE_ROAD_MESSAGE = "Can't change upgrades on the road: wait until the convoy has stopped."
 
-    vehicle_upgrades = {}         # vehicle type -> installed upgrade ids; kept when the vehicle is lost (reset() makes it fresh)
+    # vehicle type -> installed upgrade ids; kept when the vehicle is lost. reset() gives every run its own dict. The class default
+    # is read-only, so a Game that skipped reset() fails loudly instead of sharing one dict between all games.
+    vehicle_upgrades = MappingProxyType({})
     selected_upgrade = None       # id of the highlighted row on the upgrade screen (None: the first upgrade)
+    upgrade_turned = None         # ((vehicle type, upgrade id), page) of the last page turn on the upgrade screen (paging.py)
 
     def owned_vehicle(self, vehicle_type):
         """The owned vehicle of this type (the convoy holds at most one of each), or None."""
         return next((v for v in self.vehicles if v.vehicle_type == vehicle_type), None)
 
     def can_upgrade_here(self):
-        """Upgrades are installed at the same stops vehicles are recovered at."""
+        """True at the stops with proper facilities (the same stops vehicles are recovered at). Upgrades can be installed
+        at any stop, but only here is it quick: elsewhere the work takes a day (upgrade_takes_day). Uninstalling is free
+        and instant at any stop."""
         return self.can_recover_here()
+
+    def upgrade_takes_day(self):
+        """True when installing an upgrade here costs a day: at any stop without a Truck Stop, Repair Depot or Military
+        Installation. At those stops it costs scrap only."""
+        return not self.can_upgrade_here()
 
     def available_upgrades(self, vehicle_type=None):
         """The upgrades that fit the vehicle type (default: the one selected on the vehicles screen), installed or not."""
@@ -786,15 +943,14 @@ class ConvoyMixin:
             if blocker:   # one trailer per vehicle
                 return f"Uninstall the {get_upgrade(blocker)['name']} first: one trailer per vehicle."
             return "That upgrade does not fit."
-        if not self.can_upgrade_here():
-            return self.UPGRADE_PLACE_MESSAGE
         price = max(1, self.upgrade_price(upgrade) - self.high_roller_discount())   # High Roller
         if self.scrap < price:
             return f"Need {scraps(price)} for the {upgrade['name']}."
         return ""
 
     def install_upgrade(self, upgrade_id=None):
-        """Install an upgrade (default: the highlighted one) on the selected vehicle for its scrap cost. It takes a day:
+        """Install an upgrade (default: the highlighted one) on the selected vehicle for its scrap cost. At a stop with a
+        Truck Stop, Repair Depot or Military Installation that is all it costs; at any other stop it also takes a day, and
         when that day would cost a survivor (not enough food or water) the player is asked first (confirm_day_cost).
         The vehicle's stats, the convoy totals and (for a trailer) its picture change at once. The upgrade is remembered
         for the vehicle type, so a vehicle that is abandoned and recovered later keeps it. Returns True when installed."""
@@ -805,9 +961,10 @@ class ConvoyMixin:
             return False
         upgrade = get_upgrade(upgrade_id)
         vehicle = self.owned_vehicle(self.selected_vehicle_type)
+        takes_day = self.upgrade_takes_day()   # only away from the repair stops
         # Every check above must pass first: YES in the popup runs this method again from the top.
-        if not self.confirm_day_cost("install", "INSTALL UPGRADE",
-                                     retry=lambda: self.install_upgrade(upgrade_id)):
+        if takes_day and not self.confirm_day_cost("install", "INSTALL UPGRADE",
+                                                   retry=lambda: self.install_upgrade(upgrade_id)):
             return False
         price = max(1, self.upgrade_price(upgrade, vehicle.vehicle_type)   # Military Logistics: cheaper on military vehicles
                     - self.high_roller_discount())   # High Roller: 1 scrap less
@@ -817,7 +974,8 @@ class ConvoyMixin:
         self.assign_survivors_to_vehicles()   # more seats change who rides where
         self.say(compose((f"Installed {upgrade['name']} on the {vehicle.vehicle_type}", "good"), " for ",
                          (scraps(price), "bad"), "."))
-        self.advance_time(1, rest=True)
+        if takes_day:
+            self.advance_time(1, rest=True)
         return True
 
     uninstall_pending = None      # (vehicle type, upgrade id) while the "uninstall?" popup is open
@@ -834,8 +992,6 @@ class ConvoyMixin:
         upgrade_id = upgrade_id or self.selected_upgrade_id()
         if upgrade_id is None or not vehicle.has_upgrade(upgrade_id):
             return "Not installed."
-        if not self.can_upgrade_here():
-            return self.UPGRADE_PLACE_MESSAGE
         return ""
 
     def uninstall_losses(self, vehicle_type, upgrade_id):
@@ -956,12 +1112,52 @@ class ConvoyMixin:
         self.improvisation_refund()   # Civilian background: some repairs give a scrap back (background_rules.py)
         self.advance_time(1, rest=True)
 
-    def damage_vehicles(self, percent, keep_one=False, quiet=False):
-        """Damage every vehicle by a percentage of its own maximum health, then remove the ones that are wrecked
-        (remove_wrecks). Returns the vehicles that were removed. `keep_one` and `quiet` are passed on."""
-        for vehicle in self.vehicles:
-            hit = max(1, int(vehicle.stats["health"] * percent / 100 + 0.5))
-            vehicle.health = max(0, vehicle.health - hit)
+    def damage_vehicles(self, percent, keep_one=False, quiet=False, uniform=False, report=True):
+        """Damage the convoy, then remove the vehicles that are wrecked (remove_wrecks). Returns the vehicles removed.
+        `keep_one` and `quiet` are passed on.
+
+        `percent` is a severity. By default it becomes a damage POOL: that % of the convoy's total maximum health (at
+        least 1 point), dealt in hits of config.DAMAGE_HIT_SIZE (the last hit may be smaller), each hit on a random
+        vehicle that is still standing. The front of the line (vehicles[0]) is likelier to be hit: the odds fall evenly
+        from DAMAGE_FRONT_BIAS times at the front to 1 times at the back (the position in the whole convoy counts, wrecked
+        vehicles included). A hit never takes more than the vehicle has left (the overkill is lost), so
+        vehicles with more health survive longer and the convoy does not wreck together. With `uniform` (road wear)
+        EVERY vehicle instead loses that % of its own maximum health (at least 1).
+
+        game.last_damage lists [(vehicle type, points lost)] for the vehicles that were hurt. A pooled hit also logs
+        them as one line unless `quiet` or `report` is off (the event result lists them itself)."""
+        self.last_damage = []
+        if percent <= 0 or not self.vehicles:
+            return []
+        if uniform:
+            for vehicle in self.vehicles:
+                hit = min(vehicle.health, max(1, int(vehicle.stats["health"] * percent / 100 + 0.5)))
+                vehicle.health -= hit
+                self.last_damage.append((vehicle.vehicle_type, hit))
+            return self.remove_wrecks(keep_one=keep_one, quiet=quiet)
+        total = sum(vehicle.stats["health"] for vehicle in self.vehicles)
+        pool = max(1, int(total * percent / 100 + 0.5))
+        count = len(self.vehicles)
+        weights = {vehicle: 1 + (DAMAGE_FRONT_BIAS - 1) * (count - 1 - index) / max(1, count - 1)
+                   for index, vehicle in enumerate(self.vehicles)}   # front = DAMAGE_FRONT_BIAS, back = 1
+        standing = [vehicle for vehicle in self.vehicles if vehicle.health > 0]
+        lost = {}   # vehicle -> points lost, in the order the vehicles were first hit
+        while pool > 0 and standing:
+            vehicle = random.choices(standing, weights=[weights[v] for v in standing])[0]
+            hit = min(DAMAGE_HIT_SIZE, pool)
+            pool -= hit
+            hit = min(hit, vehicle.health)   # overkill is lost
+            vehicle.health -= hit
+            lost[vehicle] = lost.get(vehicle, 0) + hit
+            if vehicle.health <= 0:
+                standing.remove(vehicle)
+        self.last_damage = [(vehicle.vehicle_type, points) for vehicle, points in lost.items() if points > 0]
+        if report and not quiet and self.last_damage:
+            parts = []
+            for index, (kind, points) in enumerate(self.last_damage):
+                parts.extend([", "] if index else [])
+                parts.append((f"{kind} -{points}", "bad"))
+            self.say(compose("Damage: ", *parts))
         return self.remove_wrecks(keep_one=keep_one, quiet=quiet)
 
     def remove_wrecks(self, keep_one=False, quiet=False):
@@ -991,17 +1187,20 @@ class ConvoyMixin:
             self.enforce_limits()
         return wrecked
 
-    def recruit_survivors(self, count):
-        """Take up to `count` people aboard (scavenging finds and event rescues both come here). Only as many join as
+    def recruit_survivors(self, count, child_factor=1.0, children_only=False):
+        """Take up to `count` people aboard (scavenging finds and event rescues both come here; `child_factor` is the
+        site's multiplier on the child chance, 1.0 for everything else). Only as many join as
         there are free seats; a group of two or more is added as a family. Re-assigns drivers and seats and credits
         rescue missions with the number who actually joined. Returns how many joined (0 when there is no room); the
-        caller says what happened."""
+        caller says what happened. `children_only` makes every one of them a child (no adult, no chance roll)."""
         free_seats = max(0, self.convoy_stats()["passengers"] - self.survivors)
         joined = min(count, free_seats)
         if joined <= 0:
             return 0
-        if joined >= 2:
-            self.survivor_manager.add_family(joined, self.child_join_chance())   # Curfew Patrol
+        if children_only:
+            self.survivor_manager.add_children(joined)
+        elif joined >= 2:
+            self.survivor_manager.add_family(joined, self.child_join_chance(child_factor))   # Curfew Patrol
         else:
             self.survivor_manager.add_survivors(joined)
         self.survivors += joined

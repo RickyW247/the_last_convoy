@@ -3,8 +3,8 @@ journeys (one day at a time, with events), arriving and victory.
 """
 import random
 
-from .history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
-from config import (AMBUSH_CHANCE, AMBUSH_DAILY_FACTOR, AMBUSH_DAMAGE_PCT, AMBUSH_MIN_DAMAGE_PCT, FUEL_BASE_COST, FUEL_USE_DIVISOR, KM_PER_SPEED_DAY,
+from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
+from config import (AMBUSH_CHANCE, TRAVEL_DAILY_FACTOR, AMBUSH_DAMAGE_PCT, AMBUSH_MIN_DAMAGE_PCT, FUEL_BASE_COST, FUEL_USE_DIVISOR, KM_PER_SPEED_DAY,
                     MIN_TRIP_DAYS, ROUTE_WEAR, SCRAP_FIND_CHANCE, TRAVEL_DAY_DELAY, TRAVEL_DAY_SCALE,
                     TRAVEL_EVENT_CHANCE, TRAVEL_EVENT_DELAY, TRAVEL_START_DELAY, people, scraps)
 from achievements import event_id_of
@@ -48,9 +48,47 @@ class TravelMixin(WeatherMixin):
                 return "coast"
             if stop == START:
                 return "city"
-            if journey["day"] * 2 >= journey["days"]:
+            if self.journey_progress() >= 0.5:   # (progress, not day / days: a weather delay must not flip it back)
                 stop = journey["dest"]
         return scenery_for(stop)
+
+    def journey_progress(self):
+        """How far along the road the convoy is, 0.0 to 1.0. It only ever grows: a weather delay (which adds a day to
+        journey["days"]) slows the later steps instead of moving the convoy back. Without a journey it is 0.0."""
+        journey = self.journey
+        if not journey:
+            return 0.0
+        if "progress" in journey:
+            return journey["progress"]
+        return min(1.0, journey["day"] / max(1, journey["days"]))   # a journey saved before progress existed
+
+    def delay_journey(self, days):
+        """Hold the convoy up: the running journey gets `days` more days (an event's detour; weather._weather_day does the
+        same with a lost day). Nothing moves back: journey_progress() only grows and the later steps just get smaller. The
+        extra days cost food, water and horde advance through the normal daily upkeep, so nothing is charged here.
+        Returns the days added (0 when there is no journey or `days` is not positive)."""
+        journey = self.journey
+        if not journey or days <= 0:
+            return 0
+        journey["days"] += days
+        return days
+
+    def shorten_journey(self, days):
+        """A shortcut: the running journey loses up to `days` days (an event's short cut, the opposite of delay_journey).
+        The trip never drops below one more day on the road (journey["day"] + 1), so the convoy always lives through
+        at least one more travel day (upkeep, horde, possible incident) before it arrives; no shortcut can skip the
+        rest of the road. Nothing moves back or forward at once: journey_progress() only grows and the later steps just
+        get bigger (_travel_day closes the remaining gap over the days left). The days saved are also saved in food,
+        water and horde advance, through the normal daily upkeep, so nothing is charged here.
+        Returns the days really removed (0 when there is no journey, `days` is not positive or the trip is already
+        down to its last day)."""
+        journey = self.journey
+        if not journey or days <= 0:
+            return 0
+        floor = journey["day"] + 1
+        removed = min(days, max(0, journey["days"] - floor))
+        journey["days"] -= removed
+        return removed
 
     def neighbours(self):
         """Stop ids joined to the convoy's current stop by one road (the only places it can drive to)."""
@@ -96,13 +134,15 @@ class TravelMixin(WeatherMixin):
     def plan_trip(self, index=None):
         """Work out a trip from the convoy's current stop to a stop (default: the selected one).
 
-        Returns a dict: path (stop ids), km (road distance), fuel, days, delta (axis km moved west; negative = east,
+        Returns a dict: path (stop ids), km (road distance), fuel, days (clear-weather days: what the journey starts
+        with), expected_days (days once the expected weather delays are counted, weather.expected_trip_days: use it for
+        forecasts and warnings, never less than days), delta (axis km moved west; negative = east,
         0 = sideways detour), wear (% of every vehicle's health the road costs, see route_wear) and through (names of
         stops passed on the way).
         """
         dest = self.selected if index is None else index
         if dest == self.position:
-            return {"path": [dest], "km": 0, "fuel": 0, "days": 0, "delta": 0, "wear": 0, "through": []}
+            return {"path": [dest], "km": 0, "fuel": 0, "days": 0, "expected_days": 0, "delta": 0, "wear": 0, "through": []}
         path, km = shortest_path(self.position, dest)
         km_per_day = max(1, int(self.convoy_stats()["speed"] * KM_PER_SPEED_DAY))
         days = max(MIN_TRIP_DAYS, -(-km // km_per_day) * TRAVEL_DAY_SCALE)
@@ -111,6 +151,7 @@ class TravelMixin(WeatherMixin):
             "km": km,
             "fuel": self.trip_fuel(km),
             "days": days,
+            "expected_days": self.expected_trip_days(dest, days),
             "delta": NODES[dest]["axis"] - NODES[self.position]["axis"],
             "wear": self.route_wear(path),
             "through": [NODES[i]["name"] for i in path[1:-1]],
@@ -135,7 +176,9 @@ class TravelMixin(WeatherMixin):
             # Only a trip back east (delta < 0) is ever blocked; a sideways trip is just risky, so a convoy the horde
             # caught on a dead-end spur can always drive back out.
             return "overrun" if trip["delta"] < 0 else "risky"
-        if gap_after_trip - high * trip["days"] <= 0:
+        # "overrun" above uses the clear-weather days: weather only ever adds days, so that case is certain. "risky" counts the
+        # days weather is expected to add, which can push the trip into the horde.
+        if gap_after_trip - high * trip["expected_days"] <= 0:
             return "risky"
         return None
 
@@ -152,7 +195,7 @@ class TravelMixin(WeatherMixin):
         dest = self.selected if index is None else index
         if dest == self.position or dest not in self.neighbours():
             return None
-        days = self.plan_trip(index)["days"]
+        days = self.plan_trip(index)["expected_days"]   # the food / water of the weather delays too
         forecast = self.supply_forecast(days)
         if forecast is None:
             return None
@@ -191,10 +234,10 @@ class TravelMixin(WeatherMixin):
             self.say(compose((f"Not enough fuel to reach {dest['name']} (need {trip['fuel']}).", "bad")))
             return
         self.fuel -= trip["fuel"]
-        self.journey = {"dest": dest_id, "km": trip["km"], "days": trip["days"], "day": 0,
+        self.journey = {"dest": dest_id, "km": trip["km"], "days": trip["days"], "day": 0, "progress": 0.0,
                         "axis_to": dest["axis"], "delta": trip["delta"], "fuel": trip["fuel"], "wear": trip["wear"]}
         self.selected_site = 0
-        self.say(f"Setting off for {dest['name']}: {trip['km']} km, about {trip['days']} days, {trip['fuel']} fuel"
+        self.say(f"Setting off for {dest['name']}: {trip['km']} km, about {trip['expected_days']} days, {trip['fuel']} fuel"
                  + (f", rough road (about {trip['wear']}% wear)." if trip["wear"] else "."))
         if warning:
             self.say(compose("Warning: ", (f"the {warning['short']} will run out on this trip", "bad"), ". ",
@@ -202,6 +245,8 @@ class TravelMixin(WeatherMixin):
                               + (f" and up to {warning['vehicles']} vehicle(s) may be lost." if warning["vehicles"] else "."), "bad")))
         self.current_location = f"On the road to {dest['name']}"
         self.update_weather()   # the weather may have changed before setting off (it says so when it did)
+        if self.survivor_manager.priority is None:   # the first journey of the run: the player picks the survivor priority mode (survivor_priority.py)
+            self.event_manager.start_priority_event(self)   # until it is answered, survivors are lost at random; the journey waits for it
         if self.animate_travel:
             self.travel_delay = TRAVEL_START_DELAY   # update_travel() takes it from here
         else:
@@ -256,13 +301,17 @@ class TravelMixin(WeatherMixin):
         and maybe an event."""
         journey = self.journey
         journey["day"] += 1
+        # Progress closes the remaining gap evenly over the days left (today included). With no delay this is exactly
+        # day / days; when weather adds a day later the steps just get smaller, so the convoy never moves backwards.
+        progress = self.journey_progress()
+        journey["progress"] = min(1.0, progress + (1.0 - progress) / max(1, journey["days"] - journey["day"] + 1))
         self.advance_time(1)
         if self.status != "playing":
             return
         self._weather_day()   # the weather may change, delay the journey by a day and damage the vehicles (weather.py)
         if self.status != "playing":
             return
-        factor = AMBUSH_DAILY_FACTOR
+        factor = TRAVEL_DAILY_FACTOR
         ambush_chance = NODES[journey["dest"]].get("ambush", AMBUSH_CHANCE) * factor * self.diff().get("ambush", 1.0)   # difficulty
         ambush_chance *= self.weather_ambush_factor()   # poor visibility (Fog, Storm: weather.py)
         roll = random.random()
@@ -293,7 +342,7 @@ class TravelMixin(WeatherMixin):
         dest_id = journey["dest"]
         wear = journey.get("wear", 0)
         if wear and NODES[dest_id]["kind"] != "coast":
-            self.damage_vehicles(wear)
+            self.damage_vehicles(wear, uniform=True)   # the road itself: every vehicle, not the damage pool
             self.say(compose("The rough road cost every vehicle ", (f"{wear}% of its health", "bad"), "."))
             self.check_defeat()
             if self.status != "playing":
@@ -344,6 +393,7 @@ class TravelMixin(WeatherMixin):
         event = self.event_manager.current_event   # the event being answered (it is cleared once resolved)
         choices = (event or {}).get("choices", [])
         choice = choices[choice_index] if isinstance(choice_index, int) and 0 <= choice_index < len(choices) else {}
+        event_id = self.event_manager.stage_root or event_id_of(event)   # a later stage counts as its first event (evac_quota)
         # Everything logged while the choice is resolved (the effect lines and the outcome with its notes) is the RESULT of the
         # event; the title was logged when the event opened. The history screen draws results grey (history_log.py).
         self._say_kind = "result"
@@ -353,17 +403,23 @@ class TravelMixin(WeatherMixin):
                 self.say(outcome)
         finally:
             self._say_kind = "line"
-        if outcome or self.event_manager.result:   # a refused (unaffordable) choice resolves nothing
+        # A refused (unaffordable) choice resolves nothing, and neither does one that only opens the next stage of a staged
+        # event (EventManager.advance_stage leaves current_event set): the hooks fire once, when the event really ends.
+        resolved = self.event_manager.current_event is None
+        if resolved and (outcome or self.event_manager.result):
             manager = getattr(self, "mission_manager", None)
             if choice.get("declines_mission"):
                 # "Not now" on a mission event: no achievement, no stage progress; it comes back at the next stop.
                 self._achieve("check")
                 if manager:
-                    manager.on_event_declined(self, event_id_of(event))
+                    manager.on_event_declined(self, event_id)
             else:
-                self._achieve("on_event", event_id_of(event))
+                self._achieve("on_event", event_id)
                 if manager:
-                    manager.on_event_resolved(self, event_id_of(event))
+                    # failed: a risky choice whose roll went wrong (a mission can fail on it); the choice's "mission_flag"
+                    # is remembered for its mission (MissionManager.on_event_resolved)
+                    manager.on_event_resolved(self, event_id, failed=self.event_manager.last_failed,
+                                              flag=choice.get("mission_flag"))
 
     def dismiss_event_result(self):
         """The player clicked OK on the result screen: a journey that was waiting on the event goes on."""

@@ -1,13 +1,14 @@
 """The text-size setting and the one rule that ties fonts and layout rows together (no pygame).
 
-k = text_k(width, height) says how much bigger than the default text a window of this size uses: 1.0 in the default
-window (1000 x 680) with the Normal setting, larger in a bigger window or with a larger setting. Fonts are chosen with
-text_px (widgets.scaled_font / text_ladder) and every layout row that holds text is multiplied by the same k
+k = text_k() says how much bigger than the default text the current text-size setting makes text: 1.0 with the Normal
+setting, less with Small, more with Large and Extra large. THE WINDOW SIZE DOES NOT CHANGE IT: a window of any size draws
+text at the size the setting gives, and only the setting changes the font. (text_k still takes the window's width and height, so no caller has to change, but they are ignored.) Fonts are chosen
+with widgets.element_font (sizes in layout_sizes.py) and every layout row that holds text is multiplied by the same k
 (layout/*.py, via tpx), so larger text always has the room it needs and nothing spills out of its box.
 
-The setting has four levels (TEXT_LEVELS). A level above Normal only grows as far as the window allows (at the default
-window size 1.5 at most, and not at all below it), so the layouts never run out of room. Changing the level calls the
-registered listeners; the layout caches register theirs (layout.geometry.layout_cache) and clear themselves.
+The setting has four levels (TEXT_LEVELS). A window too small for the text does not shrink the font: the layouts give the
+text its room first and cut or wrap the words (never the font) when a box is too narrow. Changing the level calls the
+registered listeners; the layout caches register theirs (layout.geometry_layout.layout_cache) and clear themselves.
 
 PIXEL FONT (assets/fonts/pixel.ttf, Press Start 2P). The layout always works with the same logical sizes (TEXT_PX), whatever
 the font, so rows, k and the text-size setting behave exactly as they were designed. Only the font that DRAWS a logical size
@@ -19,9 +20,8 @@ changes. Press Start 2P is drawn from an 8 px grid and, without smoothing, is cl
     logical 34 .. 43     -> 32 px
     logical 44 and up    -> 40 px
 The font is also 1 em wide per character (a system monospace font is about 0.55 em), so text at 16 px is about twice as
-wide as the layouts were made for. The screens already choose "the largest font that fits" (widgets.pick_font /
-text_ladder), so wide text falls back to 8 px where it does not fit. text_ladder's default base is LADDER_BASE (17 with this
-font, so that 16 px is in the ladder at the default size).
+wide as the layouts were made for. Text never falls back to a smaller font to fit: a line that is too long is cut with "...". LADDER_BASE (17 with this
+font) is the logical size of body text, which body_px / text_k use.
 """
 import os
 
@@ -34,7 +34,14 @@ PIXEL_SIZE_STEPS = ((0, 8), (17, 16), (27, 24), (34, 32), (44, 40))
 TEXT_PX = (13, 15, 17, 19, 23, 26, 30, 36)    # the logical pixel sizes of the cached fonts (theme.TEXT_SIZES), smallest first
 TEXT_LEVELS = (("Small", 0.87), ("Normal", 1.0), ("Large", 1.25), ("Extra large", 1.5))   # (name, scale)
 BASE_PX = 15                                  # the body text size of the default window with the Normal setting
-LADDER_BASE = 17 if USE_PIXEL_FONT else BASE_PX   # widgets.text_ladder's default base (17: 16 px text is in the ladder)
+LADDER_BASE = 17 if USE_PIXEL_FONT else BASE_PX   # the logical size of body text (17: it draws at 16 px)
+
+# THE SETTING MOVES EVERY TEXT ROLE BY WHOLE PIXEL-FONT STEPS (pixel font only). A role (a logical size, see TEXT_PX) has a
+# clean size at the Normal setting (pixel_font_px). Small moves every role one step down the PIXEL_SIZES, Large one step up and
+# Extra large two steps up (nothing goes below 8 or above 40): at Normal body text and buttons are 16 px, headings 24 px,
+# the small text 8 px; at Small 8 / 16 / 8; at Large 24 / 32 / 16; at Extra large 32 / 40 / 24. font_px(logical) is that size.
+PIXEL_SIZES = (8, 16, 24, 32, 40)
+LEVEL_STEPS = {"Small": -1, "Normal": 0, "Large": 1, "Extra large": 2}
 
 _state = {"level": "Normal"}
 _listeners = []
@@ -47,6 +54,29 @@ def pixel_font_px(size):
         if size >= smallest:
             best = px
     return best
+
+
+def shift_px(px):
+    """A clean pixel size (8, 16, 24, 32 or 40, as at the Normal setting) moved by the current setting's steps (Small -1,
+    Large +1, Extra large +2), kept between 8 and 40. layout_sizes.py gives every text element its size through this."""
+    index = PIXEL_SIZES.index(px) + LEVEL_STEPS[_state["level"]]
+    return PIXEL_SIZES[max(0, min(len(PIXEL_SIZES) - 1, index))]
+
+
+def font_px(logical):
+    """The clean pixel-font size that draws a text role of `logical` size with the CURRENT setting: its Normal size moved
+    by the setting's steps (Small -1, Normal 0, Large +1, Extra large +2), kept between 8 and 40. Pixel font only."""
+    return shift_px(pixel_font_px(logical))
+
+
+def body_px():
+    """The size of body text and button labels with the current setting (16 at Normal)."""
+    return font_px(LADDER_BASE) if USE_PIXEL_FONT else int(round(BASE_PX * text_k()))
+
+
+def heading_px():
+    """The size of headings with the current setting (24 at Normal)."""
+    return font_px(27) if USE_PIXEL_FONT else int(round(27 * text_k()))
 
 
 def on_change(callback):
@@ -89,21 +119,14 @@ def _snap(target):
     return best
 
 
-def text_k(width, height):
-    """How much the text rows grow for a window of this size: the body text size the window gets, divided by
-    BASE_PX. 1.0 at the default size; a bigger window or a larger level raises it (the level only as far as the window
-    has room for, see the module docstring)."""
-    window = min(width / 1000, height / 680)
-    scale = text_scale()
-    if scale > 1.0:
-        scale = min(scale, max(1.0, window * 1.5))
-    return _snap(BASE_PX * scale * max(1.0, window)) / BASE_PX
-
-
-def text_px(width, height, base=BASE_PX):
-    """The pixel size of the font that is `base` px at the default size, for a window of this size. Never larger
-    than `base` * text_k, so a font chosen with it always fits a row that was scaled by text_k."""
-    return _snap(base * text_k(width, height))
+def text_k(width=None, height=None):
+    """How much the text rows grow with the text-size setting: the body text size the setting gives, divided by its
+    Normal size (16 with the pixel font: 0.5 / 1 / 1.5 / 2 for Small / Normal / Large / Extra large). 1.0 with Normal. It
+    depends on the setting only: `width` and `height` (the window) are accepted so that existing callers keep working, and
+    are ignored."""
+    if USE_PIXEL_FONT:
+        return font_px(LADDER_BASE) / pixel_font_px(LADDER_BASE)
+    return _snap(BASE_PX * text_scale()) / BASE_PX
 
 
 def tpx(value, k):

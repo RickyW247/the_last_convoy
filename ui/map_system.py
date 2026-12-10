@@ -14,15 +14,16 @@ from widgets import PIX, draw_frame, draw_panel
 import os
 
 import map_data
-from config import MAP_BG_PIXEL_ART, MAP_INFO_LINE_GAP, MAP_INFO_SECTION_GAP
+from config import MAP_BG_PIXEL_ART
+from layout_sizes import line_gap
 from layout import calculate_layout, map_point_in
 from map_data import NODES, PACIFIC, ROAD_EDGES, SITES, START
 from .pixel_art import ART_BLOCK, pixelate
 from textscale import text_k, tpx
-from theme import (ACCESS, BLUE, DARK, DISABLED_BG, DISABLED_TEXT, FONT, GREEN, HORDE_STATE_COLORS, LARGE, MEDIUM, MUTED, ORANGE, PANEL, PANEL_LIGHT,
-                   RED, SMALL, TINY, WHITE, YELLOW)
-from widgets import (clamp, draw_text, ellipsize, fit_variants, pick_font, scaled_font, screen_fonts, text_in_rect,
-                     text_surface, wrap_pixels)
+from layout_sizes import element_size
+from theme import (ACCESS, BLUE, DARK, DISABLED_BG, DISABLED_TEXT, GREEN, HORDE_STATE_COLORS, MUTED, ORANGE, PANEL, PANEL_LIGHT,
+                   RED, WHITE, YELLOW)
+from widgets import (clamp, draw_text, element_font, ellipsize, fit_variants, text_in_rect, text_surface, wrap_pixels)
 
 _MAP_BG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "assets", "backgrounds", "map_background.png")
@@ -249,7 +250,7 @@ def draw_minimap(surface, game, card=None):
             fill = PANEL_LIGHT
 
         # Bigger stops (MINI_NODE_MIN / MINI_NODE_MAX / MINI_NODE_CARD_DIV) so the tag (1, 2, M ...) can use the 16 px font.
-        radius = max(MINI_NODE_MIN, min(MINI_NODE_MAX, cw // MINI_NODE_CARD_DIV))
+        radius = max(MINI_NODE_MIN, element_size("map.minimap_tag") // 2, min(MINI_NODE_MAX, cw // MINI_NODE_CARD_DIV))   # the circle holds its tag
         pygame.draw.circle(surface, fill, (x, y), radius)
         pygame.draw.circle(surface, outline, (x, y), radius, 2 if radius >= 8 else 1)
 
@@ -258,13 +259,13 @@ def draw_minimap(surface, game, card=None):
             else "!" if danger == "risky"
             else NODES[i]["tag"]
         )
-        tag_font = pick_font((FONT, SMALL, TINY), [label], 2 * radius, 2 * radius + 2)
+        tag_font = element_font("map.minimap_tag")
         label_img = text_surface(label, tag_font, DARK if fill == YELLOW else WHITE)
         surface.blit(label_img, label_img.get_rect(center=(x, y)))
 
         if i == pos:
             pygame.draw.circle(surface, YELLOW, (x, y), radius + 4, 2)
-            convoy_label = text_surface("CONVOY", TINY, YELLOW)
+            convoy_label = text_surface("CONVOY", element_font("map.minimap_label"), YELLOW)
             lx = max(
                 cx0 + 3,
                 min(x - convoy_label.get_width() // 2,
@@ -276,7 +277,7 @@ def draw_minimap(surface, game, card=None):
             surface.blit(convoy_label, (lx, ly))
 
     # A small HORDE tag at its front, when there is room east of the front for it.
-    horde_label = text_surface("HORDE", TINY, HORDE_STATE_COLORS[state])
+    horde_label = text_surface("HORDE", element_font("map.minimap_label"), HORDE_STATE_COLORS[state])
     lw, lh = horde_label.get_size()
     if cx0 + cw - hx >= lw + 8:
         spot = pygame.Rect(hx + 5, int(clamp(hy - lh // 2, cy0 + 2, cy0 + ch - lh - 2)), lw, lh)
@@ -291,7 +292,7 @@ def draw_minimap(surface, game, card=None):
 
     if legend:
         text = "  ".join(legend)
-        image = text_surface(text, TINY, RED if "overrun" in dangers else ORANGE)
+        image = text_surface(text, element_font("map.minimap_label"), RED if "overrun" in dangers else ORANGE)
         spot = pygame.Rect(cx0 + 4, cy0 + ch - image.get_height() - 3, *image.get_size())
         _backing(surface, spot.inflate(4, 2))
         surface.blit(image, spot.topleft)
@@ -316,14 +317,8 @@ def route_point_for_axis(axis):
 
 # ---- The map screen ----------------------------------------------------------------------------------------------
 def _label_font(unit):
-    """The stop-label font for a map drawn at `unit` times the old size (1.0 = the old 964 px wide map)."""
-    if unit >= 1.7:
-        return FONT
-    if unit >= 1.35:
-        return MEDIUM
-    if unit >= 1.0:
-        return SMALL
-    return TINY
+    """The stop-label font: map.stop_label (layout_sizes.py). It does not depend on the map's size (`unit` is ignored)."""
+    return element_font("map.stop_label")
 
 
 _LABEL_CACHE = {}
@@ -454,8 +449,7 @@ def draw_map(surface, game, g):
             pygame.draw.circle(surface, WHITE if ACCESS["high_contrast"] else BLUE, (x, y),
                                radius + max(3, int(round(4 * unit))), 2)
         tag = ("X" if danger == "overrun" else "!") if (symbols and danger) else node["tag"]
-        tag_font = pick_font((FONT, SMALL, TINY), [tag], 2 * radius - 6, 2 * radius - 4)
-        image = text_surface(tag, tag_font, tag_color)
+        image = text_surface(tag, element_font("map.stop_tag"), tag_color)
         surface.blit(image, image.get_rect(center=(x, y)))
 
         label = labels[i]
@@ -464,7 +458,7 @@ def draw_map(surface, game, g):
             surface.blit(text_surface(node["label"], label_font, MUTED if disabled else WHITE), label.topleft)
             if danger and not symbols:
                 word = "OVERRUN" if danger == "overrun" else "RISKY"
-                tag_img = text_surface(word, TINY, RED if danger == "overrun" else ORANGE)
+                tag_img = text_surface(word, element_font("map.danger_word"), RED if danger == "overrun" else ORANGE)
                 tw, th = tag_img.get_size()
                 spot = pygame.Rect(int(clamp(label.centerx - tw // 2, map_rect.x + 2, map_rect.right - tw - 2)),
                                    label.bottom, tw, th)
@@ -479,7 +473,7 @@ def draw_map(surface, game, g):
     ring_r = radius + ring
     pygame.draw.circle(surface, YELLOW, (px, py), ring_r, max(2, int(round(3 * unit))))
     ring_box = pygame.Rect(px - ring_r - 2, py - ring_r - 2, 2 * ring_r + 4, 2 * ring_r + 4)
-    here_font = TINY if unit < 1.3 else SMALL
+    here_font = element_font("map.convoy_label")
 
     # The horde's front (hx, hy) was worked out above; this box keeps the text clear of it.
     group = pygame.Rect(hx - step - grain - 1, hy - step // 2 - grain - 1, 2 * (step + grain) + 2, step + 2 * grain + 2)
@@ -499,7 +493,7 @@ def draw_map(surface, game, g):
 
     if symbols and dangers:
         legend = "  ".join(text for key, text in (("overrun", "X overrun"), ("risky", "! risky")) if key in dangers)
-        image = text_surface(legend, TINY, RED if "overrun" in dangers else ORANGE)
+        image = text_surface(legend, element_font("map.legend"), RED if "overrun" in dangers else ORANGE)
         legend_spot = image.get_rect(bottomright=(map_rect.right - 4, map_rect.bottom - 3))
         _backing(surface, legend_spot.inflate(6, 2), 185)
         surface.blit(image, legend_spot.topleft)
@@ -513,24 +507,22 @@ def draw_map_info(surface, game, g):
     dest = NODES[game.selected]
     trip = game.plan_trip()
     low, high = game.horde_daily_range()
-    gap_change = trip["delta"] - int(round(trip["days"] * (low + high) / 2))   # km along the line minus the horde's advance
+    expected_days = trip.get("expected_days", trip["days"])   # clear-weather days plus the delays weather is expected to add
+    gap_change = trip["delta"] - int(round(expected_days * (low + high) / 2))   # km along the line minus the horde's advance
     danger = game.travel_danger()
     state = game.horde_state()
     draw_panel(surface, info, PANEL, 1)
     draw_frame(surface, info, RED if danger == "overrun" else (ORANGE if danger == "risky" else BLUE), 1 * PIX)
 
     lx, ly, lw, lh = g["info_left"]
-    big = info.h >= 130
-    # The fonts follow the text-size setting (scaled_font / screen_fonts). Rows name their font ("heading", "main" or
-    # "minor"); the largest set in which every row fits the panel's height is chosen below, so a larger text size
-    # shrinks the text back rather than dropping rows.
+    # The fonts come from layout_sizes.py (map.info_heading, map.info_main, map.info_minor) and never change to fit. Rows
+    # name their font ("heading", "main" or "minor"); a row that does not fit the panel's height is dropped by the
+    # drawing loop below (lower priority rows first), and a line too wide for it is cut with "...".
     size = surface.get_size()
-    gap = tpx(MAP_INFO_LINE_GAP, text_k(*size))   # extra pixels between the rows: config.MAP_INFO_LINE_GAP
-    medium, body, small, tiny = screen_fonts(size)
-    section = tpx(MAP_INFO_SECTION_GAP, text_k(*size))   # extra space between the groups of rows
-    roomy = [(medium, body)] if big and body.get_linesize() > small.get_linesize() else []
-    sets = roomy + ([(medium, small)] if big else []) + [(small, tiny), (tiny, tiny)]
-    heading_fonts = (scaled_font(size, 23), body) if big else (body, small)
+    gap = tpx(line_gap("map.info_line"), text_k(*size))   # extra pixels between the rows: layout_sizes.GAPS
+    section = tpx(line_gap("map.info_section"), text_k(*size))   # extra space between the groups of rows
+    main_font, minor_font = element_font("map.info_main"), element_font("map.info_minor")
+    fonts = {"heading": element_font("map.info_heading"), "main": main_font, "minor": minor_font}
     heading = f"SELECTED: {dest['name']}"
 
     def build(long):
@@ -548,16 +540,18 @@ def draw_map_info(surface, game, g):
         starts.add(len(rows))
         direction = "WEST" if trip["delta"] > 0 else ("EAST (backwards)" if trip["delta"] < 0 else "DETOUR")
         distance_row = None
+        # "about N day(s)" when weather is expected to slow the trip (N counts the expected delays), else the plain count
+        days_text = f"about {expected_days} day(s)" if expected_days > trip["days"] else f"{trip['days']} day(s)"
         if long:
             must_fit.extend((len(rows), len(rows) + 2))   # the Distance line may wrap, the other two may not
             distance_row = len(rows) + 1
             rows.append(((f"Fuel required: {trip['fuel']}",), YELLOW, "main"))
             rows.append(((f"Distance: {trip['km']} km {direction}",), YELLOW, "main"))
-            rows.append(((f"Travel time: {trip['days']} day(s)",), YELLOW, "main"))
+            rows.append(((f"Travel time: {days_text}",), YELLOW, "main"))
         else:
-            rows.append(((f"Fuel required: {trip['fuel']}  |  {trip['km']} km {direction}  |  {trip['days']} day(s)",
-                          f"Fuel {trip['fuel']} | {trip['km']} km {direction} | {trip['days']} day(s)",
-                          f"{trip['km']} km {direction}, {trip['days']} day(s)"), YELLOW, "main"))
+            rows.append(((f"Fuel required: {trip['fuel']}  |  {trip['km']} km {direction}  |  {days_text}",
+                          f"Fuel {trip['fuel']} | {trip['km']} km {direction} | {days_text}",
+                          f"{trip['km']} km {direction}, {days_text}"), YELLOW, "main"))
         reachable = game.selected == game.position or game.can_travel_to(game.selected)
         if reachable and game.fuel < trip["fuel"]:   # the same test that disables TRAVEL
             banners[len(rows)] = RED
@@ -630,18 +624,6 @@ def draw_map_info(surface, game, g):
                 rows.append(((f"Damaging weather on about {severe}% of days.",
                               f"Damaging weather: ~{severe}% of days.", f"Damaging: ~{severe}%"), tone, "minor"))
         return rows, starts, wraps, banners, suffixes, must_fit
-
-    # Size the fonts for the worst case a stop can show (fuel line + NOT ENOUGH FUEL + a two-line supply warning, and up to two
-    # minor rows), not for this stop's rows, so the text size is the same for every stop. Rows that still do not fit
-    # are dropped by the drawing loop below.
-    worst_case = ("heading", "main", "main", "main", "main", "minor", "minor")
-    has_ability = getattr(game, "has_ability", None)
-    if callable(has_ability) and has_ability("weather_report"):
-        worst_case += ("minor",)   # the Weather Report's row
-    for main_font, minor_font in sets:
-        fonts = {"heading": pick_font(heading_fonts, [heading], lw), "main": main_font, "minor": minor_font}
-        if sum(fonts[key].get_linesize() + gap for key in worst_case) + 3 * section <= lh:
-            break
 
     sites = dest.get("sites", [])
     if dest["kind"] == "coast":

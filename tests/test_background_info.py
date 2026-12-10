@@ -1,5 +1,5 @@
 """Tests for YOUR BACKGROUND (version 2.39): the HUD's background icon button, the read-only background screen and the
-rules for opening / closing it. Headless: no window is opened. Run: python test_background_info.py"""
+rules for opening / closing it. Headless: no window is opened. Run: python -m tests.test_background_info (from the game folder)"""
 import unittest
 
 from game.navigation import NavigationMixin

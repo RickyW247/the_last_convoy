@@ -10,7 +10,8 @@ Each achievement is a dict:
   condition    {"kind": ..., ...}, one of CONDITION_KINDS (how achievements.AchievementTracker decides):
                  wins                {"count": n}: the player has won n runs in total
                  vehicle_types_seen  {"count": n}: n different vehicle types have been in a convoy (all runs together)
-                 run_stat            {"stat": Game attribute, "count": n}: that number reached n in the current run
+                 run_stat            {"stat": Game attribute, "count": n}: that number reached n in the current run. "count" may be
+                                     the string "all": the target is then Game.stops_total() (AchievementTracker.target_for)
                  event               {"events": (event ids,), optional "vehicle": type that must be owned}: one of
                                      those events was resolved
                  arrive_with_vehicle {"vehicle": type}: the convoy arrived at a stop while owning that vehicle
@@ -19,12 +20,14 @@ Each achievement is a dict:
                  win_within_days     {"days": n}: the run was won with Game.day at n or less (a speed run)
                  win_with_stat       {"stat": Game attribute, "count": n}: the run was won with that number at n or more
                  win_without_stat    {"stat": Game attribute, "max": n}: the run was won with that number at n or less
-                 win_on_difficulty   {"difficulty": name}: the run was won on that difficulty (config.DIFFICULTIES)
-                 win_with_convoy     {"vehicles": (types,), "upgrade": id}: the run was won with every one of those vehicle
-                                     types in the convoy, and every vehicle in the convoy has that upgrade installed
+                 win_on_difficulty   {"difficulty": name or tuple of names}: the run was won on that difficulty, or on any of them
+                                     (config.DIFFICULTIES; Hard Road accepts Hard and Extra Hard)
+                 win_with_convoy     {"vehicles": (types,), "upgrade": id, optional "exempt": (types,)}: the run was won with
+                                     every one of those vehicle types in the convoy, and every vehicle in the convoy has that
+                                     upgrade installed or is of an "exempt" type (one that cannot or need not take it)
                  lifetime_counter    {"counter": key in AchievementTracker.counters, "count": n}: that lifetime counter
                                      (kept in achievements.json, adds up over all runs) reached n. Counters: "wins",
-                                     "vehicles_recovered" (RECOVER VEHICLE uses, see AchievementTracker.on_vehicle_recovered)
+                                     "vehicles_recovered" (RECOVER VEHICLE uses only, not found or gifted vehicles; see AchievementTracker.on_vehicle_recovered)
                  screens_visited     {"screens": (Game.screen values,)}: every one of those screens has been shown at least once
                                      (all runs together; AchievementTracker.screens_seen, kept in achievements.json)
                  mission_complete    {"mission": mission id (mission_data.py)}: that mission was completed (MissionManager calls
@@ -39,16 +42,19 @@ Each achievement is a dict:
   reward       the reward text the achievements screen shows. The reward itself is given by unlocks_vehicle / unlocks_events above
                (achievements.apply_reward has nothing to do).
 """
+from upgrade_data import ALREADY_ARMOURED
 from config import (COLLECTOR_VEHICLE_TYPES, RECOVERED_VEHICLES_TARGET, SPEED_RUN_DAYS, WINS_FOR_LONG_ROAD,
-                    DIFFICULTY_ORDER, SPECIAL_EVENTS_GROUP, SCREENS_TO_VISIT)
+                    DIFFICULTY_ORDER, SECRET_DIFFICULTY, SPECIAL_EVENTS_GROUP, SCREENS_TO_VISIT)
 
 CONDITION_KINDS = ("wins", "vehicle_types_seen", "run_stat", "event", "arrive_with_vehicle", "defeat",
                    "win_with_survivors", "win_with_stat", "win_without_stat", "lifetime_counter", "win_within_days",
                    "win_on_difficulty", "win_with_convoy", "screens_visited", "mission_complete")
 
-# Event ids and vehicle names must match event_data.EVENTS and vehicle_data.VEHICLE_SPECS. The six achievements that used
-# to be "placeholder" (Heavy Machinery, Broadcast from the End, Sweet Survival, One Last Laugh, Presidential Protection,
-# Armoured Convoy) are earned through the multi-stage missions (mission_data.py / mission_event_data.py).
+# Event ids, mission ids and vehicle names must match event_data.EVENTS, mission_data.MISSIONS and
+# vehicle_data.VEHICLE_SPECS. The six achievements that used to be "placeholder" (Heavy Machinery, Broadcast from the End,
+# Sweet Survival, One Last Laugh, Presidential Protection, Armoured Convoy; To the Moon comes from Rocket Man) are earned through the multi-stage missions
+# (mission_data.py / mission_event_data.py). Five of them are earned by COMPLETING their mission ("mission_complete"): a
+# mission fails when its vehicle is lost (or a roll goes wrong), and a failed mission earns nothing for the run.
 ACHIEVEMENTS = (
     {"id": "coast_to_coast", "name": "Coast to Coast", "secret": False,
      "description": "Complete the main campaign: reach the Pacific Coast.",
@@ -61,19 +67,19 @@ ACHIEVEMENTS = (
      "unlocks_vehicle": "Limousine",
      "reward": "Unlock the Limousine"},
     {"id": "heavy_machinery", "name": "Heavy Machinery", "secret": False,
-     "description": "Complete the Heavy Machinery event.",
-     "condition": {"kind": "event", "events": ("heavy_machinery",)},
+     "description": "Complete the Clear the Road mission: cut through the wall of wrecks without it going wrong.",
+     "condition": {"kind": "mission_complete", "mission": "clear_the_road"},
      "unlocks_vehicle": ("Excavator", "Bulldozer",  "Crane Truck", "Wrecking Ball Truck"),
      "reward": "Unlock the Excavator, Bulldozer, Crane Truck and Wrecking Ball Truck",
      "reward_short": "Unlock 4 construction vehicles"},
     {"id": "broadcast_from_the_end", "name": "Broadcast from the End", "secret": False,
-     "description": "Complete the television broadcasting event.",
-     "condition": {"kind": "event", "events": ("tv_broadcast",)},
+     "description": "Complete The Last Broadcast mission: keep the news van alive to City 4 and transmit.",
+     "condition": {"kind": "mission_complete", "mission": "last_broadcast"},
      "unlocks_vehicle": "TV Broadcasting Van",
      "reward": "Unlock the TV Broadcasting Van"},
     {"id": "sweet_survival", "name": "Sweet Survival", "secret": False,
-     "description": "Complete the Ice Cream Van event.",
-     "condition": {"kind": "event", "events": ("ice_cream_van",)},
+     "description": "Complete the A Little Sweetness mission: get at least 6 children onto the last ship.",
+     "condition": {"kind": "mission_complete", "mission": "sweet_tooth"},
      "unlocks_vehicle": "Ice Cream Van",
      "reward": "Unlock the Ice Cream Van"},
     {"id": "well_fed", "name": "Well Fed", "secret": False,
@@ -82,8 +88,8 @@ ACHIEVEMENTS = (
      "unlocks_vehicle": "Food Truck",
      "reward": "Unlock the Food Truck"},
     {"id": "one_last_laugh", "name": "One Last Laugh", "secret": True,
-     "description": "Discover the travelling circus event.",
-     "condition": {"kind": "event", "events": ("travelling_circus",)},
+     "description": "Complete the Strange Music mission: bring the travelling circus's clown car to the last ship.",
+     "condition": {"kind": "mission_complete", "mission": "strange_music"},
      "unlocks_vehicle": "Clown Car",
      "reward": "Unlock the Clown Car"},
     {"id": "presidential_protection", "name": "Presidential Protection", "secret": True,
@@ -91,22 +97,27 @@ ACHIEVEMENTS = (
      "condition": {"kind": "mission_complete", "mission": "the_package"},
      "unlocks_vehicle": "Presidential Limo",
      "reward": "Unlock the Presidential Limo"},
+    {"id": "to_the_moon", "name": "To the Moon", "secret": True,
+     "description": "Complete the Rocket Man mission: get Elon Musk to the launch pad and lift off with him aboard.",
+     "condition": {"kind": "mission_complete", "mission": "rocket_man"},
+     "unlocks_vehicle": "Moon Rover",
+     "reward": "Unlock the Moon Rover"},
     {"id": "armoured_convoy", "name": "Armoured Convoy", "secret": False,
      "description": "Reach the end of the road with the Humvee, Military Cargo Truck, Armored Personnel Carrier and "
-                    "Tank in your convoy, every vehicle fitted with Armour Plating.",
+                    "Tank in your convoy, every vehicle fitted with Armour Plating or armoured already.",
      "condition": {"kind": "win_with_convoy",
                    "vehicles": ("Military Humvee", "Military Cargo Truck", "Armored Personnel Carrier", "Tank"),
-                   "upgrade": "armor_plating"},
+                   "upgrade": "armor_plating", "exempt": ALREADY_ARMOURED},   # armoured vehicles cannot take plating
      "unlocks_vehicle": "Prototype Military Vehicle",
      "reward": "Unlock the Prototype Military Vehicle"},
     {"id": "hard_road", "name": "Hard Road", "secret": False,
-     "description": f"Reach the end of the road on {DIFFICULTY_ORDER[-1]} difficulty.",
-     "condition": {"kind": "win_on_difficulty", "difficulty": DIFFICULTY_ORDER[-1]},
+     "description": f"Reach the end of the road on {DIFFICULTY_ORDER[-1]} difficulty or harder.",
+     "condition": {"kind": "win_on_difficulty", "difficulty": (DIFFICULTY_ORDER[-1], SECRET_DIFFICULTY)},
      "unlocks_vehicle": "Road Maintenance Truck",
      "reward": "Unlock the Road Maintenance Truck"},
     {"id": "nothing_left_behind", "name": "Nothing Left Behind", "secret": False,
-     "description": f"Recover {RECOVERED_VEHICLES_TARGET} vehicles in one run.",
-     "condition": {"kind": "run_stat", "stat": "vehicles_recovered", "count": RECOVERED_VEHICLES_TARGET},
+     "description": f"Add {RECOVERED_VEHICLES_TARGET} vehicles to your convoy in one run.",
+     "condition": {"kind": "run_stat", "stat": "vehicles_added", "count": RECOVERED_VEHICLES_TARGET},
      "unlocks_vehicle": "Car Carrier Truck",
      "reward": "Unlock the Car Carrier Truck"},
     {"id": "salvage_legend", "name": "Salvage Legend", "secret": False,
@@ -121,7 +132,7 @@ ACHIEVEMENTS = (
      "reward": "Unlock the Tank"},
     {"id": "grand_tour", "name": "Grand Tour", "secret": False,
      "description": "Visit every stop on the map in a single run.",
-     "condition": {"kind": "run_stat", "stat": "stops_visited_count", "count": 10},   # 11 stops in every layout, minus the start
+     "condition": {"kind": "run_stat", "stat": "stops_visited_count", "count": "all"},   # every stop but the start: Game.stops_total()
      "unlocks_vehicle": "Tourist Bus",
      "reward": "Unlock the Tourist Bus"},
     {"id": "last_rites", "name": "Last Rites", "secret": False,
@@ -151,8 +162,8 @@ ACHIEVEMENTS = (
      "unlocks_vehicle": "Formula 1 Car",
      "reward": "Unlock the Formula 1 Car"},
     {"id": "old_school", "name": "Old School", "secret": False,
-     "description": "Reach the end of the road without recovering any vehicle.",
-     "condition": {"kind": "win_without_stat", "stat": "vehicles_recovered", "max": 0},
+     "description": "Reach the end of the road without adding any vehicle to your convoy.",
+     "condition": {"kind": "win_without_stat", "stat": "vehicles_added", "max": 0},
      "unlocks_vehicle": "Vintage Police Car",
      "reward": "Unlock the Vintage Police Car"},
     {"id": "rescue_brigade", "name": "Rescue Brigade", "secret": False,

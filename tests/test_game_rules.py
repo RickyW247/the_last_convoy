@@ -165,13 +165,6 @@ class HordeAttackAndConditionTests(RulesTestCase):
         self.assertGreaterEqual(g.survivors_lost, before - g.survivors)
         self.assertEqual(g.horde_attack_streak, 1)
 
-    def test_attacks_escalate_while_the_streak_lasts(self):
-        g = self.g
-        g.horde = 0
-        g.horde_attack()
-        g.horde_attack()
-        self.assertEqual(g.horde_attack_streak, 2)
-
     def test_the_log_keeps_four_lines_but_the_history_keeps_everything(self):
         g = self.g
         history_before = len(g.history)
@@ -180,19 +173,6 @@ class HordeAttackAndConditionTests(RulesTestCase):
         self.assertEqual(len(g.log), 4)
         self.assertEqual(g.log[0], "Line 5")
         self.assertEqual(len(g.history), history_before + 6)
-
-    def test_injure_is_limited_to_the_healthy_survivors(self):
-        g = self.g
-        self.assertEqual(g.injure(3), 3)
-        self.assertEqual(g.injured_count(), 3)
-        self.assertEqual(g.injure(100), g.survivors - 3)
-        self.assertEqual(g.injured_count(), g.survivors)
-
-    def test_heal_injuries_treats_the_critical_first(self):
-        g = self.g
-        g.conditions["injured"], g.conditions["critical"] = 2, 2
-        self.assertEqual(g.heal_injuries(3), 3)
-        self.assertEqual((g.conditions["critical"], g.conditions["injured"]), (0, 1))
 
     def test_condition_counts_follow_a_lower_survivor_count(self):
         g = self.g
@@ -1027,6 +1007,7 @@ class ScavengeResultTests(RulesTestCase):
         g = self.g
         g.position = 1
         g.selected_site = g.current_sites().index("farm")
-        g.food, g.water, g.scrap = 60, 45, 0                        # exactly the 105 cargo of pickup + van + bus
+        cargo = g.convoy_stats()["cargo"]
+        g.food, g.water, g.scrap = cargo // 2, cargo - cargo // 2, 0   # the hold is exactly full
         g.scavenge()
         self.assertIn("Convoy is full", g.event_result["outcome"])

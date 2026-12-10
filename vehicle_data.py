@@ -1,6 +1,7 @@
 """Vehicle configuration for THE LAST CONVOY.
 
-This module contains data only (plus one tiny lookup) and deliberately does not import main.py or pygame.
+This module contains data only (plus a few small lookups: vehicle_ability_keys, defense_bonus, ability_info /
+ability_infos, short_vehicle_name and random_find_types) and deliberately does not import main.py or pygame.
 """
 from config import (CONSTRUCTION_ABILITY_EFFECTS, MEDICAL_RECOVER_RATE, INJURY_RECOVER_RATE,
                     RECOVERY_SUPPORT_RECOVERY_DISCOUNT, RECOVERY_SUPPORT_REPAIR_DISCOUNT, MILITARY_DEFENSE_BONUS,
@@ -39,6 +40,7 @@ RECOVERY_COSTS = {
     "Military Cargo Truck": 5,
     "Armored Personnel Carrier": 6,
     "Mobile Command Vehicle": 6,
+    "Moon Rover": 5,
     "Limousine": 5,
     "TV Broadcasting Van": 4,
     "Tank": 8,
@@ -60,9 +62,9 @@ RECOVERY_COSTS = {
 VEHICLE_SPECS = {
     "Pickup Truck": {"speed": 70, "health": 80, "passengers": 2, "cargo": 40, "defense": 5, "fuel_capacity": 10, "fuel_consumption": 8},
     "Passenger Van": {"speed": 65, "health": 90, "passengers": 8, "cargo": 35, "defense": 3, "fuel_capacity": 12, "fuel_consumption": 10},
-    "School Bus": {"speed": 45, "health": 130, "passengers": 30, "cargo": 30, "defense": 4, "fuel_capacity": 22, "fuel_consumption": 18},
-    "Semi-Truck": {"speed": 40, "health": 150, "passengers": 3, "cargo": 50, "defense": 6, "fuel_capacity": 28, "fuel_consumption": 22},
-    "Fuel Tanker": {"speed": 35, "health": 140, "passengers": 2, "cargo": 30, "defense": 5, "fuel_capacity": 60, "fuel_consumption": 24},
+    "School Bus": {"speed": 45, "health": 130, "passengers": 30, "cargo": 50, "defense": 4, "fuel_capacity": 22, "fuel_consumption": 18},
+    "Semi-Truck": {"speed": 45, "health": 150, "passengers": 3, "cargo": 50, "defense": 6, "fuel_capacity": 28, "fuel_consumption": 22},
+    "Fuel Tanker": {"speed": 40, "health": 140, "passengers": 2, "cargo": 30, "defense": 5, "fuel_capacity": 60, "fuel_consumption": 24},
     "Ambulance": {"speed": 60, "health": 85, "passengers": 4, "cargo": 30, "defense": 3, "fuel_capacity": 14, "fuel_consumption": 11},
     "Military Humvee": {"speed": 75, "health": 100, "passengers": 5, "cargo": 20, "defense": 15, "fuel_capacity": 15, "fuel_consumption": 12},
     "Tow/Recovery Truck": {"speed": 50, "health": 120, "passengers": 3, "cargo": 50, "defense": 7, "fuel_capacity": 20, "fuel_consumption": 16},
@@ -70,46 +72,46 @@ VEHICLE_SPECS = {
     "Sedan": {"speed": 75, "health": 70, "passengers": 4, "cargo": 15, "defense": 2, "fuel_capacity": 9, "fuel_consumption": 6},
     "Civilian SUV": {"speed": 68, "health": 80, "passengers": 6, "cargo": 25, "defense": 2, "fuel_capacity": 11, "fuel_consumption": 8},
     "Utility SUV": {"speed": 68, "health": 95, "passengers": 5, "cargo": 30, "defense": 5, "fuel_capacity": 13, "fuel_consumption": 10},
-    "Postal Van": {"speed": 62, "health": 85, "passengers": 2, "cargo": 40, "defense": 3, "fuel_capacity": 12, "fuel_consumption": 9},
-    "Box Truck": {"speed": 48, "health": 110, "passengers": 2, "cargo": 46, "defense": 4, "fuel_capacity": 20, "fuel_consumption": 15},
-    "City Bus": {"speed": 50, "health": 120, "passengers": 22, "cargo": 20, "defense": 3, "fuel_capacity": 20, "fuel_consumption": 15},
+    "Postal Van": {"speed": 62, "health": 85, "passengers": 2, "cargo": 50, "defense": 3, "fuel_capacity": 12, "fuel_consumption": 9},
+    "Box Truck": {"speed": 48, "health": 110, "passengers": 2, "cargo": 70, "defense": 4, "fuel_capacity": 20, "fuel_consumption": 15},
+    "City Bus": {"speed": 50, "health": 120, "passengers": 22, "cargo": 30, "defense": 3, "fuel_capacity": 20, "fuel_consumption": 15},
     "Motorhome": {"speed": 50, "health": 105, "passengers": 10, "cargo": 25, "defense": 3, "fuel_capacity": 22, "fuel_consumption": 17},
-    "Fire Engine": {"speed": 38, "health": 160, "passengers": 4, "cargo": 25, "defense": 8, "fuel_capacity": 26, "fuel_consumption": 22},
+    "Fire Engine": {"speed": 50, "health": 160, "passengers": 4, "cargo": 35, "defense": 8, "fuel_capacity": 26, "fuel_consumption": 22},
     # Added from design doc sections 5 and 20. Untested baseline values, to be tuned during playtesting.
     # Civilian and passenger vehicles (design doc 5.2)
     "Hatchback": {"speed": 72, "health": 65, "passengers": 3, "cargo": 12, "defense": 2, "fuel_capacity": 8, "fuel_consumption": 5},
     "Taxi": {"speed": 76, "health": 72, "passengers": 4, "cargo": 10, "defense": 2, "fuel_capacity": 9, "fuel_consumption": 7},
     "Station Wagon": {"speed": 72, "health": 75, "passengers": 5, "cargo": 28, "defense": 2, "fuel_capacity": 10, "fuel_consumption": 7},
     "Minivan": {"speed": 66, "health": 80, "passengers": 7, "cargo": 22, "defense": 2, "fuel_capacity": 11, "fuel_consumption": 8},
-    "Coach Bus": {"speed": 55, "health": 125, "passengers": 28, "cargo": 30, "defense": 3, "fuel_capacity": 28, "fuel_consumption": 22},
+    "Coach Bus": {"speed": 55, "health": 125, "passengers": 28, "cargo": 50, "defense": 3, "fuel_capacity": 28, "fuel_consumption": 22},
     "Sports Car": {"speed": 95, "health": 55, "passengers": 2, "cargo": 6, "defense": 1, "fuel_capacity": 9, "fuel_consumption": 9},
     # Motorcycles and lightweight vehicles (5.3)
     "Motorcycle": {"speed": 90, "health": 35, "passengers": 1, "cargo": 4, "defense": 1, "fuel_capacity": 4, "fuel_consumption": 2},
     "Dirt Bike": {"speed": 80, "health": 30, "passengers": 1, "cargo": 3, "defense": 1, "fuel_capacity": 3, "fuel_consumption": 2},
     "Scooter": {"speed": 45, "health": 25, "passengers": 1, "cargo": 3, "defense": 0, "fuel_capacity": 2, "fuel_consumption": 1},
     # Cargo and commercial vehicles (5.4)
-    "Delivery Van": {"speed": 64, "health": 90, "passengers": 2, "cargo": 43, "defense": 3, "fuel_capacity": 14, "fuel_consumption": 10},
-    "Moving Truck": {"speed": 46, "health": 115, "passengers": 3, "cargo": 48, "defense": 4, "fuel_capacity": 22, "fuel_consumption": 17},
+    "Delivery Van": {"speed": 64, "health": 90, "passengers": 2, "cargo": 65, "defense": 3, "fuel_capacity": 14, "fuel_consumption": 10},
+    "Moving Truck": {"speed": 46, "health": 115, "passengers": 3, "cargo": 75, "defense": 4, "fuel_capacity": 22, "fuel_consumption": 17},
     "Utility Service Truck": {"speed": 55, "health": 110, "passengers": 3, "cargo": 30, "defense": 5, "fuel_capacity": 18, "fuel_consumption": 13},
-    "Flatbed Truck": {"speed": 52, "health": 110, "passengers": 2, "cargo": 44, "defense": 4, "fuel_capacity": 20, "fuel_consumption": 15},
-    "Refrigerated Truck": {"speed": 45, "health": 115, "passengers": 2, "cargo": 40, "defense": 4, "fuel_capacity": 22, "fuel_consumption": 18},
-    "Dump Truck": {"speed": 40, "health": 140, "passengers": 2, "cargo": 45, "defense": 6, "fuel_capacity": 24, "fuel_consumption": 20},
-    "Landscaping Truck": {"speed": 58, "health": 95, "passengers": 3, "cargo": 28, "defense": 3, "fuel_capacity": 14, "fuel_consumption": 11},
-    "Garbage Truck": {"speed": 42, "health": 135, "passengers": 3, "cargo": 38, "defense": 5, "fuel_capacity": 22, "fuel_consumption": 18},
-    "Car Carrier Truck": {"speed": 42, "health": 130, "passengers": 2, "cargo": 35, "defense": 5, "fuel_capacity": 25, "fuel_consumption": 20},
+    "Flatbed Truck": {"speed": 52, "health": 110, "passengers": 2, "cargo": 65, "defense": 4, "fuel_capacity": 20, "fuel_consumption": 15},
+    "Refrigerated Truck": {"speed": 45, "health": 115, "passengers": 2, "cargo": 60, "defense": 4, "fuel_capacity": 22, "fuel_consumption": 18},
+    "Dump Truck": {"speed": 40, "health": 140, "passengers": 2, "cargo": 65, "defense": 6, "fuel_capacity": 24, "fuel_consumption": 20},
+    "Landscaping Truck": {"speed": 58, "health": 95, "passengers": 3, "cargo": 35, "defense": 3, "fuel_capacity": 14, "fuel_consumption": 11},
+    "Garbage Truck": {"speed": 42, "health": 135, "passengers": 3, "cargo": 50, "defense": 5, "fuel_capacity": 22, "fuel_consumption": 18},
+    "Car Carrier Truck": {"speed": 42, "health": 130, "passengers": 2, "cargo": 45, "defense": 5, "fuel_capacity": 25, "fuel_consumption": 20},
     # Emergency-service vehicles (5.5)
     "Police SUV": {"speed": 76, "health": 95, "passengers": 3, "cargo": 20, "defense": 8, "fuel_capacity": 13, "fuel_consumption": 10},
     "Police Sedan": {"speed": 78, "health": 75, "passengers": 3, "cargo": 12, "defense": 5, "fuel_capacity": 10, "fuel_consumption": 8},
-    "Prison Transport Bus": {"speed": 48, "health": 125, "passengers": 20, "cargo": 30, "defense": 7, "fuel_capacity": 20, "fuel_consumption": 15},
+    "Prison Transport Bus": {"speed": 48, "health": 125, "passengers": 20, "cargo": 40, "defense": 7, "fuel_capacity": 20, "fuel_consumption": 15},
     "Road Maintenance Truck": {"speed": 52, "health": 115, "passengers": 2, "cargo": 28, "defense": 5, "fuel_capacity": 18, "fuel_consumption": 14},
     # Military vehicles (5.6)
-    "Military Cargo Truck": {"speed": 45, "health": 140, "passengers": 6, "cargo": 60, "defense": 10, "fuel_capacity": 24, "fuel_consumption": 20},
+    "Military Cargo Truck": {"speed": 45, "health": 140, "passengers": 6, "cargo": 80, "defense": 10, "fuel_capacity": 24, "fuel_consumption": 20},
     "Armored Personnel Carrier": {"speed": 50, "health": 180, "passengers": 10, "cargo": 12, "defense": 20, "fuel_capacity": 28, "fuel_consumption": 24},
     "Mobile Command Vehicle": {"speed": 48, "health": 130, "passengers": 6, "cargo": 18, "defense": 8, "fuel_capacity": 24, "fuel_consumption": 22},
     # Bonus vehicles (design doc 20.2.1); see BONUS_VEHICLES
     "Hearse": {"speed": 62, "health": 75, "passengers": 3, "cargo": 15, "defense": 2, "fuel_capacity": 12, "fuel_consumption": 10},
     "Limousine": {"speed": 60, "health": 75, "passengers": 9, "cargo": 15, "defense": 2, "fuel_capacity": 14, "fuel_consumption": 13},
-    "Presidential Limo": {"speed": 58, "health": 170, "passengers": 6, "cargo": 12, "defense": 16, "fuel_capacity": 20, "fuel_consumption": 19},
+    "Presidential Limo": {"speed": 55, "health": 170, "passengers": 6, "cargo": 12, "defense": 16, "fuel_capacity": 20, "fuel_consumption": 19},
     "Ice Cream Van": {"speed": 52, "health": 65, "passengers": 2, "cargo": 22, "defense": 1, "fuel_capacity": 12, "fuel_consumption": 9},
     "TV Broadcasting Van": {"speed": 55, "health": 90, "passengers": 4, "cargo": 20, "defense": 3, "fuel_capacity": 16, "fuel_consumption": 14},
     "Clown Car": {"speed": 30, "health": 30, "passengers": 14, "cargo": 4, "defense": 0, "fuel_capacity": 8, "fuel_consumption": 6},
@@ -120,12 +122,14 @@ VEHICLE_SPECS = {
     "Wrecking Ball Truck": {"speed": 18, "health": 150, "passengers": 2, "cargo": 5, "defense": 4, "fuel_capacity": 22, "fuel_consumption": 24},
     # Additional potential bonus vehicles (20.2.2)
     "Monster Truck": {"speed": 55, "health": 130, "passengers": 2, "cargo": 10, "defense": 5, "fuel_capacity": 18, "fuel_consumption": 18},
-    "Armored Cash Truck": {"speed": 55, "health": 140, "passengers": 3, "cargo": 10, "defense": 14, "fuel_capacity": 14, "fuel_consumption": 12},
+    "Armored Cash Truck": {"speed": 55, "health": 140, "passengers": 3, "cargo": 20, "defense": 14, "fuel_capacity": 14, "fuel_consumption": 12},
     "Vintage Police Car": {"speed": 70, "health": 65, "passengers": 3, "cargo": 8, "defense": 3, "fuel_capacity": 10, "fuel_consumption": 9},
-    "Tourist Bus": {"speed": 52, "health": 115, "passengers": 32, "cargo": 15, "defense": 3, "fuel_capacity": 28, "fuel_consumption": 24},
+    "Tourist Bus": {"speed": 52, "health": 115, "passengers": 32, "cargo": 30, "defense": 3, "fuel_capacity": 28, "fuel_consumption": 24},
     "Mobile Laboratory": {"speed": 50, "health": 110, "passengers": 4, "cargo": 20, "defense": 4, "fuel_capacity": 18, "fuel_consumption": 15},
     "Food Truck": {"speed": 50, "health": 100, "passengers": 3, "cargo": 30, "defense": 3, "fuel_capacity": 16, "fuel_consumption": 13},
     "Prototype Military Vehicle": {"speed": 80, "health": 120, "passengers": 4, "cargo": 12, "defense": 18, "fuel_capacity": 22, "fuel_consumption": 26},
+    # Rugged solar-assisted explorer: tough and very frugal with fuel, but slow with modest cargo. Untested baseline values.
+    "Moon Rover": {"speed": 48, "health": 130, "passengers": 4, "cargo": 40, "defense": 6, "fuel_capacity": 18, "fuel_consumption": 8},
     # Speed-run reward (achievement "Chequered Flag"): the fastest vehicle in the game, and the most fragile.
     "Formula 1 Car": {"speed": 120, "health": 40, "passengers": 1, "cargo": 2, "defense": 0, "fuel_capacity": 6, "fuel_consumption": 14},
 }
@@ -497,6 +501,7 @@ VEHICLE_ROLES = {
     "Mobile Laboratory": "Specialist research vehicle with modest cargo.",
     "Food Truck": "Mobile kitchen with decent cargo space.",
     "Prototype Military Vehicle": "Fast and well protected, but extremely thirsty.",
+    "Moon Rover": "Solar-assisted explorer; tough and thrifty with fuel, but slow.",
     "Formula 1 Car": "Fastest vehicle there is; one seat, no protection, thirsty.",
 }
 
@@ -563,6 +568,7 @@ VEHICLE_LOOKS = {
     "Mobile Laboratory": {"label": "MOBILE LAB"},
     "Food Truck": {"label": "FOOD TRUCK"},
     "Prototype Military Vehicle": {"label": "PROTOTYPE"},
+    "Moon Rover": {"label": "MOON ROVER"},
     "Formula 1 Car": {"label": "FORMULA 1"},
 }
 
@@ -641,6 +647,7 @@ VEHICLE_SCENE_SIZE = {
     # ~700 px, divided by the new PNG's own width, assumed ~680 px for the lab and ~740 px for the police car).
     "Mobile Laboratory": 1.13,
     "Vintage Police Car": 0.95,
+    "Moon Rover": 1.5,
     # Formula 1 Car: its PNG is very wide (about 1150 px, 1.6x a usual one), so 0.6 gives it about a pickup's length.
     "Formula 1 Car": 0.7,
 }
@@ -677,6 +684,7 @@ BONUS_VEHICLES = frozenset({
     "Mobile Command Vehicle",
     "Utility Service Truck",
     "Road Maintenance Truck",
+    "Moon Rover",
 })
 STANDARD_VEHICLES = tuple(name for name in VEHICLE_SPECS if name not in BONUS_VEHICLES)
 
@@ -690,12 +698,18 @@ MILITARY_VEHICLES = frozenset({
     "Tank",
     "Prototype Military Vehicle",
 })
+def random_find_types(owned):
+    """Vehicle types an event or the Clown Car may hand out at random: standard roster (bonus vehicles stay behind their
+    achievements), nothing military (those only at the Military Base), and not in `owned` (a collection of type names)."""
+    return [name for name in STANDARD_VEHICLES if name not in owned and name not in MILITARY_VEHICLES]
+
+
 _unknown_military = sorted(MILITARY_VEHICLES - set(VEHICLE_SPECS))
 if _unknown_military:   # fail loudly at import on a renamed or mistyped vehicle
     raise ValueError(f"MILITARY_VEHICLES names vehicles that are not in VEHICLE_SPECS: {_unknown_military}")
 
 # Vehicles that have no PNG yet: vehicle type -> an existing vehicle type whose sprite is drawn instead (and whose wheel
-# dust points are used, see ui/wheels.py). Every vehicle has its own PNG now, so this is empty. When a new vehicle is added
+# dust points are used, see ui/wheels_ui.py). Every vehicle has its own PNG now, so this is empty. When a new vehicle is added
 # without a PNG, put it here; when it gets its own PNG, add it to _SPRITE_FILES in vehicle_rendering.py (that entry wins)
-# and add its own measured VEHICLE_DUST_POINTS entry in ui/wheels.py, then delete its line here.
+# and add its own measured VEHICLE_DUST_POINTS entry in ui/wheels_ui.py, then delete its line here.
 SPRITE_PLACEHOLDERS = {}

@@ -36,7 +36,7 @@ def draw_paragraph(surface, string, x, y, width, color=WHITE, font=SMALL, limit=
     """Draw wrapped text (just measure it when surface is None); returns the y below it.
 
     With `limit`, lines that would end below that y are not drawn (the returned y is still the full height).
-    `line_gap` adds that many pixels between the lines (the screens pass tpx(config.<SCREEN>_LINE_GAP, k)).
+    `line_gap` adds that many pixels between the lines (the screens pass tpx(layout_sizes.line_gap("<element>"), k)).
     """
     for line in wrap_pixels(string, font, width):
         if surface is not None and (limit is None or y + font.get_linesize() <= limit):

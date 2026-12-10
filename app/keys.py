@@ -3,18 +3,26 @@
 How it works
   * Tab / Shift+Tab move a keyboard focus (a yellow outline) through the enabled buttons of the screen; the arrow
     keys do too wherever they have no other job; ENTER or SPACE presses the focused button.
-  * Arrows with another job (on the settings screen Up / Down go to the button above / below): Up / Down turn the instructions pages, pick a vehicle on the vehicles screen (Left / Right flip its table pages) or an upgrade on the upgrade screen; Left / Right
+  * Arrows with another job (on the settings screen Up / Down go to the button above / below): Up / Down turn the instructions pages, pick a vehicle on the vehicles screen (Left / Right move the button focus; PgUp / PgDn flip its table pages) or an upgrade on the upgrade screen; Left / Right
     cycle the map destination through every stop in left-to-right order (wrapping) or flip survivors / missions pages (on the instructions they move the focus).
-    On the convoy screen Up / Down move through layers (HUD buttons MENU / BACKGROUND, the scroll arrows "<" ">" of a long
-    convoy, the HISTORY bar, the action buttons; by position inside the actions, wrapping at the ends); Left / Right walk the
+    On the convoy screen Up / Down move through layers (HUD buttons MENU / BACKGROUND,
+    the VEHICLE SELECT layer, the HISTORY bar, the action buttons; by position inside the actions, wrapping at the
+    ends); Left / Right walk the
     actions in reading order, then HISTORY, then the HUD buttons in reading order (BACKGROUND then MENU when the icon is left of MENU,
-    MENU then BACKGROUND when it is under MENU), then "<" and ">", and wrap back to the first action.
+    MENU then BACKGROUND when it is under MENU), and wrap back to the first action. The convoy scroll arrows "<" ">" are
+    mouse-only: the keyboard focus (Tab, arrows) skips them.
   * PageUp / PageDown scroll the instructions (Home / End: top / bottom), turn the credits pages (Home / End: first /
     last page) and the vehicle table's pages (Home / End: first / last). The mouse wheel does the same.
   * History screen: Up / Down scroll, Left / Right move the focus over NEWER, OLDER, BACK and MENU (ENTER presses),
     PgUp / PgDn / Home / End scroll. After a run has ended the ending popup's HISTORY button (or H) opens it; BACK / H / ESC
     return to the popup.
   * Survivors / missions: Up / Down move the focus by screen position (Up from the top row reaches MENU), Left / Right turn pages.
+  * Convoy order (convoy screen, stopped): the VEHICLE SELECT layer sits between the HUD buttons (MENU / BACKGROUND) and the
+    HISTORY bar: Down from MENU / BACKGROUND (or Up from HISTORY) enters it. In it Left / Right move a highlight along the
+    vehicles; ENTER / SPACE select the highlighted vehicle (its arrows and info icon appear; again: deselect); while it is
+    selected Left / Right move that vehicle one place left / right instead; I opens its entry in the vehicles screen. Up / Down
+    leave the layer (de-selecting the vehicle) and put the button focus on the layer above / below. ESC steps back (selected,
+    highlighted, nothing, then the pause menu); Tab clears the highlight and moves the button focus as usual.
   * Letter keys on the convoy screen: S scavenge (opens the site popup), R repair, M map, V vehicles, P survivors,
     J missions. B opens / closes your background (the icon button in the HUD, beside MENU; read only; BACK / B / ESC return). H opens / closes the full event history (the RECENT EVENTS bar is its button) on every screen of a run;
     there PgUp / PgDn / Home / End and Up / Down scroll, Left / Right = NEWER / OLDER, ESC goes back.
@@ -35,7 +43,7 @@ How it works
     ENTER / SPACE work too; the focus starts on NO so a stray ENTER changes nothing.
   * Credits: Tab / arrows move through the links of the open page and BACK (it starts on BACK), ENTER opens the focused
     link; PageUp / PageDown turn the pages (the focus goes back to BACK, so a stray ENTER opens nothing), or press the
-    PREVIOUS / NEXT buttons (Tab / arrows reach them).
+    PREVIOUS / NEXT buttons (Tab / arrows reach them). Left / Right on PREVIOUS, NEXT or BACK walk that row.
 
 Shortcut keys (S, R, M, V, P, J, O, ESC, the popup's ESC and Up / Down, Left / Right on the map, Up / Down on the vehicles
 screen, the credits page keys)
@@ -51,7 +59,7 @@ from paging import turn_upgrade_page, upgrade_page
 from config import DIFFICULTY_ORDER, difficulty_names
 from credits_items import turn_credits_page
 from layout import LINE_H, instructions_layout, vehicles_layout
-from layout.upgrade import upgrade_layout
+from layout.upgrade_layout import upgrade_layout
 from map_data import NODES
 from ui import SCROLL_STEP, history_page_rows, scroll_instructions
 from ui.vehicles_screen import vehicle_table_order
@@ -84,6 +92,23 @@ def press_button(game, button):
     if on_map and game.screen == "map" and button.label == "TRAVEL":
         game.screen = "convoy"
     play_click(game)
+
+
+def open_vehicle_info(game, vehicle_type):
+    """The info icon / I key: the vehicles screen with this vehicle selected (the convoy screen's selection ends with the screen)."""
+    game.selected_vehicle_type = vehicle_type
+    game.abandon_confirm = None
+    game.screen = "vehicles"
+    play_click(game, "VEHICLES")
+
+
+def press_convoy_control(game, kind, vehicle_type):
+    """A click on the selected vehicle's control on the convoy scene: "left" / "right" move it one place in the line (free, not on
+    the road), "info" opens its entry in the vehicles screen."""
+    if kind == "info":
+        open_vehicle_info(game, vehicle_type)
+    elif game.move_vehicle(vehicle_type, -1 if kind == "left" else 1):
+        play_click(game, ROW_CLICK_LABEL)
 
 
 def _shortcut_click(game, buttons, label):
@@ -132,6 +157,7 @@ def _preferred_label(game, kind):
         return "BACK"   # SAVE / LOAD / DELETE change or replace things: never by a stray ENTER
 
 
+UNFOCUSABLE_LABELS = ("<", ">")   # the convoy scroll arrows: Left / Right already walk the vehicles, so the keyboard focus skips them
 PAGED_SCREENS = ("missions", "survivors", "vehicles", "achievements")   # the button list changes length from page to page
 PAGE_PARTNER = {"NEXT": "PREVIOUS", "PREVIOUS": "NEXT"}   # where the focus goes when the page turn it was on runs out
 
@@ -145,6 +171,9 @@ class KeyNav:
         self.index = 0
         self.label = None   # label of the focused button: on the paged screens the focus follows it, not the index
         self.memory = {}   # context -> label of the button last focused there, so coming back finds it again
+        self.resume = None   # label of the button the focus was on when a journey greyed it out: focus returns there on arrival
+        self.vehicle_focus = False   # True while the convoy screen's VEHICLE SELECT layer has the focus (no button outline then)
+        self.last_vehicle = None     # vehicle type the highlight was on when the layer was left: Up / Down back in return to it
 
     def _default(self, game, buttons, kind):
         if kind == "event":
@@ -158,7 +187,7 @@ class KeyNav:
         wanted = _preferred_label(game, kind)
         if wanted is None and kind is None and game.screen in ("convoy", "menu"):
             wanted = self.memory.get((game.screen, kind))   # the convoy screen and the pause menu remember
-        enabled = [i for i, b in enumerate(buttons) if b.enabled]
+        enabled = [i for i, b in enumerate(buttons) if b.enabled and b.label not in UNFOCUSABLE_LABELS]
         for i in enabled:
             if buttons[i].label == wanted:
                 return i
@@ -184,11 +213,33 @@ class KeyNav:
     def sync(self, game, buttons, kind):
         """Keep the focus valid for this frame's `buttons`. `kind` is the popup on top: None, "end", "event"..."""
         context = (game.screen, kind)
+        # The vehicle-select layer has the focus while a vehicle is highlighted on the convoy screen (Game.sync_convoy_focus drops
+        # the highlight when the screen changes or the convoy sets off).
+        self.vehicle_focus = game.screen == "convoy" and kind is None and game.convoy_cursor is not None
+        if self.resume is not None and kind is None and not game.on_road():
+            # The journey is over and the buttons are enabled again: put the focus back where it was before it was
+            # pushed onto MENU (only on the convoy screen, whose buttons the label belongs to).
+            if game.screen == "convoy":
+                for i, b in enumerate(buttons):
+                    if b.label == self.resume and b.enabled:
+                        self.index = i
+                        self.label = b.label
+                        self.context = context   # the focus is set: no default pick this frame
+                        break
+            self.resume = None
         self._follow_label(buttons, context)
         valid = 0 <= self.index < len(buttons) and buttons[self.index].enabled
+        if (not valid and context == self.context and self.resume is None and self.label
+                and self.label != "MENU" and game.on_road()):
+            self.resume = self.label   # a journey greyed the focused button out: remember it for the arrival
         if kind == "event" and context == self.context and self.index == -1:
             valid = True   # "nothing focused yet" is a legal state on the event popup
         if context != self.context or not valid:
+            if context != self.context and game.on_road() and kind is None:
+                # Arriving on a screen while the convoy is on the road (TRAVEL from the map): everything but MENU is
+                # greyed out, so the focus lands on MENU; remember the button it would have had for the arrival.
+                remembered = self.memory.get(context)
+                self.resume = remembered if remembered != "MENU" else None
             self.context = context
             self.index = self._default(game, buttons, kind)
 
@@ -198,6 +249,7 @@ class KeyNav:
             button.focused = (
                 i == self.index
                 and not self._focus_locked()   # keyboard focus off: no outline
+                and not self.vehicle_focus     # the vehicle-select layer has the focus: the highlighted vehicle shows it instead
                 and not (self.context and self.context[1] == "sites" and i < len(buttons) - 2)
                 and not (self.context and self.context[1] == "abandon" and not button.enabled)   # no outline on a greyed ABANDON
             )
@@ -212,7 +264,7 @@ class KeyNav:
         """Focus the next (+1) or previous (-1) enabled button, wrapping round (not when the setting is off)."""
         if self._focus_locked():
             return
-        enabled = [i for i, b in enumerate(buttons) if b.enabled]
+        enabled = [i for i, b in enumerate(buttons) if b.enabled and b.label not in UNFOCUSABLE_LABELS]
         if not enabled:
             return
         if self.index in enabled:
@@ -243,6 +295,12 @@ class KeyNav:
         result = self._handle_key(game, event, buttons, kind, size)
         if self._focus_locked() and self.context == context:
             self.index = index
+        if self.context == context and 0 <= self.index < len(buttons):
+            # Keep the remembered label in step with the focus the key just set. On the paged screens (vehicles,
+            # missions, survivors, achievements) sync() -> _follow_label() puts the focus back on the button with
+            # self.label; with a stale label (only refreshed by apply() at the end of the frame) it undid every
+            # Tab / Left / Right move to a button with a unique label, so MENU could never be reached.
+            self.label = buttons[self.index].label
         return result
 
     def _handle_key(self, game, event, buttons, kind, size):
@@ -258,6 +316,8 @@ class KeyNav:
         if key == pygame.K_ESCAPE:
             return self._escape(game)
         game.quit_armed = False   # any other key cancels the title screen's "press ESC again to quit"
+        if self._convoy_key(game, event, kind, buttons):
+            return True
         if key == pygame.K_TAB:
             self.move(buttons, -1 if event.mod & pygame.KMOD_SHIFT else 1)
         elif key in ENTER_KEYS:
@@ -290,6 +350,67 @@ class KeyNav:
         elif game.started and game.status == "playing":
             self._letter(game, key, buttons)
         return True
+
+    def _convoy_key(self, game, event, kind, buttons):
+        """The convoy scene's vehicle keys (convoy screen, stopped, no popup). While the VEHICLE SELECT layer has the focus (a
+        vehicle is highlighted): Left / Right move the highlight along the convoy (or, with a vehicle selected, move that vehicle
+        one place); Up / Down leave the layer for the one above / below (_leave_vehicle_layer). ENTER / SPACE on the highlighted
+        vehicle select it (again: deselect); I opens the vehicle's info. Tab clears the highlight (and the selection) and then
+        works as usual. Outside the layer the arrows are the normal button focus keys (_convoy_vertical enters the layer).
+        Returns True when the key was used."""
+        if kind is not None or game.screen != "convoy" or not game.started or game.status != "playing" or game.journey:
+            return False
+        key = event.key
+        if key == pygame.K_TAB:
+            if game.convoy_cursor is not None or game.convoy_selected is not None:
+                game.clear_convoy_focus()
+            return False
+        if key in ARROW_KEYS:
+            if game.convoy_cursor is None:
+                return False
+            if key in (pygame.K_UP, pygame.K_DOWN):
+                self._leave_vehicle_layer(game, buttons, key)
+                return True
+            step = -1 if key == pygame.K_LEFT else 1
+            if game.convoy_selected is not None:
+                if game.move_vehicle(game.convoy_selected, step):
+                    play_click(game, ROW_CLICK_LABEL)
+            else:
+                game.move_convoy_cursor(step)   # moving the highlight is silent, like moving the focus
+            return True
+        if key in ENTER_KEYS and game.convoy_cursor is not None:
+            game.select_convoy_vehicle(game.convoy_cursor, keyboard=True)
+            play_click(game, ROW_CLICK_LABEL)
+            return True
+        if key == pygame.K_i:
+            target = game.convoy_selected or game.convoy_cursor
+            if target is not None:
+                open_vehicle_info(game, target)
+                return True
+        return False
+
+    def _enter_vehicle_layer(self, game):
+        """Put the focus on the VEHICLE SELECT layer: highlight the vehicle it was last on (else the first one)."""
+        types = [vehicle.vehicle_type for vehicle in game.vehicles]
+        if not types or self._focus_locked():
+            return   # with "keyboard moves button focus" off the keyboard must not highlight / select vehicles either
+        game.convoy_cursor = self.last_vehicle if self.last_vehicle in types else types[0]
+        game.convoy_reveal = game.convoy_cursor
+        self.vehicle_focus = True
+
+    def _leave_vehicle_layer(self, game, buttons, key):
+        """Up / Down in the VEHICLE SELECT layer: the vehicle is de-selected and de-highlighted and the button focus goes to the
+        layer above (Up: MENU / BACKGROUND) or below (Down: HISTORY, else the actions), wrapping at the ends."""
+        self.last_vehicle = game.convoy_cursor
+        game.clear_convoy_focus()
+        self.vehicle_focus = False
+        layers, actions = self._convoy_layers(game, buttons)
+        here = next((n for n, layer in enumerate(layers) if layer is self.VEHICLE_LAYER), None)
+        if here is None or len(layers) == 1:
+            return
+        step = -1 if key == pygame.K_UP else 1
+        cx = buttons[self.index].rect.centerx if 0 <= self.index < len(buttons) else 0
+        self._land_on_layer(buttons, layers[(here + step) % len(layers)], actions, step, cx)
 
     def _page_key(self, game, key, size):
         """PageUp / PageDown / Home / End: scroll the instructions, or turn the credits pages (other screens ignore them)."""
@@ -464,15 +585,13 @@ class KeyNav:
             game.close_credits()
         elif screen == "menu":
             if game.menu_page == "saves":
-                game.menu_page, game.save_pending, game.save_message = "main", None, ""   # one level back: the menu's buttons
+                game.close_saves()   # one level back: the menu's buttons (the title screen after LOAD GAME)
             else:
                 game.close_menu()
         elif screen == "lore":
             game.screen = "title"
         elif screen == "background":
             game.show_lore()                # one level back: to the lore screen
-        elif screen == "history":
-            game.close_history()
         elif screen == "background_info":
             game.close_background_info()    # back to the screen it was opened from
         elif screen == "upgrade":
@@ -480,6 +599,9 @@ class KeyNav:
         elif screen in ("map", "vehicles", "missions", "survivors"):
             game.screen = "convoy"
         elif screen == "convoy":
+            if game.step_back_convoy_focus():   # a selected vehicle is deselected, then the highlight goes, before the menu opens
+                play_click(game, "BACK")
+                return True
             game.open_menu()
             play_click(game, "MENU")
             return True
@@ -496,7 +618,7 @@ class KeyNav:
         vertical = key in (pygame.K_UP, pygame.K_DOWN)
         screen = game.screen
 
-        if game.status != "playing" and screen not in ("history", "achievements"):
+        if game.status != "playing" and screen not in ("history", "achievements", "credits"):
             self.move(buttons, step)
 
         elif screen == "map":
@@ -515,26 +637,20 @@ class KeyNav:
                 self.move(buttons, step)
 
         elif screen == "vehicles" and vertical:
-            self._select_vehicle(game, step, size)
+            self._select_vehicle(game, step, size)   # Up / Down pick the table row (and turn to its page)
 
-        elif screen == "vehicles" and self._find(buttons, "NEXT") is not None:
-            wanted = "PREVIOUS" if step < 0 else "NEXT"   # a paged vehicle table: Left / Right flip pages, like the other lists
-            for button in buttons:
-                if button.label == wanted and button.enabled:
-                    press_button(game, button)
+        elif screen == "vehicles":
+            self.move(buttons, step)   # Left / Right move the button focus (PREVIOUS / NEXT are buttons too; PgUp / PgDn turn pages)
 
         elif screen == "upgrade" and vertical:
             self._select_upgrade(game, step)
 
-        elif screen == "upgrade" and self._find(buttons, "NEXT") is not None:
-            wanted = "PREVIOUS" if step < 0 else "NEXT"   # a paged upgrade table: Left / Right flip pages, like the vehicles table
-            for button in buttons:
-                if button.label == wanted and button.enabled:
-                    press_button(game, button)
+        elif screen == "upgrade":
+            self.move(buttons, step)   # Left / Right move the button focus (PREVIOUS / NEXT are buttons too; PgUp / PgDn turn pages)
 
         elif screen == "convoy":
             if vertical:
-                self._convoy_vertical(buttons, key)
+                self._convoy_vertical(game, buttons, key)
             else:
                 self._convoy_horizontal(buttons, step)
 
@@ -578,6 +694,9 @@ class KeyNav:
             else:
                 self.move(buttons, step)
 
+        elif screen == "credits" and not vertical:
+            self._credits_horizontal(buttons, step)
+
         else:
             self.move(buttons, step)
 
@@ -598,6 +717,18 @@ class KeyNav:
                 return True
         return False
 
+    def _credits_horizontal(self, buttons, step):
+        """Left / Right on the credits screen. PREVIOUS, NEXT and BACK sit side by side in one row, but in the button list
+        the links come between NEXT and BACK, so plain list order sent Right from NEXT to a link and Left from BACK to
+        a link. From one of those three buttons Left / Right now walk the row itself (PREVIOUS, NEXT, BACK, wrapping;
+        disabled ones skipped). From a link, or when the row is just BACK (one page), the list order is used as before."""
+        row = [i for i in (self._find(buttons, label) for label in ("PREVIOUS", "NEXT", "BACK"))
+               if i is not None and buttons[i].enabled]
+        if len(row) > 1 and self.index in row:
+            self.index = row[(row.index(self.index) + step) % len(row)]
+        else:
+            self.move(buttons, step)
+
     CONVOY_SPECIAL = ("HISTORY", "MENU", "BACKGROUND", "<", ">")
 
     def _convoy_hud_order(self, buttons):
@@ -612,17 +743,13 @@ class KeyNav:
     def _convoy_horizontal(self, buttons, step):
         """Left / Right on the convoy screen walk one ring: the action buttons in reading order, the HISTORY bar, the HUD
         buttons in reading order (BACKGROUND then MENU when the icon is left of MENU; MENU then BACKGROUND when it is under
-        MENU; either is missing when the window has no room), then the convoy scroll arrows "<" ">" (long convoys only),
-        and back to the first action. Disabled buttons are skipped."""
+        MENU; either is missing when the window has no room), and back to the first action. The scroll arrows "<" ">"
+        are not in the ring. Disabled buttons are skipped."""
         ring = [i for i, b in enumerate(buttons) if b.enabled and b.label not in self.CONVOY_SPECIAL]
         history = self._find(buttons, "HISTORY")
         if history is not None and buttons[history].enabled:
             ring.append(history)
-        ring += self._convoy_hud_order(buttons)
-        for label in ("<", ">"):
-            i = self._find(buttons, label)
-            if i is not None and buttons[i].enabled:
-                ring.append(i)
+        ring += self._convoy_hud_order(buttons)   # the scroll arrows "<" ">" are not in the ring: the vehicle select scrolls the scene
         if not ring:
             return
         if self.index in ring:
@@ -661,16 +788,13 @@ class KeyNav:
         if not self._focus_first(buttons, [t for t in targets if t]):
             self.move(buttons, -1 if key == pygame.K_UP else 1)
 
-    def _convoy_vertical(self, buttons, key):
-        """Up / Down on the convoy screen move through layers, top to bottom: the HUD buttons (MENU and BACKGROUND; one
-        layer when side by side, two when BACKGROUND is under MENU), the scroll arrows "<" ">", the HISTORY bar, the action
-        buttons. Inside the actions the nearest button above / below by position is chosen; at the edge of the actions (or
-        from any other layer) the focus goes to the next layer, onto the button closest in x (entering the actions from
-        above lands on the top row, from below on the bottom row). The ends wrap round. Disabled buttons are skipped."""
-        step = -1 if key == pygame.K_UP else 1
-        if not 0 <= self.index < len(buttons):
-            self.move(buttons, step)
-            return
+    VEHICLE_LAYER = ["vehicles"]   # marks the VEHICLE SELECT layer in the list of layers (compared with `is`; it holds no buttons)
+
+    def _convoy_layers(self, game, buttons):
+        """The convoy screen's focus layers, top to bottom, and the list of action buttons: the HUD buttons (MENU and BACKGROUND;
+        one layer when side by side, two when BACKGROUND is under MENU), VEHICLE_LAYER (the vehicle select, only while the
+        convoy is stopped and has vehicles), the HISTORY bar, the action buttons. The scroll arrows "<" ">" are left out: they are
+        reached with Left / Right, and highlighting a vehicle scrolls the scene to it anyway."""
         enabled = lambda label: [i for i, b in enumerate(buttons) if b.label == label and b.enabled]
         actions = [i for i, b in enumerate(buttons) if b.enabled and b.label not in self.CONVOY_SPECIAL]
         hud_layers = []
@@ -679,8 +803,39 @@ class KeyNav:
                 hud_layers[-1].append(i)   # level with the previous HUD button: the same layer
             else:
                 hud_layers.append([i])
-        layers = [l for l in hud_layers + [enabled("<") + enabled(">"), enabled("HISTORY"), actions] if l]
-        here = next((n for n, layer in enumerate(layers) if self.index in layer), None)
+        vehicles = [self.VEHICLE_LAYER] if (game.status == "playing" and not game.journey and game.vehicles
+                                            and not self._focus_locked()) else []   # keyboard focus off: no vehicle select layer
+        layers = [l for l in hud_layers + vehicles + [enabled("HISTORY"), actions] if l]   # the scroll arrows are not a layer: the vehicle select scrolls the scene itself
+        return layers, actions
+
+    def _land_on_layer(self, buttons, target, actions, step, cx):
+        """Move the button focus onto `target` (a layer from _convoy_layers; not the vehicle layer): the button closest in x to `cx`;
+        into the actions it lands on the top row when moving down and on the bottom row when wrapping up. A HUD layer is always
+        entered on MENU (not on whichever of MENU / BACKGROUND happens to be nearer in x), so Down from the bottom action row
+        (VEHICLES / SURVIVORS / MISSIONS) and Up from the VEHICLE SELECT layer both land on MENU."""
+        menu = self._find(buttons, "MENU")
+        if (menu is not None and buttons[menu].enabled and target is not actions
+                and any(buttons[i].label in ("MENU", "BACKGROUND") for i in target)):
+            self.index = menu
+            return
+        if target is actions:
+            rows = [buttons[i].rect.centery for i in actions]
+            row = min(rows) if step > 0 else max(rows)
+            target = [i for i in actions if abs(buttons[i].rect.centery - row) <= 4]
+        self.index = min(target, key=lambda i: abs(buttons[i].rect.centerx - cx))
+
+    def _convoy_vertical(self, game, buttons, key):
+        """Up / Down on the convoy screen move through layers, top to bottom: the HUD buttons, the
+        VEHICLE SELECT layer (see _convoy_layers; arriving there highlights a vehicle and Left / Right switch vehicles, Up / Down
+        leave it again: _convoy_key), the HISTORY bar, the action buttons. Inside the actions the nearest button above / below by
+        position is chosen; at the edge of the actions (or from any other layer) the focus goes to the next layer, onto the button
+        closest in x. The ends wrap round. Disabled buttons are skipped."""
+        step = -1 if key == pygame.K_UP else 1
+        if not 0 <= self.index < len(buttons):
+            self.move(buttons, step)
+            return
+        layers, actions = self._convoy_layers(game, buttons)
+        here = next((n for n, layer in enumerate(layers) if layer is not self.VEHICLE_LAYER and self.index in layer), None)
         if here is None:
             self.move(buttons, step)
             return
@@ -700,12 +855,10 @@ class KeyNav:
         if len(layers) == 1:
             self.move(buttons, step)
             return
-        if target is actions:   # the row the focus comes in on: top when moving down into it, bottom when wrapping up
-            rows = [buttons[i].rect.centery for i in actions]
-            row = min(rows) if step > 0 else max(rows)
-            target = [i for i in actions if abs(buttons[i].rect.centery - row) <= 4]
-        cx = buttons[self.index].rect.centerx
-        self.index = min(target, key=lambda i: abs(buttons[i].rect.centerx - cx))
+        if target is self.VEHICLE_LAYER:
+            self._enter_vehicle_layer(game)   # the button focus stays where it was; the outline is hidden meanwhile
+            return
+        self._land_on_layer(buttons, target, actions, step, buttons[self.index].rect.centerx)
 
     def _move_spatial(self, buttons, key):
         """Focus the nearest enabled button above (Up) or below (Down) the focused one, judged by where the buttons

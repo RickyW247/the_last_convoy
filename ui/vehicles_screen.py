@@ -7,22 +7,23 @@ import pygame
 from widgets import PIX, draw_frame, draw_panel
 
 from .common import CARD_BG, scaled_image, SCREEN_BG
-from config import PACE_CAR_SPEED_FACTOR, VEHICLES_LINE_GAP, scraps
+from config import PACE_CAR_SPEED_FACTOR, scraps
+from layout_sizes import line_gap
 from layout import LINE_H, table_pad, vehicle_card_layout, vehicle_row_at, vehicles_layout
 from .pixel_art import choose_pixel_scale
-from theme import BLUE, FONT, GREEN, MUTED, PANEL, PANEL_LIGHT, RED, ROAD, SMALL, TINY, WHITE, YELLOW
+from theme import BLUE, GREEN, MUTED, PANEL, PANEL_LIGHT, RED, ROAD, WHITE, YELLOW
+from upgrade_data import overlays_of
 from .vehicle_rendering import get_vehicle_source, get_vehicle_sprite
-from upgrade_data import fully_upgraded_stats
-from vehicle_data import BONUS_VEHICLES, STANDARD_VEHICLES, VEHICLE_ROLES, VEHICLE_SPECS, ability_info, short_vehicle_name
+from vehicle_data import VEHICLE_ROLES, VEHICLE_SPECS, ability_info, short_vehicle_name
 from textscale import text_k, text_level, tpx
-from widgets import (draw_bar, draw_heading, draw_text, fit_variants, pick_font, screen_fonts, text_in_rect,
-                     text_surface, wrap_pixels)
+from widgets import (draw_bar, draw_heading, draw_text, element_font, ellipsize, fit_variants, text_in_rect, text_surface,
+                     wrap_pixels)
 
 
 @lru_cache(maxsize=32)
-def _smooth_picture(name, size):
-    """The vehicle's full-resolution PNG shrunk smoothly to `size` (cached per vehicle and size)."""
-    return pygame.transform.smoothscale(get_vehicle_source(name), size)
+def _smooth_picture(name, size, overlays=()):
+    """The vehicle's full-resolution PNG (with its upgrade overlays) shrunk smoothly to `size` (cached per vehicle and size)."""
+    return pygame.transform.smoothscale(get_vehicle_source(name, overlays), size)
 
 
 # Stats in the order of the table columns SPD .. FUSE (the table's cells 2 to 8), and the ones where a lower number is better.
@@ -42,31 +43,16 @@ def _stat_color(stat, now, base, default):
     return GREEN if better else RED
 
 
-def _text_fonts(small, tiny, row_h):
-    """The fonts a line of text may use in a row `row_h` tall, largest first: `small` (16 px with the pixel font) when its
-    line fits the row, then `tiny` (8 px). The screens used `tiny` for all their detail text, which is far too small in a
-    big window; every line now takes the larger font whenever its text fits."""
-    return (small, tiny) if small is not tiny and small.get_linesize() <= row_h else (tiny,)
-
-
 def _name_variants(name):
     """The vehicle's full name, then its short form (vehicle_data.VEHICLE_SHORT_NAMES) when it has one."""
     short = short_vehicle_name(name)
     return (name, short) if short != name else (name,)
 
 
-def _fit_best(width, height, variant_sets, fonts):
-    """(font, [text, ...]) for lines of text that share one font, each in a box `width` x `height`: the first of `fonts`
-    (largest first) whose line fits the height and in which one variant of EVERY set of `variant_sets` (each longest first)
-    fits the width, with the first such variant of each set. When no font manages it: the last font and the last variant of
-    each set (the caller's text_in_rect cuts it with "...")."""
-    for font in fonts:
-        if font.get_linesize() > height:
-            continue
-        chosen = [next((v for v in variants if font.size(v)[0] <= width), None) for variants in variant_sets]
-        if None not in chosen:
-            return font, chosen
-    return fonts[-1], [variants[-1] for variants in variant_sets]
+def _fit_best(width, font, variant_sets):
+    """The text of each set of `variant_sets` (each longest first) that fits `width` in `font`: the first variant that fits, else
+    the last one (the caller's text_in_rect cuts it with "..."). The font is the element's own and never changes to fit."""
+    return [fit_variants(font, width, variants) for variants in variant_sets]
 
 
 def _flow_items(items, font, width, gap):
@@ -84,110 +70,104 @@ def _flow_items(items, font, width, gap):
     return lines
 
 
-def _card_stat_lines(fonts, width, max_lines, stats, base, owned):
-    """(font, lines): the card's stats as coloured lines, in the first of `fonts` (largest first) that holds them in
-    `max_lines` lines. A changed stat is first written out in full ("Speed 70 -> 76"); if that needs more lines than the
-    card has, the short form with just the new number is used (still coloured) before the next smaller font is tried."""
+def _card_stat_lines(font, width, max_lines, stats, base, owned):
+    """The card's stats as coloured lines in `font` (element "vehicles.card_stats"), in `max_lines` lines at most. A changed stat
+    is first written out in full ("Speed 70 -> 76"); if that needs more lines than the card has, the short form with just the
+    new number is used (still coloured). A font wider than 8 px gets a neat two-column grid when it fits (3 lines where a free
+    flow of larger text needs 4). Stats that still do not fit the lines are left out."""
     lines = []
-    for font in fonts:
-        gap = font.size("   ")[0]
-        for long_form in (True, False):
-            items = []
-            for key, label in _CARD_STATS:
-                now = stats[key]
-                changed = owned and now != base[key]
-                text = f"{label} {base[key]} -> {now}" if long_form and changed else f"{label} {now}"
-                items.append((text, _stat_color(key, now, base[key], MUTED) if owned else MUTED))
-            if font is not fonts[-1]:
-                # A neat two-column grid for the larger font: it takes 3 lines where a free flow of 16 px text needs 4.
-                col_w = width // 2
-                if (-(-len(items) // 2) <= max_lines
-                        and all(font.size(text)[0] <= col_w - font.size(" ")[0] for text, _c in items)):
-                    return font, [[(column * col_w, text, color) for column, (text, color) in enumerate(items[i:i + 2])]
-                                  for i in range(0, len(items), 2)]
-            lines = _flow_items(items, font, width, gap)
-            if len(lines) <= max_lines:
-                return font, lines
-    return fonts[-1], lines[:max_lines]
+    gap = font.size("   ")[0]
+    for long_form in (True, False):
+        items = []
+        for key, label in _CARD_STATS:
+            now = stats[key]
+            changed = owned and now != base[key]
+            text = f"{label} {base[key]} -> {now}" if long_form and changed else f"{label} {now}"
+            items.append((text, _stat_color(key, now, base[key], MUTED) if owned else MUTED))
+        if font.size("W")[0] > 8:
+            col_w = width // 2
+            if (-(-len(items) // 2) <= max_lines
+                    and all(font.size(text)[0] <= col_w - font.size(" ")[0] for text, _c in items)):
+                return [[(column * col_w, text, color) for column, (text, color) in enumerate(items[i:i + 2])]
+                        for i in range(0, len(items), 2)]
+        lines = _flow_items(items, font, width, gap)
+        if len(lines) <= max_lines:
+            return lines
+    return lines[:max_lines]
 
 
-def _draw_ability(surface, rect, vehicle_type, owned, tiny, lh, gap=0, small=None, background=None):
-    """The vehicle's special ability in the card's ability rectangle (only called for a vehicle that has one). Its height
-    says how many lines the layout could spare (layout.vehicles): 3 lines = the name and two lines of effect, 2 = the name
-    and one line, 1 = "Name: short effect" on a single line. GREEN while the vehicle is in the convoy (the ability is
-    working), MUTED while it is not owned (what recovering it would add). `background` is the player's background (the
-    text of a few abilities depends on it, see vehicle_data.ability_info)."""
+def _draw_ability(surface, rect, vehicle_type, owned, font, lh, gap=0, background=None):
+    """The vehicle's special ability in the card's ability rectangle (only called for a vehicle that has one), in `font` (element
+    "vehicles.card_ability"). Its height says how many lines the layout could spare (layout.vehicles_layout): 3 lines = the name
+    and two lines of effect, 2 = the name and one line, 1 = "Name: short effect" on a single line. GREEN while the vehicle is in
+    the convoy (the ability is working), MUTED while it is not owned (what recovering it would add). `background` is the player's
+    background (the text of a few abilities depends on it, see vehicle_data.ability_info)."""
     ax, ay, aw, ah = rect
     info = ability_info(vehicle_type, background)
     head_color = GREEN if owned else MUTED
-    step = lh + gap   # one line plus config.VEHICLES_LINE_GAP
+    step = lh + gap   # one line plus layout_sizes.GAPS["vehicles.card"]
     room = max(1, (ah + gap) // step)
-    # The larger font (16 px) when the ability still fits its lines in it, else the 8 px one.
-    if small is not None and small is not tiny and small.get_linesize() <= lh:
-        if room == 1:
-            if small.size(f"{info['name']}: {info['short']}")[0] <= aw:
-                tiny = small
-        elif (small.size(info["name"])[0] <= aw   # the heading may drop its "ABILITY: " prefix (fit_variants below)
-              and min(len(wrap_pixels(info["text"], small, aw)), len(wrap_pixels(info["short"], small, aw))) <= room - 1):
-            tiny = small
     if room == 1:
-        one_line = fit_variants(tiny, aw, (f"{info['name']}: {info['short']}", info["name"], info["name"].split()[0]))
-        text_in_rect(surface, one_line, (ax, ay, aw, lh), head_color, tiny)
+        one_line = fit_variants(font, aw, (f"{info['name']}: {info['short']}", info["name"], info["name"].split()[0]))
+        text_in_rect(surface, one_line, (ax, ay, aw, lh), head_color, font)
         return
-    heading = fit_variants(tiny, aw, (f"ABILITY: {info['name']}", info["name"], info["name"].split()[0]))
-    text_in_rect(surface, heading, (ax, ay, aw, lh), head_color, tiny)
-    lines = wrap_pixels(info["text"], tiny, aw)
+    heading = fit_variants(font, aw, (f"ABILITY: {info['name']}", info["name"], info["name"].split()[0]))
+    text_in_rect(surface, heading, (ax, ay, aw, lh), head_color, font)
+    lines = wrap_pixels(info["text"], font, aw)
     if len(lines) > room - 1:   # too long for the lines there are at this card width: the short wording
-        lines = wrap_pixels(info["short"], tiny, aw)
-    for i, line in enumerate(lines[:room - 1]):
-        text_in_rect(surface, line, (ax, ay + (i + 1) * step, aw, lh), WHITE if owned else MUTED, tiny)
+        lines = wrap_pixels(info["short"], font, aw)
+    if len(lines) > room - 1:   # still too long: the last line shows the cut
+        lines = lines[:room - 1]
+        lines[-1] = ellipsize(lines[-1], font, aw)
+    for i, line in enumerate(lines):
+        text_in_rect(surface, line, (ax, ay + (i + 1) * step, aw, lh), WHITE if owned else MUTED, font)
 
 
 def draw_vehicle_card(surface, game, card):
     """Preview card for the selected vehicle in the rectangle `card`: picture, status, health or recovery cost and
-    key stats. Rows that do not fit (the role text) are dropped by vehicle_card_layout."""
+    key stats. Rows that do not fit (the role text) are dropped by vehicle_card_layout. Sizes (layout_sizes.py):
+    "vehicles.card_name", "vehicles.card_role", "vehicles.card_ability", "vehicles.card_status", "vehicles.card_detail",
+    "vehicles.card_stats"; none changes to fit, text that is too long is cut with "..." (or a shorter wording is used)."""
     card = tuple(card)
     size = surface.get_size()
-    k = text_k(*size)   # the layout rows were scaled by this, so the fonts and row steps are too
-    _medium, font, small, tiny = screen_fonts(size)
+    k = text_k(*size)   # the layout rows were scaled by this, so the row steps are too
     lh = tpx(LINE_H, k)
-    gap = tpx(VEHICLES_LINE_GAP, k)   # config.VEHICLES_LINE_GAP
+    gap = tpx(line_gap("vehicles.card"), k)   # layout_sizes.GAPS
     step = lh + gap
     name = game.selected_vehicle_type
     ability = ability_info(name, game.background)   # some abilities read differently for some backgrounds
+    ability_font = element_font("vehicles.card_ability")
+    role_font = element_font("vehicles.card_role")
     ability_lines = 0
     if ability:   # reserve only as many text lines as the effect text needs at this card width
-        # Measured in the font _draw_ability will prefer (the larger one when its line fits the row), not in `tiny`:
-        # 8 px text often fits on one line, so the block was made too short for the 16 px text and it fell back to 8 px.
         aw = max(0, card[2] - 2 * tpx(8, k))
-        ability_font = small if (small is not tiny and small.get_linesize() <= lh
-                                 and small.size(ability["name"])[0] <= aw) else tiny
         ability_lines = len(wrap_pixels(ability["text"], ability_font, aw)) or 1
         if ability_lines > 2:   # the layout gives at most two text lines; _draw_ability then uses the short wording
             ability_lines = min(ability_lines, len(wrap_pixels(ability["short"], ability_font, aw)) or 1)
-    detail_fonts = _text_fonts(small, tiny, lh)   # the card's detail lines: the larger font where its text fits
-    # The role text may take a third line when that lets it use the larger font (the layout allows it if the picture keeps its room).
-    role_lines = 2
-    if detail_fonts[0] is not tiny:
-        role_lines = len(wrap_pixels(VEHICLE_ROLES.get(name, ""), detail_fonts[0], max(0, card[2] - 2 * tpx(8, k)))) or 2
+    # The role text may take a third line when the layout can spare it (it keeps the picture its room).
+    role_lines = len(wrap_pixels(VEHICLE_ROLES.get(name, ""), role_font, max(0, card[2] - 2 * tpx(8, k)))) or 2
     parts = vehicle_card_layout(card, k, ability_lines, role_lines)
     owned_vehicle = next((v for v in game.vehicles if v.vehicle_type == name), None)
     base_stats = VEHICLE_SPECS[name]
     stats = owned_vehicle.stats if owned_vehicle else base_stats   # an owned vehicle shows its upgraded numbers
     look = owned_vehicle.sprite_type if owned_vehicle else name              # ... and its upgraded picture
+    overlays = overlays_of(owned_vehicle) if owned_vehicle else ()           # ... with the plates and so on it has installed
     draw_panel(surface, card, CARD_BG, -1)
     draw_frame(surface, card, BLUE, 1 * PIX)
-    # The full name in the larger font if it fits, else the short form in the larger font, only then the full name in 8 px.
+    # The full name if it fits, else its short form (vehicle_data.VEHICLE_SHORT_NAMES), else the full name cut with "...".
     nx, ny, nw, nh = parts["name"]
-    name_font, (name_text,) = _fit_best(nw, nh, [_name_variants(name)], (font, small, tiny))
-    text_in_rect(surface, name_text, parts["name"], WHITE, name_font)
+    (name_text,) = _fit_best(nw, element_font("vehicles.card_name"), [_name_variants(name)])
+    text_in_rect(surface, name_text, parts["name"], WHITE, element_font("vehicles.card_name"))
 
     if parts["role"]:
         rx, ry, rw, rh = parts["role"]
         role = VEHICLE_ROLES.get(name, "")
-        role_room = max(2, (rh + gap) // step)   # the lines the layout gave the role text (2, or 3 for the larger font)
-        role_font = next((f for f in detail_fonts if len(wrap_pixels(role, f, rw)) <= role_room), tiny)
-        for i, line in enumerate(wrap_pixels(role, role_font, rw)[:role_room]):
+        role_room = max(2, (rh + gap) // step)   # the lines the layout gave the role text (2, or 3)
+        role_wrapped = wrap_pixels(role, role_font, rw)
+        if len(role_wrapped) > role_room:   # too long: the last line shows the cut
+            role_wrapped = role_wrapped[:role_room]
+            role_wrapped[-1] = ellipsize(role_wrapped[-1], role_font, rw)
+        for i, line in enumerate(role_wrapped):
             draw_text(surface, line, rx, ry + i * step, MUTED, role_font)
 
     # Picture: the side-view sprite (facing west / left), scaled from the source image to fill the picture box.
@@ -197,53 +177,53 @@ def draw_vehicle_card(surface, game, card):
         road_h = min(30, pic.h // 3)
         pygame.draw.rect(surface, ROAD, (pic.x, pic.bottom - road_h, pic.w, road_h))
         box = (pic.w - 12, pic.h - 10)
-        source = get_vehicle_source(look)
+        source = get_vehicle_source(look, overlays)
         if source is not None:
             # The original PNG, shrunk smoothly to fit (never enlarged). The pixelated sprite enlarged 3x / 4x looked blurry
             # in a big card; the convoy scene still uses the pixelated one.
             fit = min(box[0] / source.get_width(), box[1] / source.get_height(), 1.0)
             pic_size = (max(1, int(source.get_width() * fit)), max(1, int(source.get_height() * fit)))
-            picture = _smooth_picture(look, pic_size) if pic_size != source.get_size() else source
+            picture = _smooth_picture(look, pic_size, overlays) if pic_size != source.get_size() else source
         else:   # the PNG could not be loaded: the placeholder sprite at a whole-number scale
-            fine, coarse = get_vehicle_sprite(look), get_vehicle_sprite(look, coarse=True)
+            fine, coarse = get_vehicle_sprite(look, overlays=overlays), get_vehicle_sprite(look, coarse=True, overlays=overlays)
             index, scale = choose_pixel_scale([fine.get_size(), coarse.get_size()], box, (4, 4))
             sprite = (fine, coarse)[index]
             pic_size = (max(1, int(sprite.get_width() * scale)), max(1, int(sprite.get_height() * scale)))
-            picture = scaled_image(("vehicle", look, index), sprite, pic_size)
+            picture = scaled_image(("vehicle", look, overlays, index), sprite, pic_size)
         surface.blit(picture, (pic.centerx - pic_size[0] // 2, pic.bottom - 6 - pic_size[1]))
 
     if parts["ability"]:
-        _draw_ability(surface, parts["ability"], name, owned_vehicle is not None, tiny, lh, gap, small, game.background)
+        _draw_ability(surface, parts["ability"], name, owned_vehicle is not None, ability_font, lh, gap, game.background)
 
     ox, oy, ow, oh = parts["owned"]
-    status_font = pick_font((small, tiny), ["NOT OWNED"], ow, oh)
     owned_text = "NOT OWNED"
     if owned_vehicle:
         owned_text = f"OWNED +{len(owned_vehicle.upgrades)}" if owned_vehicle.upgrades else "OWNED"   # +n: upgrades installed
-    text_in_rect(surface, owned_text, parts["owned"],
-                  GREEN if owned_vehicle else MUTED, status_font)
+    text_in_rect(surface, owned_text, parts["owned"], GREEN if owned_vehicle else MUTED, element_font("vehicles.card_status"))
 
+    detail_font = element_font("vehicles.card_detail")
     dx, dy, dw, _dh = parts["detail"]
     if owned_vehicle:
         full = stats["health"]
         hp_color = GREEN if owned_vehicle.health >= 0.6 * full else (YELLOW if owned_vehicle.health >= 0.3 * full else RED)
         gained = full - base_stats["health"]   # upgrades raise (or lower) the maximum health
-        health_font, (health_text,) = _fit_best(dw, lh, [((f"Health {owned_vehicle.health}/{full} ({gained:+d})",) if gained else ())
-                                                         + (f"Health {owned_vehicle.health}/{full}",)], detail_fonts)
-        text_in_rect(surface, health_text, (dx, dy, dw, lh), _stat_color("health", full, base_stats["health"], WHITE), health_font)
+        (health_text,) = _fit_best(dw, detail_font, [((f"Health {owned_vehicle.health}/{full} ({gained:+d})",) if gained else ())
+                                                     + (f"Health {owned_vehicle.health}/{full}",)])
+        text_in_rect(surface, health_text, (dx, dy, dw, lh), _stat_color("health", full, base_stats["health"], WHITE), detail_font)
         draw_bar(surface, dx, dy + lh + 3, dw, tpx(10, k), owned_vehicle.health, full, hp_color)
     else:
-        recover_font, (recover_text, starts_text) = _fit_best(dw, lh, [
+        recover_text, starts_text = _fit_best(dw, detail_font, [
             (f"Recovery: {scraps(game.recovery_price(name))} + 1 day", f"Recovery: {scraps(game.recovery_price(name))}"),
-            ("Starts at 70% health once recovered.", "Starts at 70% health.", "Starts at 70% HP.")], detail_fonts)
-        text_in_rect(surface, recover_text, (dx, dy, dw, lh), WHITE, recover_font)
-        text_in_rect(surface, starts_text, (dx, dy + step, dw, lh), MUTED, recover_font)
+            ("Starts at 70% health once recovered.", "Starts at 70% health.", "Starts at 70% HP.")])
+        text_in_rect(surface, recover_text, (dx, dy, dw, lh), WHITE, detail_font)
+        text_in_rect(surface, starts_text, (dx, dy + step, dw, lh), MUTED, detail_font)
 
     sx, sy, sw, sh = parts["stats"]
-    stat_font, stat_lines = _card_stat_lines(detail_fonts, sw, (sh + gap) // step, stats, base_stats, owned_vehicle is not None)
+    stats_font = element_font("vehicles.card_stats")
+    stat_lines = _card_stat_lines(stats_font, sw, (sh + gap) // step, stats, base_stats, owned_vehicle is not None)
     for i, line in enumerate(stat_lines):
         for x, text, color in line:
-            text_in_rect(surface, text, (sx + x, sy + i * step, sw - x, lh), color, stat_font)
+            text_in_rect(surface, text, (sx + x, sy + i * step, sw - x, lh), color, stats_font)
 
 
 ROW_HOVER_BG = (40, 60, 66)   # a table row under the mouse: between the zebra colour and the selected row's (46, 68, 74)
@@ -293,35 +273,6 @@ def _vehicle_table_rows(game, compact):
     return rows
 
 
-def _worst_case_cells(compact, names):
-    """The widest text each vehicle row can hold in each column, whatever the vehicle's current health or ownership
-    is: an owned vehicle at full health ("1000/1000") with the widest status text."""
-    status = "OWNED" if compact else "NOT OWNED"
-    for name in names:
-        base = VEHICLE_SPECS[name]
-        stats = fully_upgraded_stats(name, base)   # the widest numbers the vehicle can reach with every upgrade installed
-        yield [name, status, stats["speed"], f"{stats['health']}/{stats['health']}", stats["passengers"],
-               stats["cargo"], stats["defense"], stats["fuel_capacity"], stats["fuel_consumption"]]
-
-
-@lru_cache(maxsize=64)
-def _table_font(columns, pad, row_h, compact, names, body, small, tiny):
-    """The largest of body / small / tiny that fits: the row must be tall enough and every column after the name must
-    hold its worst-case text in it. Falls back to tiny. (The vehicle name column is left out: one long name used to push
-    the whole table down to the tiny font. A name too wide for its column is drawn in tiny, see _draw_vehicle_table.)
-
-    Depends only on the table geometry (columns, cell padding, row height) and the fonts, so the font does not flip between
-    sizes as a vehicle's health text changes width."""
-    worst = list(_worst_case_cells(compact, names))
-    for font in (body, small):
-        if font.get_linesize() > row_h - 4:
-            continue
-        if all(font.size(str(cell))[0] <= w - 2 * pad
-               for cells in worst for cell, (_x, w) in list(zip(cells, columns))[1:]):
-            return font
-    return tiny
-
-
 def vehicle_page(game):
     """The page of the vehicle table that is showing (Game.vehicle_page; 0 until paging.clamp_pages has run)."""
     return getattr(game, "vehicle_page", 0)
@@ -342,8 +293,9 @@ def _hovered_row(surface, game):
 
 
 def _draw_vehicle_table(surface, game, g):
-    """The vehicle catalogue: heading row and one row per vehicle type, drawn in the rectangles of `g`."""
-    _medium, body, small, tiny = screen_fonts(surface.get_size())
+    """The vehicle catalogue: heading row and one row per vehicle type, drawn in the rectangles of `g`. Sizes: "vehicles.row"
+    (the cells), "vehicles.table_head" (the heading row), "vehicles.page". They never change to fit: a vehicle name uses its
+    short form when the full one is too wide, and any cell still too wide is cut with "..."."""
     table = pygame.Rect(g["table"])
     columns = g["columns"]
     row_h = g["row_h"]
@@ -351,10 +303,8 @@ def _draw_vehicle_table(surface, game, g):
     header = pygame.Rect(g["table_header"])
     draw_panel(surface, header, PANEL_LIGHT, 1)
     heads = _TABLE_HEADERS_COMPACT if g["compact"] else _TABLE_HEADERS
-    font = _table_font(tuple(columns), pad, row_h, g["compact"], tuple(STANDARD_VEHICLES) + tuple(n for n in vehicle_table_order(game) if n in BONUS_VEHICLES), body, small, tiny)   # from the table geometry only, never the values
-    # The heading row uses the table's font when every label fits its column and the row, else the tiny font.
-    head_font = font if (font.get_linesize() <= header.h
-                         and all(font.size(label)[0] <= w - 2 * pad for (_x, w), label in zip(columns, heads))) else tiny
+    font = element_font("vehicles.row")
+    head_font = element_font("vehicles.table_head")
     for (x, w), label in zip(columns, heads):
         text_in_rect(surface, label, (x + pad, header.y, w - 2 * pad, header.h), WHITE, head_font)
 
@@ -375,26 +325,24 @@ def _draw_vehicle_table(surface, game, g):
         elif index % 2 == 0:
             draw_panel(surface, row, CARD_BG, -1)
         for column, ((x, w), cell, color) in enumerate(zip(columns, cells, colors)):
-            if column == 0:   # the vehicle name: its short form when the full name is too wide for the table's font
-                cell = next((v for v in _name_variants(name) if font.size(v)[0] <= w - 2 * pad), cell)
-            # A cell too wide for the table's font (a long vehicle name) is drawn in the tiny one, never cut with "...".
-            cell_font = font if font is tiny or font.size(str(cell))[0] <= w - 2 * pad else tiny
-            text_in_rect(surface, cell, (x + pad, row.y, w - 2 * pad, row.h), color, cell_font)
+            if column == 0:   # the vehicle name: its short form when the full name is too wide (cut with "..." if still too wide)
+                cell = fit_variants(font, w - 2 * pad, _name_variants(name))
+            text_in_rect(surface, cell, (x + pad, row.y, w - 2 * pad, row.h), color, font)
 
     if g["paged"]:   # the PREV / NEXT buttons are in `buttons` (drawn by draw_vehicles_screen); the label sits between them
         page = max(0, min(vehicle_page(game), g["pages"] - 1))
         lx, ly, lw, lh_ = g["page_label"]
-        page_font, (page_text,) = _fit_best(lw, lh_, [(f"Page {page + 1} / {g['pages']}", f"{page + 1}/{g['pages']}")],
-                                            _text_fonts(small, tiny, lh_))
+        page_font = element_font("vehicles.page")
+        page_text = fit_variants(page_font, lw, (f"Page {page + 1} / {g['pages']}", f"{page + 1}/{g['pages']}"))
         text_in_rect(surface, page_text, (lx, ly, lw, lh_), MUTED, page_font, "center")
-    return head_font
 
 
-def _draw_header_tooltip(surface, game, g, font):
+def _draw_header_tooltip(surface, game, g):
     """A small popup above the table column header under the mouse, naming the stat ("SPD" -> "Speed"). Drawn after
-    everything else so it sits on top of the totals box and the preview card. `font` is the font the headers use."""
+    everything else so it sits on top of the totals box and the preview card. Its size is "vehicles.tooltip"."""
     if _popup_open(game):
         return
+    font = element_font("vehicles.tooltip")
     header = pygame.Rect(g["table_header"])
     mouse = pygame.mouse.get_pos()
     if not header.collidepoint(mouse):
@@ -437,11 +385,11 @@ def _summary_items(game, totals):
     ]
 
 
-def _draw_summary(surface, game, g, totals, small, tiny):
+def _draw_summary(surface, game, g, totals):
     """The totals of the WHOLE convoy (the table lists single vehicles), in their own framed box and the first cell says
-    so. layout.vehicles chooses the shape: a 4 x 2 grid, one row of 8 cells, or one column of 8 lines (g["summary_grid"]).
+    so. layout.vehicles_layout chooses the shape: a 4 x 2 grid, one row of 8 cells, or one column of 8 lines (g["summary_grid"]).
     Normal and Small text always show the full wording; Large and Extra large show the short wording in cells that are
-    too narrow for the full one."""
+    too narrow for the full one. The size is "vehicles.summary" and never changes to fit (a cell too wide is cut with "...")."""
     items = _summary_items(game, totals)
     short_ok = text_level() in ("Large", "Extra large")
     mx, my, mw, mh = g["summary"]
@@ -461,13 +409,7 @@ def _draw_summary(surface, game, g, totals, small, tiny):
     else:
         col_w = mw // cols
         cells = [(mx + (i % cols) * col_w, my + (i // cols) * cell_h, col_w - 6, cell_h) for i in range(8)]
-    shown_for_font = [short if short_ok else full for full, short in items]
-    font = tiny
-    for candidate in (small, tiny):
-        if candidate.get_linesize() <= cell_h and all(candidate.size(text)[0] <= cell[2]
-                                                     for text, cell in zip(shown_for_font, cells)):
-            font = candidate
-            break
+    font = element_font("vehicles.summary")
     for i, ((full, short), cell) in enumerate(zip(items, cells)):
         if cols == 8:
             text = short
@@ -480,30 +422,30 @@ def draw_vehicles_screen(surface, game, buttons):
     """Show the vehicle catalogue, ownership, specifications, and convoy totals, with the given buttons.
 
     Everything is placed by vehicles_layout for the window size; the summary and help text are left out when the
-    window is too small for them.
+    window is too small for them. Sizes (layout_sizes.py): "vehicles.heading", "vehicles.subtitle", "vehicles.status" and the
+    table's, summary's and card's own; none changes to fit, a line takes the longest of its wordings that fits and is cut with
+    "..." otherwise.
     """
     g = vehicles_layout(*surface.get_size(), len(vehicle_table_order(game)))
-    _medium, _body, small, tiny = screen_fonts(surface.get_size())
     lh = tpx(LINE_H, g["k"])
-    gap = tpx(VEHICLES_LINE_GAP, g["k"])   # config.VEHICLES_LINE_GAP
-    text_fonts = _text_fonts(small, tiny, lh)   # the larger font for the help and status lines where its text fits
+    gap = tpx(line_gap("vehicles.card"), g["k"])   # layout_sizes.GAPS
     surface.fill(SCREEN_BG)
     draw_panel(surface, g["panel"], PANEL, 1)
-    draw_heading(surface, "VEHICLE MANAGEMENT", g["header"])
+    draw_heading(surface, "VEHICLE MANAGEMENT", g["header"], element="vehicles.heading")
 
     if g["subtitle"]:
         sx, sy, sw, _sh = g["subtitle"]
         # The column abbreviations are explained by the tooltips on the table headers (_draw_header_tooltip).
-        intro = ("Select a vehicle to recover it or upgrade it (both need a Truck Stop, Repair Depot or Military Installation), or abandon it. Each needs one driver.",
+        intro = ("Select a vehicle to upgrade or abandon it, or to recover it at a Truck Stop, Repair Depot or Military Installation. Each needs one driver.",
                  "Select a vehicle to recover, upgrade or abandon it. Each needs one driver.")
-        sub_font, (sub_text,) = _fit_best(sw, lh, [intro], text_fonts)
-        text_in_rect(surface, sub_text, (sx, sy, sw, lh), MUTED, sub_font)
+        sub_font = element_font("vehicles.subtitle")
+        text_in_rect(surface, fit_variants(sub_font, sw, intro), (sx, sy, sw, lh), MUTED, sub_font)
 
     totals = game.convoy_stats()
     if g["summary"]:
-        _draw_summary(surface, game, g, totals, small, tiny)
+        _draw_summary(surface, game, g, totals)
 
-    head_font = _draw_vehicle_table(surface, game, g)
+    _draw_vehicle_table(surface, game, g)
     draw_vehicle_card(surface, game, g["card"])
 
     # The convoy travels as one, so the location is not shown here.
@@ -515,10 +457,6 @@ def draw_vehicles_screen(surface, game, buttons):
         if game.abandon_confirm == selected:
             color = RED
             variants = (f"Click CONFIRM ABANDON to give up the {selected}. No refund.", "Click CONFIRM ABANDON. No refund.")
-        elif not game.can_upgrade_here():
-            color = MUTED
-            variants = ("Upgrades need a stop with a Truck Stop, Repair Depot or Military Installation.",
-                        "Upgrade at a Truck Stop, Depot or Military Inst.", "Upgrade at a repair stop.")
         elif len(game.vehicles) <= 1:
             color = MUTED
             variants = ("Your last vehicle can't be abandoned.", "Can't abandon your last vehicle.")
@@ -536,9 +474,10 @@ def draw_vehicles_screen(surface, game, buttons):
         color = MUTED
         variants = ("Recover vehicles in a stop with a Truck Stop, Depot or Military Installation.",
                     "Needs a stop with a Truck Stop, Depot or Military Inst.")
-    status_font, (selected_text, status_text) = _fit_best(stw, lh, [selected_variants, variants], text_fonts)
+    status_font = element_font("vehicles.status")
+    selected_text, status_text = _fit_best(stw, status_font, [selected_variants, variants])
     text_in_rect(surface, selected_text, (stx, sty, stw, lh), YELLOW, status_font)
     text_in_rect(surface, status_text, (stx, sty + lh + gap, stw, lh), color, status_font)
     for button in buttons:
         button.draw(surface, selected=(button.label == "CONFIRM ABANDON"))
-    _draw_header_tooltip(surface, game, g, head_font)   # last, so it is on top of everything
+    _draw_header_tooltip(surface, game, g)   # last, so it is on top of everything

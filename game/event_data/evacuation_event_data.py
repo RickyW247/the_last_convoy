@@ -117,7 +117,7 @@ EVACUATION_EVENTS = [
                 "outcome": "The vehicles form a wall across the gate and take the brunt of it. People are hurt, but the front of the horde is held.",
                 "effects": [
                     {"type": "vehicle_damage_pct", "amount": 20, "defense": True},
-                    {"type": "injury", "amount": 2, "defense": True},
+                    {"type": "injury", "amount": 4, "defense": True},
                     {"type": "horde_gap", "amount": 12},
                 ],
             },
@@ -143,7 +143,7 @@ EVACUATION_EVENTS = [
                 "label": "Run for the gangway",
                 "outcome": "Everyone sprints for the ship. Some trip, and the horde gains ground.",
                 "effects": [
-                    {"type": "injury", "amount": 1, "defense": True},
+                    {"type": "injury", "amount": 2, "defense": True},
                     {"type": "horde_gap", "amount": -10},
                 ],
             },

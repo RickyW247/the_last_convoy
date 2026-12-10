@@ -15,7 +15,7 @@ background's name. Pygame-free, like the rest of the game package.
 import random
 
 from config import scraps
-from .history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
+from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from background_data import (BACKGROUNDS, CIVILIAN_REFUND_EVERY, CIVILIAN_REPAIR_REFUND, CORPORATE_RECOVERY_DISCOUNT,
                              CORPORATE_REPAIR_DISCOUNT, CRIMINAL_RECRUIT_FACTOR, CRIMINAL_SETTLEMENT_REFUSAL_CHANCE,
                              CRIMINAL_STASH_CHANCE, CRIMINAL_STASH_FUEL, CRIMINAL_STASH_SCRAP, CRIMINAL_STASH_SITES,
@@ -52,15 +52,18 @@ class BackgroundMixin:
 
     def improvisation_refund(self):
         """Call once after every paid REPAIR. Improvisation (Civilian): every CIVILIAN_REFUND_EVERY-th repair of the run
-        gives CIVILIAN_REPAIR_REFUND scrap back (and says so). Returns the scrap refunded (0 for other backgrounds)."""
+        gives CIVILIAN_REPAIR_REFUND scrap back (and says so). The scrap goes in through gain(), so it respects the cargo
+        space (unless Hidden Stash) and counts for collection / stockpile missions; only what fits is refunded and reported.
+        Returns the scrap actually refunded (0 for other backgrounds, or when the cargo is full)."""
         if not self.has_background_ability("improvisation"):
             return 0
         self.repairs_done = getattr(self, "repairs_done", 0) + 1
         if self.repairs_done % CIVILIAN_REFUND_EVERY:
             return 0
-        self.scrap += CIVILIAN_REPAIR_REFUND
-        self.say(compose("Improvisation: spare parts made from scraps, ", (f"{scraps(CIVILIAN_REPAIR_REFUND)} back", "good"), "."))
-        return CIVILIAN_REPAIR_REFUND
+        saved = CIVILIAN_REPAIR_REFUND - self.gain("scrap", CIVILIAN_REPAIR_REFUND)   # what fits in the cargo space
+        if saved > 0:
+            self.say(compose("Improvisation: spare parts made from scraps, ", (f"{scraps(saved)} back", "good"), "."))
+        return saved
 
     def upgrade_price(self, upgrade, vehicle_type=None):
         """Scrap installing this upgrade costs right now (upgrade_data cost; Military Logistics: less on a military

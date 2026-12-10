@@ -3,7 +3,7 @@ Data-driven definitions for travel events in THE LAST CONVOY.
 
 How to add an event:
 - Append a new dictionary to the list of the file it belongs in (regular, ambush, vehicle, background, evacuation,
-  mission or special: the *_event_data.py files in this folder); this __init__ merges them all into EVENTS.
+  mission, special or priority: the *_event_data.py files in this folder); this __init__ merges them all into EVENTS.
 - Give it a unique "id", a selection "weight", a "title",
   a "description", and a list of "choices".
 - Each choice needs a "label", an "outcome", and an "effects" list.
@@ -45,7 +45,7 @@ Supported effect types:
   negative amounts consume resources.
 - survivors: Add or remove survivors using "amount".
 - vehicle_damage_pct: Damage every vehicle by "amount" percent of its own maximum health (what an ambush does).
-  Every event that hurts vehicles uses this, so damage scales with each vehicle and defense can absorb it.
+  Every event that hurts vehicles uses this, so damage scales with each vehicle and defense can absorb it, but never below 1% (a damage event is never free).
 - Add "defense": True to a vehicle_damage_pct effect, or to a survivors LOSS (negative amount), to let the convoy's
   defense absorb part of it (Game.defense_reduction(), up to 60%).
 - vehicle_repair: Repair vehicle health using "amount".
@@ -74,8 +74,19 @@ Supported effect types:
 - vehicle_loss: Abandon the most damaged vehicle through Game.abandon_vehicle (never the last one; seats and
   drivers are re-checked, so survivors may leave). Pair it with a "requires" of
   {"vehicles_at_least": 2} or more.
+- set_priority: Set the survivor priority mode with "mode" (a key of survivor_priority.PRIORITY_MODES: "special", "children"
+  or "adults"). The survivors of that group are lost last (SurvivorManager.remove_survivors); only the first event of a
+  run (priority_event_data.py) uses it.
+- rocket_load: The whole party of Elon's rocket ("key": his special survivor key, "people": how many are aboard, Elon
+  included, optional "fate": "lift" (default) or "lost"). Seats go to his engineers first (the ones in the convoy), then
+  to ordinary survivors (effect_handler.rocket_manifest). "lift": everybody aboard leaves as ESCAPED, Elon last (put it LAST
+  in the effect list); "lost": the rocket exploded and everybody aboard except Elon is lost (effect_handler.launch_group).
+  Only the Rocket Man events use it (EventManager.prepared_event builds them).
 - horde_gap: Change the distance to the horde in kilometres using "amount".
   Positive amounts increase the gap; negative amounts decrease it.
+- delay: Add "amount" days to the journey in progress (a detour; the same mechanism as a weather delay, weather._weather_day).
+  The extra days cost food, water and horde advance through the normal daily upkeep, so a detour needs no resource or
+  horde_gap effect of its own. Only meaningful in events drawn on the road (nothing happens at a stop).
 - berths: Change the places left on the Pacific evacuation ship by "amount" (only meaningful in the evacuation events;
   elsewhere it does nothing). The choice button shows "+N ship berths".
 - An optional "trigger": "mission" marks the dedicated events of the multi-stage missions (mission_event_data.py, appended
@@ -113,7 +124,6 @@ EVENT QUICK REFERENCE (the ordinary events below are in regular_event_data.py)
 - damaged_bridge: Reinforce a damaged bridge, cross carefully, or detour.
 - engine_fire: Extinguish a fire or risk further vehicle damage.
 - contaminated_supplies: Discard spoiled supplies or risk further losses.
-- highway_ambush: Ram through attackers or retreat from the highway.
 - broken_axle: Repair a broken axle or risk further damage.
 - desperate_rescue: Rescue trapped survivors or leave them behind.
 - abandoned_medical_clinic: Search a clinic for supplies or scrap.
@@ -158,9 +168,21 @@ AMBUSH EVENTS (ambush_event_data.py; "trigger": "ambush"; shown when a road ambu
 - ambush_swarm: Cut through a zombie swarm, reverse out, or abandon a vehicle as bait.
 - highway_ambush: Ram through a barricade, retreat, or sacrifice a vehicle (the big one).
 MISSION EVENTS (defined in mission_event_data.py; "trigger": "mission")
-- heavy_machinery (Clear the Road), news_van_signal / tv_broadcast (The Last Broadcast),
+- machinery_yard / heavy_machinery (Clear the Road), news_van_signal / tv_broadcast (The Last Broadcast),
   ice_cream_jingle / ice_cream_van (A Little Sweetness), distant_calliope / travelling_circus (Strange Music),
-  presidential_envoy / presidential_limo / presidential_escort (The Package), tank_depot / armoured_checkpoint (Armoured Convoy).
+  presidential_envoy / presidential_limo / presidential_escort (The Package), tank_depot / armoured_checkpoint (Armoured Convoy),
+  rocket_distress / rocket_bunker / rocket_boarding / rocket_loading / rocket_launch_pad (Rocket Man).
+  rocket_loading (who flies: 1, 4 or 8 people) and rocket_launch_pad are TEMPLATES ("dynamic" key): event_manager.py rewrites
+  their labels, chances and effects for the load chosen (prepared_event), so edit the numbers there (ROCKET_ODDS, ROCKET_LOADS).
+  The vehicle missions can FAIL (mission_data.py failure_conditions, MissionManager.check_failures): losing the vehicle the mission
+  handed out fails it, a failed roll in heavy_machinery fails Clear the Road, a failed roll in rocket_launch_pad fails Rocket Man,
+  and the missions that end at the ship ("deliver" objectives: A Little Sweetness needs 6 children aboard, Strange Music the clown
+  car and, if the troupe came, a performer) are won or lost when the run ends (MissionManager.on_run_ended). So is the escort
+  mission The Package: the special survivor the escort event brings aboard must stay in the convoy until the ship sails. Rocket Man ends
+  at the launch pad instead: Elon must stay aboard until the rocket lifts off ("rocket_load" effect), then the mission is complete.
+  Their achievements are earned by completing the mission.
+PRIORITY EVENT (priority_event_data.py; "trigger": "priority"; opened by TravelMixin.travel on the first journey of a run, never drawn)
+- survivor_priority: The first event of every run (on its first journey): protect special survivors, children or adults when survivors are lost.
 EVACUATION EVENTS (evacuation_event_data.py; "trigger": "evacuation"; the final scripted sequence at the Pacific port, played in this order)
 - evac_gate: The port gate: pay the garrison, show the ambulance (extra berths), ram the wall, or talk your way in.
 - evac_quota: The harbour master's quota, stage 1: choose how to pay for extra berths (supplies, vehicle health, vehicles) or accept the quota.
@@ -171,7 +193,7 @@ survivor_data.SPECIAL_SURVIVORS is brought by at least one event, built on the p
 characters have their own event, the lesser-known ones arrive together with a better-known one or with each other)
 - The Walking Dead: special_walking_dead (Rick), special_twd_daryl (Daryl, with his chopper), special_twd_michonne,
   special_twd_carol, special_twd_glenn, special_twd_negan, special_twd_greene_farm (Hershel, Maggie and Carl).
-- The Walking Dead (Telltale): special_telltale_lee (Lee and Clementine), special_telltale_kenny (the Russell
+- The Walking Dead (Telltale): special_telltale_lee (Lee and Clementine), special_telltale_kenny (the Fisher
   family, with a Station Wagon), special_telltale_motor_inn (Larry, Lilly and Ben).
 - The Last of Us: special_last_of_us (Joel and Ellie), special_last_of_us_sarah.
 - Resident Evil: special_resident_evil (Claire, with her motorcycle), special_re_leon_ashley, special_re_jill_carlos,
@@ -201,6 +223,7 @@ from .background_event_data import BACKGROUND_EVENTS   # events of one player ba
 from .evacuation_event_data import EVACUATION_EVENTS, BERTH_PRICES   # the scripted events of the final Pacific evacuation
 from .mission_event_data import MISSION_EVENTS   # the dedicated events of the multi-stage missions
 from .special_event_data import SPECIAL_EVENTS   # rare events where a special survivor from a fictional series joins
+from .priority_event_data import PRIORITY_EVENTS   # the first event of every run: the survivor priority mode
 
 EVENTS = [*REGULAR_EVENTS, *AMBUSH_EVENTS, *VEHICLE_EVENTS, *BACKGROUND_EVENTS, *EVACUATION_EVENTS,
-          *MISSION_EVENTS, *SPECIAL_EVENTS]
+          *MISSION_EVENTS, *SPECIAL_EVENTS, *PRIORITY_EVENTS]

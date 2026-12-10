@@ -1,10 +1,11 @@
 """Screen and shared UI drawing for THE LAST CONVOY (package).
 
-The drawing code lives in this package: common (shared helpers), convoy (convoy screen), hud (the HUD
-on every run screen), map_system (the map and minimap), vehicles_screen, lists
-(survivors, missions), instructions, event_ui (event / result popups), sites (SCAVENGE popup) and screens (menu, map,
-title, lore, ending popup), credits (credits screen), confirm ("are you sure?" popup) and abandon ("which vehicle
-to abandon?" popup), history (the full event history). This file
+The drawing code lives in this package: common (shared helpers), convoy_ui (convoy screen), hud_ui (the HUD
+on every run screen), map_system (the map and minimap), vehicles_screen, list_screens
+(survivors, missions), instructions_screen, loading_screen, event_ui (event / result popups), sites_popup (SCAVENGE popup) and screens (menu, map,
+title, lore, ending popup), background_screen (background choice and the read-only background info screen), achievements_screen
+(achievements screen), credits_screen (credits screen), confirm_popup ("are you sure?" popup) and abandon_popup ("which vehicle
+to abandon?" popup), history_screen (the full event history). This file
 only re-exports their names, including the old private ones, so `from ui import ...` keeps working.
 New code should import from the specific module.
 """
@@ -12,20 +13,20 @@ New code should import from the specific module.
 from .common import (
     _SCALED_CACHE, _SCALED_CACHE_LIMIT, CARD_BG, draw_paragraph, scaled_image, SCREEN_BG, whole_scale, wrap_items,
 )
-from .convoy import (
+from .convoy_ui import (
     _get_zombie_sprite, _ZOMBIE_SPRITE, _ZOMBIE_SPRITE_PATH, BACKGROUND_PATH,
     draw_background_zombies, draw_convoy_vehicles, draw_events, draw_info_panel, draw_lower, draw_scene,
     draw_scene_art, draw_zombie, get_background_image,
 )
-from .hud import draw_hud, health_color
+from .hud_ui import draw_hud, health_color
 from .vehicles_screen import (
-    _draw_vehicle_table, _table_font, _TABLE_HEADERS, _TABLE_HEADERS_COMPACT, _vehicle_table_rows,
-    _worst_case_cells, draw_vehicle_card, draw_vehicles_screen,
+    _draw_vehicle_table, _TABLE_HEADERS, _TABLE_HEADERS_COMPACT, _vehicle_table_rows,
+    draw_vehicle_card, draw_vehicles_screen,
 )
-from .lists import (
+from .list_screens import (
     _no_manager, _objective_lines, _STATUS_COLORS, draw_mission_card, draw_missions_screen, draw_survivors_screen,
 )
-from .instructions import (
+from .instructions_screen import (
     _instructions_plan, _INSTRUCTIONS_SCROLL, _layout_instructions, _PLAN_CACHE, draw_instructions_screen,
     reset_instructions_scroll, scroll_instructions, SCROLL_STEP,
 )
@@ -33,12 +34,13 @@ from .event_ui import (
     draw_event_overlay, draw_event_result_overlay, handle_event_click, handle_result_click, make_event_buttons,
     make_result_buttons,
 )
-from .history import clamp_history, draw_history_screen, history_max_scroll, history_page_rows
-from .sites import draw_site_popup
-from .credits import draw_credits_screen
-from .confirm import draw_confirm_popup
-from .abandon import draw_abandon_popup
-from .backgrounds import draw_background_screen
+from .history_screen import clamp_history, draw_history_screen, history_max_scroll, history_page_rows
+from .sites_popup import draw_site_popup
+from .credits_screen import draw_credits_screen
+from .confirm_popup import draw_confirm_popup
+from .abandon_popup import draw_abandon_popup
+from .background_screen import draw_background_info_screen, draw_background_screen
+from .achievements_screen import draw_achievements_screen
 from .screens import (
     draw_difficulty_screen, draw_end_overlay, draw_logo, draw_lore_screen, draw_map_screen,
     draw_menu_screen, draw_settings_screen, draw_title_screen, end_stats,
@@ -80,12 +82,12 @@ __all__ = [
     "_layout_instructions",
     "_no_manager",
     "_objective_lines",
-    "_table_font",
     "_text_in_rect",
     "_vehicle_table_rows",
-    "_worst_case_cells",
     "_wrap_items",
     "draw_abandon_popup",
+    "draw_achievements_screen",
+    "draw_background_info_screen",
     "draw_background_screen",
     "draw_background_zombies",
     "draw_confirm_popup",

@@ -1,13 +1,14 @@
 """Which missions / survivors the list screens show, and keeping their page numbers valid (no pygame).
 
-buttons.py and the drawing code only read from here; clamp_pages is the one place that writes the page numbers, and
-main.py calls it once per frame (after events, so a resize or a new list never leaves the page past the end).
+buttons.py and the drawing code only read from here; clamp_pages is the one place that writes the survivors, vehicles,
+missions and achievements page numbers, and main.py calls it once per frame (after events, so a resize or a new list never
+leaves the page past the end). The upgrade table's page is kept by upgrade_page / turn_upgrade_page (upgrade_page also
+drops a page turn that no longer belongs to the selection).
 """
 from achievement_data import ACHIEVEMENTS
 from layout import missions_layout, page_count, survivors_layout, vehicles_layout
-from layout.achievements import achievements_layout
-from layout.upgrade import upgrade_layout
-from vehicle_data import VEHICLE_SPECS
+from layout.achievements_layout import achievements_layout
+from layout.upgrade_layout import upgrade_layout
 
 
 def filtered_missions(game):
@@ -41,7 +42,8 @@ def clamp_pages(game, size):
         pages = page_count(survivor_total(game), survivors_layout(int(size[0]), int(size[1]))["per_page"])
         game.survivor_page = max(0, min(game.survivor_page, pages - 1))
     elif game.screen == "vehicles":
-        total = len(VEHICLE_SPECS)
+        from ui.vehicles_screen import vehicle_table_order   # lazy: ui imports paging, so a module-level import is circular
+        total = len(vehicle_table_order(game))   # the rows the table lists, as the screen, clicks and keys count them
         pages = page_count(total, vehicles_layout(int(size[0]), int(size[1]), total)["per_page"])
         game.vehicle_page = max(0, min(getattr(game, "vehicle_page", 0), pages - 1))
     elif game.screen == "missions":
@@ -59,7 +61,9 @@ def upgrade_page(game, size):
     g = upgrade_layout(int(size[0]), int(size[1]), len(ids))
     key = (game.selected_vehicle_type, game.selected_upgrade_id())
     turned = getattr(game, "upgrade_turned", None)   # (key, page) of the last page turn
-    if turned is not None and turned[0] == key:
+    if turned is not None and turned[0] != key:
+        game.upgrade_turned = turned = None   # another vehicle / upgrade was selected: forget the turn for good
+    if turned is not None:
         page = turned[1]
     else:
         chosen = key[1]

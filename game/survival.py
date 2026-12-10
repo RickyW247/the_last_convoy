@@ -3,7 +3,7 @@
 """
 import random
 
-from .history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
+from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from config import DIFFICULTIES
 
 
@@ -41,7 +41,7 @@ class SurvivalMixin:
         base_water = -(-people // self.survivors_per_water())   # Heatwave (weather.py)
         return max(1, int(base_food * mult + 0.5)), max(1, int(base_water * mult + 0.5))
 
-    def supply_forecast(self, days, extra_vehicles=0, rest=False):
+    def supply_forecast(self, days, extra_vehicles=0, rest=False, extra_food=0, extra_water=0):
         """Replay upkeep() for `days` days on today's stock: would survivors leave because food or water runs out?
         `rest=True` replays rest days (daily_use(rest=True)), as confirm_day_cost does for repair / upgrade / recover.
 
@@ -50,13 +50,15 @@ class SurvivalMixin:
         survivor leaves. A day with enough supplies lets people recover only gradually, so the worst case assumes
         nobody recovers and the counts stay as they are. Fewer adults than vehicles then
         loses vehicles: this assumes the worst, that every survivor who leaves is an adult. `extra_vehicles` counts a
-        vehicle about to be added. Supplies found on the way, events and horde attacks are not foreseen.
+        vehicle about to be added. Supplies found on the way, events and horde attacks are not foreseen, except
+        `extra_food` / `extra_water`: supplies that arrive before the first day's upkeep (what a scavenge is sure to find),
+        so a search that feeds the convoy does not warn that food or water will run out.
 
         Returns None when nobody would leave, else a dict: short ("food", "water" or "food and water"), leave
         (survivors who would leave) and vehicles (vehicles that could be lost).
         """
         self.sync_conditions()
-        food, water, people = self.food, self.water, self.survivors
+        food, water, people = self.food + extra_food, self.water + extra_water, self.survivors
         # [mild, severe] counts now, per need (worst-case simulation, so they are only ever pushed one way)
         stage = {"food": [self.conditions["hungry"], self.conditions["starving"]],
                  "water": [self.conditions["thirsty"], self.conditions["dehydrated"]]}
@@ -86,19 +88,21 @@ class SurvivalMixin:
         return {"short": " and ".join(name for name in ("food", "water") if name in empty), "leave": left,
                 "vehicles": vehicles}
 
-    def confirm_day_cost(self, action, label, extra_vehicles=0, retry=None):
+    def confirm_day_cost(self, action, label, extra_vehicles=0, retry=None, extra_food=0, extra_water=0, on_cancel=None):
         """For an action that takes a day (repair, upgrade, recovering a vehicle): True to go ahead.
 
-        When that day would cost a survivor (not enough food or water, see supply_forecast) or the convoy is overrun
-        (the horde gap is 0, so staying a day means another horde attack) the action does not go ahead yet and False
+        When that day would cost a survivor (not enough food or water, see supply_forecast) or the horde would attack
+        during it (horde_attack_risk: the convoy is overrun already, or the horde moves up and reaches it that day)
+        the action does not go ahead yet and False
         is returned. With `retry` (a no-argument function that does the same action again) an
         "are you sure?" popup opens (ask_confirm("daycost"), the text is in day_cost_pending["text"]); YES runs `retry`,
         which now goes ahead, NO does nothing. Without `retry` the old behaviour stays: the first press only warns in
         the log and pressing the same button again with nothing changed in between goes ahead. Any change (a day
         passing, supplies, survivors) asks again, so an old warning never counts.
         """
-        forecast = self.supply_forecast(1, extra_vehicles, rest=True)   # these actions are rest days
-        overrun = self.horde <= 0   # the horde is on the convoy: the day brings another attack (horde.py)
+        forecast = self.supply_forecast(1, extra_vehicles, rest=True, extra_food=extra_food, extra_water=extra_water)   # these actions are rest days
+        risk = self.horde_attack_risk()   # "certain" / "possible" / None: the horde moves first, so this looks at the day ahead (horde.py)
+        overrun = risk is not None
         if forecast is None and not overrun:
             self.day_warning = None
             return True
@@ -108,7 +112,12 @@ class SurvivalMixin:
             return True
         parts = []   # what the popup says: the horde first, then the supplies
         if overrun:
-            parts.append("The horde is on the convoy. This takes a day, so it will attack again and survivors will die.")
+            if self.horde <= 0:
+                parts.append("The horde is on the convoy. This takes a day, so it will attack again and survivors will die.")
+            elif risk == "certain":
+                parts.append("The horde will reach the convoy. This takes a day, so it will attack and survivors will die.")
+            else:
+                parts.append("The horde may reach the convoy. This takes a day, so it may attack and survivors could die.")
         if forecast is not None:
             lost = " and a vehicle could be lost with them" if forecast["vehicles"] else ""
             who = "a survivor would leave" if forecast["leave"] == 1 else f"{forecast['leave']} survivors would leave"
@@ -117,8 +126,9 @@ class SurvivalMixin:
         if retry is not None:
             self.day_warning = None
             self.day_cost_pending = {
-                "mark": mark, "retry": retry, "text": f"{text} Go ahead anyway?",
-                "title": "THE HORDE WILL ATTACK" if overrun else "A SURVIVOR WILL LEAVE"}   # ui/confirm.py
+                "mark": mark, "retry": retry, "on_cancel": on_cancel, "text": f"{text} Go ahead anyway?",
+                "title": ("THE HORDE MAY ATTACK" if risk == "possible" else "THE HORDE WILL ATTACK") if overrun
+                         else "A SURVIVOR WILL LEAVE" if forecast["leave"] == 1 else "SURVIVORS WILL LEAVE"}   # ui/confirm_popup.py
             self.ask_confirm("daycost")
             return False
         self.day_warning = mark
@@ -129,8 +139,22 @@ class SurvivalMixin:
         food_used, water_used = self.daily_use(rest=rest)
         food_short = self.food < food_used      # not enough to feed everyone today
         water_short = self.water < water_used
-        self.food = max(0, self.food - food_used)
-        self.water = max(0, self.water - water_used)
+        eaten = min(self.food, food_used)       # what was really used (the stock cannot go below 0)
+        drunk = min(self.water, water_used)
+        self.food -= eaten
+        self.water -= drunk
+        # Log what was used, mentioning only what was really used (never "0 food"); a shortage is bad news, so it is red.
+        used = [text for amount, text in ((eaten, f"{eaten} food"), (drunk, f"{drunk} water")) if amount > 0]
+        parts = []
+        if used:
+            parts.append(f"{' and '.join(used)} {'is' if len(used) == 1 else 'are'} consumed.")
+        if food_short or water_short:
+            lacking = " and ".join(name for name, short in (("food", food_short), ("water", water_short)) if short)
+            if parts:
+                parts.append(" ")   # same line: only the warning is coloured red
+            parts.append((f"Not enough {lacking} for everyone.", "bad"))
+        if parts:
+            self.say(compose(*parts))
         # Hunger / thirst stages, injuries and the survivors who leave or die of them (conditions.py).
         self.update_conditions(food_short, water_short)
 
@@ -142,7 +166,12 @@ class SurvivalMixin:
                 break
             self.day += 1
             low, high = self.horde_daily_range()
-            self.horde_km = min(self.horde_km + random.randint(low, high), self.convoy_km)
+            march = random.randint(low, high)
+            self.horde_km = min(self.horde_km + march, self.convoy_km)
+            self.advance_horde_front(march)   # it marches on even when it is held at the convoy (horde.py)
+            self.check_shore()   # the horde reached the coast: the ship sails, the run is lost
+            if self.status != "playing":
+                break
             self.upkeep(rest)
             if self.status == "playing":
                 self.clown_car_day()   # Big Top Surprise (the Clown Car): a random gift each day, after the day's supplies are used

@@ -14,6 +14,7 @@ LORE_DURATION = sum(len(p) / LORE_TYPING_CPS + LORE_PARAGRAPH_PAUSE for p in LOR
 class NavigationMixin:
     """The screen property (changing it cleans up after the screen that was left) and every action of the menus."""
     _screen = "title"
+    _screen_silent = False   # True while reset() sets its internal "convoy": not reported to the achievements
 
     achievement_page = 0    # the achievements screen's page (paging.clamp_pages keeps it valid)
 
@@ -25,7 +26,7 @@ class NavigationMixin:
 
     setup_difficulty = False   # True while the difficulty screen is the new-game step (background -> difficulty -> START GAME), not the pause-menu page
 
-    day_cost_pending = None   # for the "daycost" popup: {"mark", "retry", "text"} (see SurvivalMixin.confirm_day_cost)
+    day_cost_pending = None   # for the "daycost" popup: {"mark", "retry", "on_cancel", "text"} (see SurvivalMixin.confirm_day_cost)
 
     CONFIRM_ACTIONS = ("restart", "title", "quit", "daycost", "difficulty", "uninstall", "reset_achievements")
 
@@ -45,6 +46,8 @@ class NavigationMixin:
         ABANDON (vehicles screen), RESTART / TITLE confirmation or QUIT GAME (pause menu) and the title screen's
         "press ESC again to quit" end when their screen is left, and opening the missions screen refreshes which
         missions are available. (Nothing has to remember to do this at the places that change the screen.)"""
+        if not self._screen_silent:
+            self._achieve("on_screen", value)   # "Field Study"; before the early return so a screen set to itself still counts
         if value == self._screen:
             return
         self._screen = value
@@ -72,6 +75,7 @@ class NavigationMixin:
         """UPGRADE VEHICLE (vehicles screen): the upgrades of the selected, owned vehicle. BACK returns to the vehicles screen."""
         if self.status == "playing" and self.selected_vehicle_type in self.owned_vehicle_types():
             self.selected_upgrade = None   # the first upgrade is highlighted
+            self.upgrade_turned = None   # the table follows the selection again (see paging.upgrade_page)
             self.screen = "upgrade"
 
     def close_upgrade_screen(self):
@@ -231,6 +235,15 @@ class NavigationMixin:
         self.update_music()
 
     menu_stash = None   # a confirmation popup (daycost / uninstall) parked while the pause menu is over it
+    saves_direct = False   # True when the SAVE / LOAD page was opened straight from the title screen's LOAD GAME (its BACK returns to the title)
+
+    def close_saves(self):
+        """Leave the SAVE / LOAD page (its BACK, ESC, or the MENU button / O key). Opened from the pause menu it goes back
+        to the menu's own buttons; opened straight from the title screen's LOAD GAME it goes back to the title screen."""
+        self.menu_page, self.save_pending, self.save_message = "main", None, ""
+        if self.saves_direct:
+            self.saves_direct = False
+            self.close_menu()
 
     def popups_suspended(self):
         """True while the pause menu or one of its pages is showing: the popups of the run underneath (event, result,
@@ -252,7 +265,9 @@ class NavigationMixin:
     def toggle_menu(self):
         """The MENU button / O key, on every screen: opens the pause menu; on the pause menu itself it closes it
         again; on one of its pages (difficulty, settings, instructions) it goes back to the pause menu."""
-        if self.screen == "menu":
+        if self.screen == "menu" and self.menu_page == "saves":
+            self.close_saves()   # the SAVE / LOAD page: back to the pause menu (or the title screen), not out of the menu
+        elif self.screen == "menu":
             self.close_menu()
         elif self.screen in self.MENU_PAGES:
             self.show_menu_screen("menu")
@@ -387,11 +402,15 @@ class NavigationMixin:
             self.quit_requested = True
 
     def confirm_no(self):
-        """NO / ESC on the popup: close it and change nothing."""
+        """NO / ESC on the popup: close it and change nothing (a day-cost question can name what to do instead, e.g. the
+        SCAVENGE popup comes back: day_cost_pending["on_cancel"])."""
+        pending = self.day_cost_pending if self.confirm_popup == "daycost" else None
         self.confirm_popup = None
         self.day_cost_pending = None
         self.pending_difficulty = None
         self.uninstall_pending = None
+        if pending and pending.get("on_cancel"):
+            pending["on_cancel"]()
 
     def toggle_fullscreen(self):
         """Fullscreen on or off (settings screen, F11). Only the wanted mode is stored here: main.py has the window."""

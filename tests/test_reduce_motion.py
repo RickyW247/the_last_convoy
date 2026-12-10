@@ -1,11 +1,12 @@
 """Tests of the REDUCE MOTION accessibility option (theme.ACCESS["reduce_motion"], settings_store, the scene's animations).
 
-Run: python test_reduce_motion.py   (the scene check needs the full UI package and is skipped when it cannot be imported)
+Run: python -m tests.test_reduce_motion (from the game folder)  (the scene check needs the full UI package and is skipped when it cannot be imported)
 """
 import json
 import os
 import shutil
 import tempfile
+import unittest
 
 import settings_store
 import theme
@@ -72,10 +73,9 @@ def test_old_and_damaged_files_mean_off():
 
 def test_the_scene_stands_still():
     try:
-        from ui import convoy
+        from ui import convoy_ui as convoy
     except ImportError:
-        print("  (skipped: the UI package cannot be imported here)")
-        return
+        raise unittest.SkipTest("the UI package cannot be imported here")
     _clean_state()
     try:
         assert any(convoy.vehicle_bounce(ms, n) for ms in range(0, 2000, 10) for n in range(6)), "bounces by default"
@@ -93,7 +93,12 @@ def test_the_scene_stands_still():
 
 if __name__ == "__main__":
     tests = [value for key, value in sorted(globals().items()) if key.startswith("test_")]
+    skipped = 0
     for test in tests:
         print(test.__name__)
-        test()
-    print(f"{len(tests)} reduce-motion tests passed")
+        try:
+            test()
+        except unittest.SkipTest as skip:
+            print(f"  (skipped: {skip})")
+            skipped += 1
+    print(f"{len(tests) - skipped} reduce-motion tests passed, {skipped} skipped")

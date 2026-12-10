@@ -5,10 +5,10 @@ Game() is built without injected ones. Tests pass Game(music=NullAudio(), sound=
 """
 from achievement_data import BY_ID
 from achievements import AchievementTracker, default_path
-from background_data import DEFAULT_BACKGROUND, starting_upgrades, starting_vehicles
+from background_data import DEFAULT_BACKGROUND, starting_supplies, starting_upgrades, starting_vehicles
 from config import MAP_LAYOUT
 from .event_manager import EventManager
-from .history_log import add_entry
+from history_log import add_entry
 from map_data import NODES, START, choose_layout
 from .mission_manager import MissionManager
 from .null_audio import NullAudio
@@ -73,20 +73,6 @@ def _survivor_count():
     return property(get, set_)
 
 
-def _screen_property():
-    """The current screen name, stored in game._screen. Every change is reported to the achievements (on_screen), so
-    "Field Study" notices each screen however the navigation code switches to it."""
-    def get(self):
-        return getattr(self, "_screen", None)
-
-    def set_(self, value):
-        self._screen = value
-        if getattr(self, "achievements", None) is not None:
-            self._achieve("on_screen", value)
-
-    return property(get, set_)
-
-
 class StateMixin:
     """__init__, reset and the small bookkeeping every other part of Game uses (say, end_run, stop / vehicle counts)."""
     _say_kind = "line"      # the history kind of what say() logs: "result" while an event choice is being resolved (travel.py)
@@ -98,7 +84,6 @@ class StateMixin:
     food = _supply("food")
     water = _supply("water")
     scrap = _supply("scrap")
-    screen = _screen_property()      # also reports each screen shown to the achievements
     survivors = _survivor_count()   # also counts survivors_lost (reset() zeroes that once the starting convoy is set up)
 
     def __init__(self, music=None, sound=None, achievements=None):
@@ -169,11 +154,12 @@ class StateMixin:
     def reset(self):
         sandbox, self.sandbox = self.sandbox, False   # a fresh run starts from the normal amounts (set again at the end)
         self.map_layout_name = choose_layout(MAP_LAYOUT)   # a fresh run uses a random predefined map
-        self.fuel = 32
-        self.food = 24
-        self.water = 24
-        self.scrap = 5
-        self.survivors = 8
+        start = starting_supplies(self.background)   # the chosen background's starting amounts (background_data.py)
+        self.fuel = start["fuel"]
+        self.food = start["food"]
+        self.water = start["water"]
+        self.scrap = start["scrap"]
+        self.survivors = start["survivors"]
         # The starting convoy comes from the chosen background (background_data.py; Civilian = pickup, van and bus).
         # Some come with upgrades already installed, free (Corporate: the Semi-Truck with its Cargo Trailer).
         start_upgrades = starting_upgrades(self.background)
@@ -205,15 +191,27 @@ class StateMixin:
         self.status = "playing"
         self.travel_count = 0
         self.scene_scroll = 0
-        self.screen = "convoy"           # title, lore, convoy, map, vehicles, missions, survivors, menu (pause menu),
-                                         # difficulty, settings, credits, instructions or upgrade
+        # title, lore, convoy, map, vehicles, missions, survivors, menu (pause menu), difficulty, settings, credits,
+        # instructions or upgrade. Set quietly: reset() is not the player being shown the convoy screen (START GAME
+        # sets it again, and that one is reported by the screen setter in navigation.py).
+        self._screen_silent = True
+        try:
+            self.screen = "convoy"
+        finally:
+            self._screen_silent = False
         self.instructions_page = 0
-        self.selected_vehicle_type = "Semi-Truck"
+        # The vehicles screen opens on the first vehicle the convoy owns, so UPGRADE VEHICLE is available straight away
+        # (most backgrounds do not start with the Semi-Truck).
+        self.selected_vehicle_type = self.vehicles[0].vehicle_type if self.vehicles else "Semi-Truck"
         self.repairs_done = 0        # paid REPAIRs this run (the Civilian background refunds every other one)
         # vehicle type -> installed upgrade ids (kept when a vehicle is lost; see convoy.py). The starting upgrades count too.
         self.vehicle_upgrades = {t: list(vehicle.upgrades) for t, vehicle in
                                  ((v.vehicle_type, v) for v in self.vehicles) if vehicle.upgrades}
         self.selected_upgrade = None  # the highlighted row of the upgrade screen
+        self.convoy_drag = None      # a name label being pressed / dragged on the convoy scene (see ConvoyMixin.begin_convoy_press)
+        self.convoy_cursor = None    # vehicle type highlighted on the convoy scene by the keyboard ([ ] , .); not saved
+        self.convoy_selected = None  # vehicle type selected on the convoy scene: its arrows / info icon show, its order can change
+        self.convoy_reveal = None    # vehicle type the scene must scroll into view on its next draw (ui/convoy_ui.py)
         self.abandon_confirm = None  # vehicle type waiting for a second click to confirm abandoning
         self.abandon_pick = None     # vehicle highlighted in the "which vehicle to abandon?" popup (None: suggested)
         self.abandon_marks = None   # clear any leftover ticks from the previous run
@@ -242,6 +240,7 @@ class StateMixin:
         self.vehicles_gained = 0               # vehicles that joined through an event (effect_handler.gain_vehicle)
         self.vehicles_wrecked = 0              # vehicles destroyed (not abandoned) this run; "Scorched Earth" needs a win with 5
         self.survivors_lost = 0                # survivors lost this run, however (see _survivor_count); "Flawless Command" needs 0
+        self.survivors_launched = 0            # special survivors who escaped by rocket (effect_handler.launch_special): escaped, not lost
         self.end_reason = ""                   # why the run ended (shown on the ending screen)
         self.evacuation = None                 # the Pacific evacuation in progress (evacuation.py), None otherwise
         self.survivors_left_behind = 0         # survivors who did not fit on the ship
@@ -254,7 +253,12 @@ class StateMixin:
 
     def return_to_title(self):
         """From the ending screen: a fresh run, back to the title screen."""
-        self.reset()
+        was_first_launch = self.first_launch
+        self.first_launch = True   # reset() would flash the game music for the convoy screen; update_music below picks the title music
+        try:
+            self.reset()
+        finally:
+            self.first_launch = was_first_launch
         self.started = False
         self.screen = "title"
         self.update_music()
@@ -275,9 +279,18 @@ class StateMixin:
         """stops_visited() as an attribute, so a "run_stat" achievement can read it (achievement_data.py "Grand Tour")."""
         return self.stops_visited()
 
+    @property
+    def vehicles_added(self):
+        """Vehicles added to the convoy this run, however: recovered, found or gifted (vehicles_recovered) and given by an
+        event (vehicles_gained). A "run_stat" / "win_without_stat" achievement reads it ("Nothing Left Behind", "Old School")."""
+        return self.vehicles_recovered + self.vehicles_gained
+
     def vehicles_lost(self):
         """Vehicles no longer in the convoy, however they were lost (abandoned, left without a driver, events)."""
-        return max(0, self.vehicles_start + self.vehicles_recovered + self.vehicles_gained - len(self.vehicles))
+        total = self.vehicles_start + self.vehicles_recovered + self.vehicles_gained
+        if self.status == "lost":
+            return total   # the convoy is lost: the vehicle still standing (kept at 1 health, or broken down) is lost too
+        return max(0, total - len(self.vehicles))
 
     def end_run(self, status, message):
         self.status = status

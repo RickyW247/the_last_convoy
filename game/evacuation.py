@@ -3,6 +3,10 @@
 Reaching the coast no longer wins the run by itself. The convoy has reached the port, but it still has to secure
 passage on the last ship, and the ship has a limited number of berths (config.EVAC_BASE_BERTHS, raised by choices).
 
+The horde reaching the coast loses the run only while the convoy is still on the road (horde.check_shore). Once the
+evacuation has started the gap is just the buffer the choices spend: a choice that takes more gap than is left is paid
+as far as the gap goes and the rest becomes a horde attack, bigger the bigger the shortfall (gap_shortfall_attack).
+
 The sequence is three scripted events (event_data.py, "trigger": "evacuation", never drawn as ordinary or ambush
 events), one after the other: the port gate, the harbour master's quota and boarding under fire. Their choices use the
 usual effects plus "berths" (more places on the ship) and horde_gap (the same horde-distance system as everywhere
@@ -11,7 +15,7 @@ else; no separate timer). When the last result is dismissed the convoy boards: t
 
 Pygame-free, like the rest of the game package.
 """
-from config import EVAC_BASE_BERTHS, EVACUATION_ENABLED, people
+from config import EVAC_BASE_BERTHS, EVAC_OVERFLOW_ATTACK_KM, EVAC_OVERFLOW_ATTACK_MAX_SCALE, EVACUATION_ENABLED, people
 
 EVACUATION_EVENTS = ("evac_gate", "evac_quota", "evac_boarding")   # event_data ids, in the order they are played
 
@@ -37,6 +41,28 @@ class EvacuationMixin:
         before = self.evacuation["berths"]
         self.evacuation["berths"] = max(0, before + int(amount))
         return self.evacuation["berths"] - before
+
+    def gap_shortfall(self, loss):
+        """Km of a horde-gap loss of `loss` km that the gap left cannot pay (0 outside the evacuation)."""
+        return max(0, int(loss) - self.horde) if self.evacuating() else 0
+
+    def gap_shortfall_text(self, shortfall):
+        """What the result says when the horde attacks because the gap ran out: the horde gains `shortfall` km more
+        than the distance left, so it is at the gate. The scene follows the size of the attack (EVAC_OVERFLOW_ATTACK_KM
+        per ordinary attack)."""
+        scale = shortfall / EVAC_OVERFLOW_ATTACK_KM
+        if scale < 0.5:
+            story = "stragglers break through the gate and hit the convoy."
+        elif scale < 1.5:
+            story = "it tears into the convoy."
+        else:
+            story = "it floods through the gate and overruns the convoy!"
+        return f"The horde gains another {shortfall} km and is at the gate: {story}"
+
+    def gap_shortfall_attack(self, shortfall):
+        """The horde attacks because an event choice wanted `shortfall` km of gap that was no longer there: EVAC_OVERFLOW_ATTACK_KM
+        km count as one ordinary attack, at most EVAC_OVERFLOW_ATTACK_MAX_SCALE of them."""
+        self.horde_attack(min(EVAC_OVERFLOW_ATTACK_MAX_SCALE, shortfall / EVAC_OVERFLOW_ATTACK_KM))
 
     def begin_evacuation(self):
         """The convoy reached the coast: start the sequence (or win at once when config.EVACUATION_ENABLED is False)."""

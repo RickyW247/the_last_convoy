@@ -1,8 +1,9 @@
 """Tests of the weather (game/weather.py rules, config.WEATHER, ui/weather.py drawing).
 
-Run: python test_weather.py   (the drawing test needs pygame and is skipped without it; the rules need nothing)
+Run: python -m tests.test_weather (from the game folder)  (the drawing test needs pygame and is skipped without it; the rules need nothing)
 """
 import random
+import unittest
 
 import config
 from game import weather as weather_rules
@@ -177,8 +178,7 @@ def test_lightning_is_rare_and_slow():
     try:
         from ui.weather import LIGHTNING_PERIOD_MS, _lightning_alpha
     except ImportError:
-        print("  (skipped: pygame is not installed)")
-        return
+        raise unittest.SkipTest("pygame is not installed")
     on = [ms for ms in range(0, 120_000, 10) if _lightning_alpha(ms)]
     assert on and len(on) * 10 < 0.03 * 120_000   # lit for a few percent of the time at most
     starts = [ms for i, ms in enumerate(on) if i == 0 or ms - on[i - 1] > 300]   # the start of each flash (two pulses = one flash)
@@ -191,8 +191,7 @@ def test_every_weather_draws():
         import pygame
         from ui.weather import EFFECTS, draw_weather_back, draw_weather_front
     except ImportError:
-        print("  (skipped: pygame is not installed)")
-        return
+        raise unittest.SkipTest("pygame is not installed")
     assert set(EFFECTS) == set(config.WEATHER), "ui/weather.EFFECTS and config.WEATHER must list the same weather"
     scene = pygame.Rect(10, 10, 600, 180)
     for name in config.WEATHER:
@@ -213,7 +212,12 @@ def test_every_weather_draws():
 
 if __name__ == "__main__":
     tests = [value for key, value in sorted(globals().items()) if key.startswith("test_")]
+    skipped = 0
     for test in tests:
         print(test.__name__)
-        test()
-    print(f"{len(tests)} weather tests passed")
+        try:
+            test()
+        except unittest.SkipTest as skip:
+            print(f"  (skipped: {skip})")
+            skipped += 1
+    print(f"{len(tests) - skipped} weather tests passed, {skipped} skipped")

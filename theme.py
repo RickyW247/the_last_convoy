@@ -83,8 +83,8 @@ DISABLED_BG, DISABLED_TEXT = _PALETTE["DISABLED_BG"], _PALETTE["DISABLED_TEXT"]
 HORDE_STATE_COLORS = {"Distant": GREEN, "Approaching": YELLOW, "Close": ORANGE, "Overrun": RED}
 
 ACCESS = {"high_contrast": False, "colorblind": False, "reduce_motion": False}   # the accessibility options currently on
-# reduce_motion is not a palette: it switches the convoy scene's animations off (ui/convoy.py animation_time, vehicle_bounce,
-# draw_dust, the scroll; ui/weather.py; the wheels), so nothing moves except what the game itself changes.
+# reduce_motion is not a palette: it switches the convoy scene's animations off (ui/convoy_ui.py animation_time, vehicle_bounce,
+# draw_dust, the scroll; ui/weather_ui.py; the wheels), so nothing moves except what the game itself changes.
 
 
 def set_accessibility(high_contrast=None, colorblind=None, reduce_motion=None):
@@ -147,6 +147,20 @@ def _mono(size, bold=False):
     return font
 
 
+def pixel_font(px):
+    """The pixel font at a clean size `px` (8, 16, 24, 32 or 40): the same cached object _mono gives for a logical size that
+    draws at `px`. widgets.element_font uses it to give every text element its size for the current text-size setting."""
+    key = (px, False)
+    font = _FONT_CACHE.get(key)
+    if font is None:
+        try:
+            font = pygame.font.Font(PIXEL_FONT_PATH, px)
+        except (pygame.error, OSError):
+            font = pygame.font.SysFont(MONO_FONTS, px)
+        _FONT_CACHE[key] = font
+    return font
+
+
 # Every size is created once here and never scaled: screens pick the largest one that fits their space
 # (widgets.pick_font), so text stays sharp at any window size.
 # With the pixel font these names map to: TINY, SMALL = 8 px; MEDIUM, FONT, LARGE, LARGER = 16 px; TITLE, XLARGE = 24 px;
@@ -166,11 +180,11 @@ LARGER = _mono(26)
 XLARGE = _mono(30)
 XXLARGE = _mono(36)
 
-# TEXT_SIZES lists (logical pixel size, font) from the smallest up; widgets.scaled_font / text_ladder choose from it by
-# window size (15 px text in the default 1000 x 680 window, larger above that). The logical sizes are textscale.TEXT_PX
-# (the sizes the layout scales its rows by); with the pixel font several of them share one clean font.
+# TEXT_SIZES lists (logical pixel size, font) from the smallest up. The logical sizes are textscale.TEXT_PX (the sizes the
+# layout scales its rows by); with the pixel font several of them share one clean font. Screens get their fonts from
+# widgets.element_font (layout_sizes.py), not from this list.
 TEXT_SIZES = tuple((px, _mono(px)) for px in textscale.TEXT_PX)
-# textscale.TEXT_PX (which text_k / text_px snap to) must list exactly the sizes cached here, or a snapped size would
+# textscale.TEXT_PX (which text_k snaps to) must list exactly the sizes cached here, or a snapped size would
 # have no cached font. Fail loudly at import if one list is changed without the other.
 if tuple(px for px, _font in TEXT_SIZES) != textscale.TEXT_PX:
     raise ValueError(f"theme.TEXT_SIZES {tuple(px for px, _font in TEXT_SIZES)} and textscale.TEXT_PX "
@@ -186,8 +200,4 @@ def _distinct_largest_first(fonts):
     return tuple(seen)
 
 
-TEXT_FONTS = _distinct_largest_first(font for _px, font in reversed(TEXT_SIZES))   # largest first, for pick_font / fit_paragraph
-
-# Font ladders, largest first, for pick_font.
-BODY_FONTS = _distinct_largest_first((LARGE, FONT, MEDIUM, SMALL, TINY))
-HEAD_FONTS = _distinct_largest_first((HUGE, BIG, TITLE, FONT, SMALL))
+TEXT_FONTS = _distinct_largest_first(font for _px, font in reversed(TEXT_SIZES))   # largest first (hud_ui uses it to check a glyph exists in every font)

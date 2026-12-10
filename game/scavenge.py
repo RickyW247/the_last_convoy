@@ -3,12 +3,12 @@ survivors that can be found.
 """
 import random
 
-from .history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
+from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from config import (SCAVENGE_CREW_BASELINE, SCAVENGE_CREW_MAX, SCAVENGE_CREW_MIN, SCAVENGE_CREW_STEP,
                     VEHICLE_FIND_CHANCE_SCALE, VEHICLE_FIND_HEALTH, VEHICLE_SCAVENGE_ENABLED, people, scraps)
 from .event_manager import changes, snapshot
 from map_data import RARE_FUEL, SITE_VEHICLES, SITES, SURVIVOR_FINDS
-from vehicle_data import BONUS_VEHICLES
+from vehicle_data import BONUS_VEHICLES, VEHICLE_SPECS
 from .vehicle import Vehicle
 
 
@@ -46,22 +46,69 @@ class ScavengeMixin:
         self.say(compose((f"Found an abandoned {vehicle_type}", "good"), f" at the {site}!"))
 
     def _offer_found_vehicle(self):
-        """Ask whether to take the vehicle the search found (YES / NO popup, the same one the day-cost question uses)."""
-        if not self.found_vehicle or self.status != "playing":
-            self.found_vehicle = None
-            return
-        vehicle_type, _kind = self.found_vehicle
-        self.found_vehicle = None
+        """Hand the vehicle the search found over to the result popup: the offer (YES / NO popup, the same one the day-cost
+        question uses) opens only once the player has read the result and pressed OK (dismiss_result_and_offer), so
+        nobody decides before seeing what the search brought. The type rides on the result dict ("vehicle_offer"), so it
+        disappears with that popup if the run is restarted or loaded; nothing is left over in the game."""
+        found, self.found_vehicle = self.found_vehicle, None
+        result = self.event_manager.result
+        if found and self.status == "playing" and result is not None:
+            result["vehicle_offer"] = found[0]
+
+    def dismiss_result_and_offer(self):
+        """OK on a result popup (main.py): close it, and if it was a scavenge that found a vehicle, ask now whether to
+        take it. Nothing is asked when the run ended, or another popup (an event) is already waiting."""
+        result = self.event_result
+        self.dismiss_event_result()
+        vehicle_type = (result or {}).get("vehicle_offer")
+        if vehicle_type and self.status == "playing" and not self.event_result and not self.event_manager.active:
+            self._ask_take_vehicle(vehicle_type)
+
+    def _ask_take_vehicle(self, vehicle_type):
+        """Open the VEHICLE FOUND popup for `vehicle_type`. The offer lives only in the popup's day_cost_pending (its "mark"
+        is ("vehicle", day, type), see pending_vehicle_offer), so a save made while it waits can write it down and
+        restore_vehicle_offer can open the same popup again after loading."""
         self.day_warning = None
         self.day_cost_pending = {
             "mark": ("vehicle", self.day, vehicle_type), "retry": lambda: self.take_found_vehicle(vehicle_type),
+            "title": "VEHICLE FOUND",
             "text": f"You found an abandoned {vehicle_type}. It is free and takes no time, "
                     f"but it needs a driver and its upkeep uses more fuel. Take it?"}
         self.ask_confirm("daycost")
 
+    def pending_vehicle_offer(self):
+        """The vehicle type of a VEHICLE FOUND offer that is waiting for YES / NO, or None. The popup may be open, or parked
+        in menu_stash while the pause menu is over it (the SAVE / LOAD page is reached through the menu, so that is where
+        savegame looks). Other day-cost popups have a 5-part mark and are never mistaken for an offer."""
+        if self.confirm_popup == "daycost":
+            pending = self.day_cost_pending
+        elif self.menu_stash and self.menu_stash.get("confirm") == "daycost":
+            pending = self.menu_stash.get("day")
+        else:
+            return None
+        mark = (pending or {}).get("mark")
+        if isinstance(mark, tuple) and len(mark) == 3 and mark[0] == "vehicle":
+            return mark[2]
+        return None
+
+    def restore_vehicle_offer(self, vehicle_type):
+        """After loading a save that was made while an offer was waiting: open the same VEHICLE FOUND popup again.
+        Returns False (and offers nothing) when it no longer makes sense: no such vehicle, already owned, no spare adult
+        to drive it, or a bonus vehicle that is no longer unlocked (achievements can be reset between save and load)."""
+        if (not isinstance(vehicle_type, str) or vehicle_type not in VEHICLE_SPECS or self.status != "playing"
+                or vehicle_type in self.owned_vehicle_types() or self.adult_count() <= len(self.vehicles)):
+            return False
+        if (vehicle_type in BONUS_VEHICLES and not getattr(self, "sandbox", False)
+                and vehicle_type not in self.achievements.unlocked_vehicles()):
+            return False
+        self._ask_take_vehicle(vehicle_type)
+        return True
+
     def take_found_vehicle(self, vehicle_type):
         """YES: the scavenged vehicle joins the convoy for free (damaged, with the upgrades it once had). Counts as a
-        recovered vehicle. NO does nothing: the vehicle is left behind."""
+        recovered vehicle for this run (vehicles_recovered: "Nothing Left Behind" counts it, "Old School" is broken by it),
+        but NOT towards the lifetime "Salvage Legend" count, which only counts RECOVER VEHICLE (convoy.recover_vehicle).
+        NO does nothing: the vehicle is left behind."""
         if self.status != "playing" or vehicle_type in self.owned_vehicle_types():
             return False
         if self.adult_count() <= len(self.vehicles):
@@ -75,7 +122,7 @@ class ScavengeMixin:
         self.selected_vehicle_type = vehicle_type
         self.assign_survivors_to_vehicles()
         self.say(compose((f"The {vehicle_type} joined the convoy.", "good")))
-        self._achieve("on_vehicle_recovered")
+        self._achieve("check")   # re-check the run counts ("Nothing Left Behind"); not the lifetime counter (Salvage Legend)
         return True
 
     def current_sites(self):
@@ -93,12 +140,13 @@ class ScavengeMixin:
         if len(sites) > 1:
             self.selected_site = (self.selected_site + 1) % len(sites)
 
-    def find_survivors(self, chance, smallest, largest):
-        """Maybe find a group of survivors. Returns True if a group was found."""
+    def find_survivors(self, chance, smallest, largest, child_factor=1.0):
+        """Maybe find a group of survivors (child_factor: the site's multiplier on the child chance, see
+        map_data.SURVIVOR_FINDS). Returns True if a group was found."""
         if random.random() >= chance * self.recruit_chance_factor() * self.local_knowledge_factor():   # Untrusted Reputation (background_rules.py); Local Knowledge (the Postal Van)
             return False
         group = random.randint(smallest, largest)
-        joined = self.recruit_survivors(group)   # seats, survivor records, vehicle assignment, mission credit
+        joined = self.recruit_survivors(group, child_factor)   # seats, survivor records, vehicle assignment, mission credit
         left = group - joined
 
         if joined and left:
@@ -113,12 +161,40 @@ class ScavengeMixin:
 
     def start_scavenge(self):
         """SCAVENGE button / S key: with several sites at this stop, open the popup (pick a site, then confirm with
-        its SCAVENGE button); with one site there is nothing to choose, so it is searched at once."""
+        its SCAVENGE button); with one site there is nothing to choose, so it is searched at once (after the day-cost
+        confirmation when the convoy is overrun or supplies would run out)."""
         if self.status != "playing" or self.current_site() is None:
             return
         if len(self.current_sites()) > 1:
-            self.site_picker = True
+            self.site_picker = True   # the popup itself warns when the convoy is overrun (ui/sites_popup.py)
         else:
+            self._scavenge_checked()
+
+    def guaranteed_find(self, kind):
+        """The least food and water a search of this site kind brings in: the low end of its range, scaled by difficulty
+        and crew like _search_site does, and cut to the free cargo space (food and water share it). Used so the day-cost
+        warning does not fire when the search itself feeds the convoy. Flat vehicle bonuses are ignored (cautious)."""
+        finds = SITES.get(kind, {}).get("finds", {})
+
+        def least(resource):
+            span = finds.get(resource)
+            return self.crew_scaled(self.scaled_yield(span[0])) if span else 0
+
+        food, water = least("food"), least("water")
+        free, total = self.cargo_free(), food + water
+        if total > free:   # not everything fits: split the free space in proportion (rounded down, so still a lower bound)
+            food, water = (food * free // total, water * free // total) if total else (0, 0)
+        return food, water
+
+    def _scavenge_checked(self, from_picker=False):
+        """Scavenge the selected site after the day-cost check (confirm_day_cost): a day that would cost survivors (the
+        horde is on the convoy, or supplies run out) first opens the "are you sure?" popup; YES runs this again and it
+        goes ahead. The forecast counts what the search is sure to find, so searching a food site does not warn that
+        food will run out. `from_picker=True` (the SCAVENGE popup) makes NO on the confirmation reopen the picker."""
+        food, water = self.guaranteed_find(self.current_site())
+        if self.confirm_day_cost("scavenge", "SCAVENGE", retry=lambda: self._scavenge_checked(from_picker),
+                                 extra_food=food, extra_water=water,
+                                 on_cancel=self.open_site_picker if from_picker else None):
             self.scavenge()
 
     def select_site(self, index):
@@ -127,14 +203,19 @@ class ScavengeMixin:
             self.selected_site = index
 
     def scavenge_site(self, index):
-        """Close the popup and search the site with this index (see current_sites)."""
+        """Close the popup and search the site with this index (see current_sites), after the day-cost check."""
         self.site_picker = False
         if 0 <= index < len(self.current_sites()):
             self.selected_site = index
-            self.scavenge()
+            self._scavenge_checked(from_picker=True)
 
     def close_site_picker(self):
         self.site_picker = False
+
+    def open_site_picker(self):
+        """Show the site popup again (NO on the day-cost confirmation of a search started from it)."""
+        if self.status == "playing" and len(self.current_sites()) > 1:
+            self.site_picker = True
 
     def _capture(self, func, *args):
         """Run func(*args) and return the log lines it said (they still go to the log as well)."""
@@ -163,7 +244,7 @@ class ScavengeMixin:
         name = SITES.get(kind, {}).get("name", "the site")
         self.event_manager.show_result(f"Scavenged: {name}", "", " ".join(found + upkeep) or "Nothing was found.",
                                        changes(before, self))
-        self._offer_found_vehicle()   # a vehicle turned up: ask the player whether to take it
+        self._offer_found_vehicle()   # a vehicle turned up: the YES / NO question follows the result popup (dismiss_result_and_offer)
 
     def crew_factor(self):
         """Multiplier on what a search finds, from the number of survivors in the convoy (config.SCAVENGE_*): more people

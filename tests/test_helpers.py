@@ -103,8 +103,9 @@ class ConfigTests(unittest.TestCase):
 class ThemeTests(unittest.TestCase):
     def setUp(self):
         saved = dict(theme.ACCESS)
-        self.addCleanup(theme.set_accessibility, saved["high_contrast"], saved["colorblind"])
-        theme.set_accessibility(False, False)
+        self.addCleanup(theme.set_accessibility, high_contrast=saved["high_contrast"], colorblind=saved["colorblind"],
+                        reduce_motion=saved["reduce_motion"])
+        theme.set_accessibility(high_contrast=False, colorblind=False, reduce_motion=False)
 
     def test_normal_palette(self):
         self.assertEqual(theme.GREEN, (116, 178, 105))
@@ -133,7 +134,7 @@ class ThemeTests(unittest.TestCase):
     def test_none_leaves_an_option_as_it_is(self):
         theme.set_accessibility(high_contrast=True)
         theme.set_accessibility(colorblind=True)
-        self.assertEqual(theme.ACCESS, {"high_contrast": True, "colorblind": True})
+        self.assertEqual((theme.ACCESS["high_contrast"], theme.ACCESS["colorblind"]), (True, True))
 
     def test_horde_colours_follow_the_palette(self):
         self.assertIs(theme.HORDE_STATE_COLORS["Overrun"], theme.RED)

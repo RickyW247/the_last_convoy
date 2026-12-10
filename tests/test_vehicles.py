@@ -244,7 +244,7 @@ class UpgradeCatalogueTests(unittest.TestCase):
     def test_upgrade_types_are_real_vehicles(self):
         self.assertTrue(set(ALL_TYPES) <= set(VEHICLE_SPECS))
 
-    def test_every_vehicle_type_has_an_upgrade_and_the_trailer_fits_only_the_semi(self):
+    def test_every_vehicle_type_has_an_upgrade_and_the_semi_has_only_the_semi_trailer_as_cargo(self):
         self.assertTrue(all(upgrades_for(t) for t in ALL_TYPES))
         semi_cargo = [u["id"] for u in UPGRADES if "Semi-Truck" in u["types"] and u["category"] == "Cargo"]
         self.assertEqual(semi_cargo, ["semi_trailer"])
@@ -388,7 +388,7 @@ class GameUpgradeTests(unittest.TestCase):
         g = UpgradeGame()
         g.journey = object()
         self.assertEqual(g.upgrade_problem("semi_trailer"), g.UPGRADE_ROAD_MESSAGE)
-        g.journey, g.status = None, "defeat"
+        g.journey, g.status = None, "lost"
         self.assertEqual(g.upgrade_problem("semi_trailer"), "The run is over.")
 
     def test_a_vehicle_you_do_not_own_cannot_be_upgraded(self):

@@ -14,7 +14,7 @@ TYPING_SOUND_INTERVAL_MS = 55      # at most one typing sound per this many ms
 MAP_LAYOUT = None   # None: every run uses a random layout from map_data.LAYOUTS; 1-5 forces that layout (testing)
 
 # ---- Convoy screen ----
-# Size of the vehicles against the scrolling background (ui/convoy.vehicle_target_height). The TALLEST vehicle type is drawn
+# Size of the vehicles against the scrolling background (ui/convoy_ui.vehicle_target_height). The TALLEST vehicle type is drawn
 # this share of the background picture's height, so every vehicle keeps its size next to the vehicles and buildings painted
 # in the background at any window size, text size and scenery. The other vehicle types keep their size relative to it
 # (vehicle_data.VEHICLE_SCENE_SIZE still sizes each type individually). 0.40 matched the old fixed size; smaller = smaller vehicles.
@@ -24,38 +24,9 @@ VEHICLE_BACKGROUND_RATIO = 0.35
 # height (but never bigger than its normal size), so the vehicles stay readable while the background and zombies follow
 # the scene. Normal text is not affected. Set to 0 to turn the rule off.
 VEHICLE_MIN_SHARE = 0.38
-# Extra pixels between text lines (before the text-size factor is applied). INFO_LINE_GAP: the site descriptions in the
-# right-hand CURRENT STOP column. EVENTS_LINE_GAP: the RECENT EVENTS log in the wide layout (the compact layout's two-line
-# strip is not affected). 0 = the old, tight spacing.
-INFO_LINE_GAP = 4
-EVENTS_LINE_GAP = 4
 
-# ---- Line spacing of the other screens ----
-# Extra pixels between lines of text (before the text-size factor is applied, like INFO_LINE_GAP above). 0 = tight.
-# Where the screen's layout (layout/*.py) fixes the height of a box, a bigger gap makes the text drop to a smaller font
-# or lose a line instead of overflowing, so raise these in small steps.
-HUD_LINE_GAP = 4           # HUD, left block: THE LAST CONVOY / LOCATION / DAY: the MINIMUM gap (used to decide what fits; was a fixed 4)
-HUD_LINE_GAP_MAX = 16      # the same block: when the HUD has spare height, the gap grows up to this so the three lines spread out evenly
-HUD_TOP_PAD_MAX = 12       # the same block: extra space above the title (between it and the top of the HUD), when there is spare height
-VEHICLES_LINE_GAP = 4      # vehicles screen: the preview card (role, ability, stats), the help lines and the status lines
-SITES_LINE_GAP = 4         # SCAVENGE popup: the site descriptions
-INSTRUCTIONS_LINE_GAP = 4  # instructions screen: every paragraph and row
-DIFFICULTY_LINE_GAP = 4    # difficulty screen: the cards' stat lines, their blurbs and the notes at the bottom: the MINIMUM gap (used to decide
-                           # what fits, and the gap on a short window; layout/menus.py reserves room for it)
-DIFFICULTY_LINE_GAP_MAX = 12   # the same lines: in a taller window the gap grows up to this, as far as the text still fits (screens.py)
-EVENT_LINE_GAP = 14        # event popup: the description (was event_ui.EVENT_LINE_GAP, then 8)
-RESULT_LINE_GAP = 12       # event RESULT popup: the outcome and the list of changes (was a fixed 2, then 4)
-RESULT_SECTION_GAP = 14    # event RESULT popup: space above and below the RESULT heading and after the "You chose" line
-LORE_LINE_GAP = 6          # lore (story) screen (was a fixed 6)
-BACKGROUND_LINE_GAP = 6    # "choose your background" screen: the details text (was a fixed 6)
-CONFIRM_LINE_GAP = 4       # "are you sure?" popup (was a fixed 4)
-ABANDON_LINE_GAP = 2       # "abandon vehicles" popup message (was a fixed 2)
-END_LINE_GAP = 4           # victory / game over popup: the reason text (was a fixed 4)
-HISTORY_LINE_GAP = 6       # event history screen: space between rows, wrapped lines included (was max(6, 40% of the line height))
-MAP_INFO_SECTION_GAP = 16  # map screen: extra space between the groups of rows in the info panel
-MAP_INFO_LINE_GAP = 8      # map screen: the info panel under the map (selected stop, trip costs, warnings, description) (was a fixed 2)
 
-# Spinning wheels (ui/wheels.py): the wheels of a vehicle with an entry in wheels.VEHICLE_WHEELS (the Pickup Truck so far) turn on the
+# Spinning wheels (ui/wheels_ui.py): the wheels of a vehicle with an entry in wheels_ui.VEHICLE_WHEELS (the Pickup Truck so far) turn on the
 # convoy screen and the title screen. They follow the road animation clock, so they stop in the pause menu and spin faster
 # while SPACE is held. Revolutions per second of every wheel (1.5 looks like a steady drive; 0 = wheels stand still).
 WHEELS_ANIMATED = True
@@ -64,7 +35,31 @@ WHEEL_SPIN_REVS_PER_SECOND = 1.0
 # Fewer = choppier (6 is very jerky), more = smoother (36 or more looks nearly smooth). 12 = a jump of 30 degrees.
 WHEEL_STEPS_PER_REV = 12
 
+# Moving tracks (ui/wheels_ui.py): a tracked machine (the Bulldozer, the Excavator, the Tank) has no tyres to turn, so light and dark
+# bands run along its tracks instead, one band per link. The same switch (WHEELS_ANIMATED) and animation clock as the wheels.
+# How many links run past per second (0 = the tracks stand still). The bands jump between TREAD_STEPS positions per link, like
+# the wheels: fewer = choppier, more = smoother (the shading is built once for each position, so very high numbers cost memory).
+TREAD_LINKS_PER_SECOND = 6.0
+TREAD_STEPS = 10
+TREAD_PHASE = 0.37   # links: each vehicle's tracks start this much further along than the previous one's (so they do not all move in step)
+TREAD_SHADE = 0.5    # how much the bands change the track's colours (0 = nothing, 1 = black in the dark bands, double brightness in the light)
+TREAD_GLINT = 26     # extra brightness (0-255) in the light bands, so that dark tracks show them too
+
 MAP_BG_PIXEL_ART = False   # map screen / minimap background: True = chunky low-resolution pixel art, False = the PNG as drawn, smooth
+
+# Convoy picture warm-up (ui/warmup_ui.py): the vehicles' pictures, tyres and track shading are built ahead of time in the idle
+# time of the frames, so scrolling a long convoy for the first time does not stall. Each frame it may use whatever is left of
+# the frame's time (1000 / FPS ms minus what the frame already took), kept between MIN and MAX milliseconds. MIN is also the
+# time it always gets, even in a frame that was already too long, so it keeps making progress. False: pictures are built only
+# when they are first drawn (the old behaviour).
+WARMUP_ENABLED = True
+WARMUP_MIN_MS = 1.5
+WARMUP_MAX_MS = 8.0
+
+# The loading screen (shown when a run begins, while its sounds are read): how long one frame may spend decoding sounds. More makes
+# the bar fill faster but the window less responsive.
+LOADING_BUDGET_MS = 30.0
+LOADING_MIN_MS = 1200   # the loading screen shows at least this long, even when nothing is left to load (consistent for every run)
 
 # ---- Horde ----
 HORDE_START_KM = 150   # fallback only; the real starting gap comes from DIFFICULTIES["horde_start_km"]
@@ -75,7 +70,7 @@ HORDE_DAILY_ADVANCE_KM = (8, 12)   # trips now last several days, so the horde m
 HORDE_ATTACK_SURVIVOR_KILLS = (2, 4)
 HORDE_ATTACK_ESCALATION = 1
 HORDE_ATTACK_MIN_FRACTION = 0.3
-HORDE_ATTACK_VEHICLE_DAMAGE_PCT = (25, 40)
+HORDE_ATTACK_VEHICLE_DAMAGE_PCT = (25, 40)   # severity: % of the convoy's TOTAL max health, dealt as random hits (see DAMAGE_HIT_SIZE)
 HORDE_BAR_MAX_KM = 250
 DISTANT_MIN_KM = 150
 APPROACHING_MIN_KM = 80
@@ -88,11 +83,22 @@ FUEL_BASE_COST = 1
 # Fuel is used only when travelling (not on days spent scavenging or repairing). The starting convoy (pickup, van,
 # bus: consumption 8 + 10 + 18 = 36) uses 0.03 fuel per km; every vehicle added raises it. Lower = more fuel used.
 FUEL_USE_DIVISOR = 1200
-AMBUSH_CHANCE = 0.18        # per trip; each travel day rolls AMBUSH_CHANCE x AMBUSH_DAILY_FACTOR
-SCRAP_FIND_CHANCE = 0.13    # per trip; each travel day rolls SCRAP_FIND_CHANCE x AMBUSH_DAILY_FACTOR
-AMBUSH_DAILY_FACTOR = 0.4
-# The automatic road-ambush damage (used when no ambush event can be shown): a random % of every vehicle's maximum
-# health, before the convoy's defense absorbs part of it (Game.defense_reduction), and never less than
+AMBUSH_CHANCE = 0.15        # per trip; each travel day rolls AMBUSH_CHANCE x TRAVEL_DAILY_FACTOR
+SCRAP_FIND_CHANCE = 0.13    # per trip; each travel day rolls SCRAP_FIND_CHANCE x TRAVEL_DAILY_FACTOR
+TRAVEL_DAILY_FACTOR = 0.4   # scales both per-trip chances down to a per-travel-day chance
+# Damage pool (Game.damage_vehicles): ambushes, event damage, weather and horde attacks are a SEVERITY in % of the
+# convoy's TOTAL maximum health (after defense). That many health points are dealt in hits of DAMAGE_HIT_SIZE (the last
+# hit may be smaller), each hit on a random vehicle (front ones likelier, see DAMAGE_FRONT_BIAS), so tough vehicles outlast frail ones and
+# the convoy no longer wrecks together. A hit never takes more than the vehicle has left (the overkill is lost).
+# Road wear is the exception: it stays uniform (a % of EVERY vehicle's own maximum health).
+DAMAGE_HIT_SIZE = 10
+# Position in the line: the front of the convoy (the first vehicle, the left end of the scene) is hit more often. A
+# vehicle's odds of taking each hit fall evenly from the front vehicle (this many times) to the last one (1 times).
+# 1 = no bias (every vehicle equally likely), 3 = the front vehicle is hit three times as often as the last. Road wear
+# ignores it (it hurts every vehicle).
+DAMAGE_FRONT_BIAS = 3
+# The automatic road-ambush damage (used when no ambush event can be shown): a random severity in % of the convoy's
+# total maximum health, before the convoy's defense absorbs part of it (Game.defense_reduction), and never less than
 # AMBUSH_MIN_DAMAGE_PCT after that.
 AMBUSH_DAMAGE_PCT = (5, 13)
 AMBUSH_MIN_DAMAGE_PCT = 1
@@ -114,14 +120,14 @@ TRAVEL_EVENT_DELAY = 6.4
 TRAVEL_FAST_FORWARD = 4     # holding SPACE while travelling makes the delays pass this many times faster
 TRAVEL_ANIMATION_FAST_FORWARD = 4   # holding SPACE while travelling makes the road animation (scroll, bounce, dust, zombies) this many times faster; 1 = no speed-up
 
-# ---- Weather (game/weather.py rules, ui/weather.py drawing) ----
+# ---- Weather (game/weather.py rules, ui/weather_ui.py drawing) ----
 # Each travel day the weather may change (WEATHER_CHANGE_CHANCE), picked by weight for the scenery the convoy is driving
 # through (map_data.scenery_for: "city", "highway", "desert", "coast"); a weight of 0 / missing = never there. It only
 # acts on the road, one day at a time:
 #   speed          1.0 = no effect. Below 1.0 every travel day loses (1 - speed) of a day; each time those losses add up to a
 #                  whole day the trip gets one day longer ("the weather delays the convoy by a day"). So 0.70 = 30% slower.
 #   damage_chance  chance per travel day that the weather hurts the convoy (missing = never).
-#   damage_pct     (min, max) % of every vehicle's maximum health it costs then. Defense does not reduce it (defense is for
+#   damage_pct     (min, max) severity (% of the convoy's total maximum health, dealt as random hits) it costs then. Defense does not reduce it (defense is for
 #                  attackers, like road wear); only the very bad weather has it.
 # Side effects (v2.40), all only while the convoy is on the road (Game.journey), like everything else here:
 #   ambush_factor        multiplies the chance of a road ambush each travel day (poor visibility: Fog, Storm). Missing = 1.0.
@@ -147,7 +153,7 @@ WEATHER = {
                    "weights": {"city": 0.7, "highway": 0.7},
                    "note": "The cold slows the recovery of the injured."},
     "Sandstorm":  {"speed": 0.60, "damage_chance": 0.35, "damage_pct": (3, 6), "weights": {"desert": 2}},
-    "Heatwave":   {"speed": 0.85, "damage_chance": 0.25, "damage_pct": (2, 4), "survivors_per_water": 3,
+    "Heatwave":   {"speed": 0.85, "damage_chance": 0.25, "damage_pct": (2, 4), "survivors_per_water": 5,
                    "weights": {"desert": 2}, "note": "The heat makes everyone thirstier: more water is used."},
 }
 
@@ -155,17 +161,37 @@ WEATHER = {
 # Reaching the coast starts three scripted events (the port gate, the harbour master's quota, boarding under fire); then
 # min(survivors, berths) survivors escape. Choices can add berths. False: reaching the coast wins at once (old behaviour, for tests).
 EVACUATION_ENABLED = True
-EVAC_BASE_BERTHS = 16   # places on the last ship before any choice changes them
+EVAC_BASE_BERTHS = 24   # places on the last ship before any choice changes them
+# The ships sail once the horde reaches the shore (story_data.LORE): if the horde's leading edge gets to the Pacific Coast
+# before the convoy has boarded, the run is lost (horde.check_shore). The log warns once when it is this close (km).
+SHORE_WARNING_KM = 60
+# Once the evacuation has started the horde can no longer lose the run by reaching the coast. An event choice that takes
+# more horde gap than is left is paid as far as the gap goes; the rest becomes a horde attack (evacuation.py): every
+# EVAC_OVERFLOW_ATTACK_KM km that the gap could not pay count as one ordinary attack (horde_attack), at most
+# EVAC_OVERFLOW_ATTACK_MAX_SCALE attacks' worth.
+EVAC_OVERFLOW_ATTACK_KM = 8
+EVAC_OVERFLOW_ATTACK_MAX_SCALE = 3.0
 
 # ---- Repair and defense ----
 REPAIR_SCRAP_COST = 2
 REPAIR_FRACTION = 0.25
 DEFENSE_REDUCTION_PER_POINT = 1
 DEFENSE_REDUCTION_CAP = 60
+# Front-line bonus: the vehicle at the front of the convoy (the first one, the left end of the scene) adds this share of
+# its own defense stat to the convoy's total defense again (rounded; 0.5 = +50% of it, so a Humvee up front adds 8 and a
+# Scooter 0). It is part of Game.total_defense, so it only counts through the DEFENSE_REDUCTION_CAP above. 0 = no bonus.
+FRONT_DEFENSE_BONUS_FACTOR = 0.5
+# The front-bonus hints on the convoy screen (shown above the vehicles while one is selected): a vehicle only gets one while
+# at least this share of its body is inside the scene (0.5 = at least half, 1.0 = completely in view, 0 = any part).
+# The selected vehicle always gets its hint.
+FRONT_HINT_MIN_VISIBLE = 0.5
+# True: every other vehicle in view also shows what it WOULD add in the lead ("IF FIRST: +8 DEF", dimmed). False: only the
+# first vehicle's hint ("FIRST: +3 DEF") is shown while a vehicle is selected.
+FRONT_HINT_SHOW_IF_FIRST = False
 
 # ---- Consumption ----
-SURVIVORS_PER_FOOD = 5
-SURVIVORS_PER_WATER = 5
+SURVIVORS_PER_FOOD = 10
+SURVIVORS_PER_WATER = 10
 
 # ---- Survivor conditions (game/conditions.py) ----
 # A day without enough food or water, per survivor: (fed -> hungry, hungry -> starving, starving -> leaves the convoy),
@@ -198,7 +224,7 @@ WEATHER_REPORT_SHOWN = 3
 HORDE_ATTACK_INJURY_FRACTION = 0.25
 # The same for an automatic road ambush (travel.ambush, used when no ambush event can be shown): the share of the
 # survivors it wounds before the convoy's defense cuts it, rounded, so a strong defense can spare everyone.
-AMBUSH_INJURY_FRACTION = 0.10
+AMBUSH_INJURY_FRACTION = 0.08
 
 # ---- Vehicle special abilities (vehicle_data.VEHICLE_ABILITIES, design doc section 6) ----
 # Passive: they work automatically while the vehicle is in the convoy. Medical Care (Ambulance) uses MEDICAL_RECOVER_RATE above.
@@ -216,7 +242,7 @@ MILITARY_DEFENSE_BONUS = {
 # Military abilities (vehicle_data.VEHICLE_ABILITIES): each military vehicle has exactly ONE ability, and its defense bonus
 # above is part of it. Passive; owning several vehicles with the same ability does not stack the ability itself.
 #   Troop Transport (Armored Personnel Carrier): this many fewer survivors are wounded by each ambush / horde attack
-TROOP_TRANSPORT_INJURIES_SPARED = 1
+TROOP_TRANSPORT_INJURIES_SPARED = 2
 #   Armored Escort (Tank): vehicle damage from ambushes and horde attacks is cut by this percent (after the defense)
 ARMORED_ESCORT_DAMAGE_CUT_PCT = 25
 #   Supply Run (Military Cargo Truck): extra scrap from every successful search at the Military Base
@@ -226,7 +252,7 @@ COLD_STORAGE_FOOD_BONUS = 3
 #   Water Purification (Mobile Laboratory): extra water from every search that finds water (any site)
 WATER_PURIFICATION_BONUS = 3
 #   Fresh Rations (Food Truck): one food feeds this many MORE survivors per day (on top of SURVIVORS_PER_FOOD, so 5 -> 6)
-FRESH_RATIONS_SURVIVORS_PER_FOOD_BONUS = 1
+FRESH_RATIONS_SURVIVORS_PER_FOOD_BONUS = 2
 #   Rest Stop (Motorhome): on a rest day (repair, scavenge, install upgrade, recover a vehicle; NOT a travel day) the convoy uses
 #   this fraction of the food and water it would normally use (0.5 = half). Applied before the difficulty rounding; the minimum
 #   of 1 food and 1 water a day still holds.
@@ -247,7 +273,7 @@ CLOWN_CAR_GIFTS = {
     "scrap":    (22, (1, 3)),
     "fuel":     (16, (1, 2)),
     "repair":   (9,  (5, 10)),
-    "survivor": (4,  (1, 1)),
+    "survivor": (4,  (1, 2)),
     "vehicle":  (1,  (1, 1)),
 }
 #   Crowd Crusher (Monster Truck): the horde's daily attack on an overrun convoy kills this share fewer survivors (0.35 = 35% fewer,
@@ -286,7 +312,7 @@ SIGHTSEERS_SPECIAL_EVENT_FACTOR = 3
 PRESIDENTIAL_WILLING_BONUS = 0.2
 PRESIDENTIAL_SETTLEMENT_REFUSAL_FACTOR = 0.5
 PRESIDENTIAL_JOIN_COST_CUT = 0.25
-PRESIDENTIAL_EVAC_BERTHS = 4
+PRESIDENTIAL_EVAC_BERTHS = 10
 #   Child chance: each extra member of a group of two or more who join is a child with this chance (survivor_generator.generate_family).
 CHILD_JOIN_CHANCE = 0.4
 #   Curfew Patrol (Vintage Police Car): the child chance is multiplied by this, so children are less likely to join
@@ -323,16 +349,16 @@ CONSTRUCTION_ABILITY_EFFECTS = {
 #                   (supplies, survivors, injuries, vehicle damage, horde gap; gains and "vehicle_loss" are left alone).
 DIFFICULTIES = {
     "Easy":   {"consumption": 0.5, "horde": 0.5,  "scavenge": 1.5,  "horde_start_km": 200,
-               "bad_weather": 0.6, "severe_weather": 0.4, "ambush": 0.6, "ambush_harm": 0.75,
+               "bad_weather": 0.6, "severe_weather": 0.4, "ambush": 0.6, "ambush_harm": 0.7,
                "blurb": "Supplies last; the horde is slow; calm roads."},
     "Normal": {"consumption": 1.0, "horde": 1.0,  "scavenge": 1.0,  "horde_start_km": 150,
                "bad_weather": 1.0, "severe_weather": 1.0, "ambush": 1.0, "ambush_harm": 1.0,
                "blurb": "The standard experience."},
-    "Hard":   {"consumption": 1.25, "horde": 1.2,  "scavenge": 0.75, "horde_start_km": 100,
-               "bad_weather": 1.5, "severe_weather": 1.5, "ambush": 1.25, "ambush_harm": 1.25,
+    "Hard":   {"consumption": 1.5, "horde": 1.2,  "scavenge": 0.76, "horde_start_km": 100,
+               "bad_weather": 1.5, "severe_weather": 1.5, "ambush": 1.25, "ambush_harm": 1.5,
                "blurb": "Scarce supplies, faster horde, deadly roads."},
     "Extra Hard":   {"consumption": 1.5, "horde": 1.4,  "scavenge": 0.5, "horde_start_km": 70,
-               "bad_weather": 2.0, "severe_weather": 2.0, "ambush": 1.5, "ambush_harm": 1.5,
+               "bad_weather": 2.0, "severe_weather": 2.0, "ambush": 1.5, "ambush_harm": 1.8,
                "blurb": "The true zombie apocalypse experience."}
 }
 DIFFICULTY_ORDER = ["Easy", "Normal", "Hard"]   # the three cards the difficulty screen normally shows
@@ -349,7 +375,8 @@ def difficulty_names(game):
     return [SECRET_DIFFICULTY if (unlocked and name == SECRET_REPLACES) else name for name in DIFFICULTY_ORDER]
 
 # ---- Vehicle recovery ----
-# Site KEYS (the keys of map_data.SITES, not their display names) where vehicles are recovered and upgraded. convoy.py
+# Site KEYS (the keys of map_data.SITES, not their display names) where vehicles are recovered, and where an upgrade is
+# installed without losing a day (elsewhere an install costs a day: Game.upgrade_takes_day). convoy.py
 # checks at import that every key exists in map_data.SITES, so a renamed or mistyped key fails loudly.
 RECOVERY_SITE_KEYS = ("mixed", "repair", "military")   # Truck Stop, Repair Depot, Military Installation
 DEFAULT_RECOVERY_COST = 3  # scrap, for vehicle types missing from vehicle_data.RECOVERY_COSTS
@@ -373,9 +400,9 @@ VEHICLE_FIND_HEALTH = (0.40, 0.70)    # a scavenged vehicle starts with this sha
 # 8 x1.00, 12 x1.20, 20 x1.60, 28 or more x2.00 (the cap). Flat ability bonuses (Cold Storage, Fuel Reserve, Supply Run,
 # Water Purification) are NOT multiplied. A real find is never rounded down to nothing. STEP = 0 turns the rule off.
 SCAVENGE_CREW_BASELINE = 8
-SCAVENGE_CREW_STEP = 0.05
+SCAVENGE_CREW_STEP = 0.10
 SCAVENGE_CREW_MIN = 0.6
-SCAVENGE_CREW_MAX = 2.0
+SCAVENGE_CREW_MAX = 3.0
 
 # ---- Achievements (achievement_data.py, achievements.py; design doc section 20.5) ----
 # Completed achievements are saved in achievements.json (beside settings.json), so they survive restarts and new runs.
@@ -385,10 +412,12 @@ RECOVERED_VEHICLES_TARGET = 3     # Nothing Left Behind: vehicles recovered in o
 WINS_FOR_LONG_ROAD = 2            # The Long Road Again: runs won (the second win completes it)
 SPECIAL_EVENTS_GROUP = "special_survivor_events"   # event group (special_event_data.py) that "The Long Road Again" unlocks
 # Field Study (secret, unlocks the Mobile Laboratory): every one of these Game.screen values must have been shown at least
-# once (all runs together; kept in achievements.json). The first 13 are the ones listed in game/state.py; check the last
-# three ("background", "achievements", "history") against the screen names the game really uses, and add any screen missing.
+# once (all runs together; kept in achievements.json). The first 13 are the ones listed in game/state.py; the rest are
+# "background" (the selection screen), "achievements", "history" and "background_info" (YOUR BACKGROUND, opened in a run).
+# Add any screen the game gets later here, and to ALL_SCREENS in tests/test_screens.py.
 SCREENS_TO_VISIT = ("title", "lore", "background", "convoy", "map", "vehicles", "missions", "survivors", "menu",
-                    "difficulty", "settings", "credits", "instructions", "upgrade", "achievements", "history")
+                    "difficulty", "settings", "credits", "instructions", "upgrade", "achievements", "history",
+                    "background_info")
 SPEED_RUN_DAYS = 20               # Chequered Flag: the run must be won within this many days
 
 

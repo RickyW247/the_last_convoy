@@ -16,6 +16,7 @@ import pygame
 
 from vehicle_data import SPRITE_PLACEHOLDERS, VEHICLE_SCENE_SIZE
 from upgrade_data import TRAILER_SCENE_SIZE   # the towed trailers' size factors live with the upgrades
+from upgrade_overlays import OVERLAY_FILES, OVERLAY_LAYOUTS, has_overlay   # pieces that upgrades paste onto a vehicle's picture
 from .pixel_art import ART_BLOCK, COARSE, pixelate
 
 _ASSET_DIR = os.path.join(
@@ -23,9 +24,12 @@ _ASSET_DIR = os.path.join(
     "assets",
     "vehicles",
 )
+_UPGRADE_DIR = os.path.join(_ASSET_DIR, "upgrades")   # the pieces of upgrade_overlays.OVERLAY_FILES
+# The caches below are keyed by the vehicle type, or by (vehicle type, overlays) for a vehicle drawn with upgrade overlays.
 _SPRITE_CACHE = {}   # vehicle type -> loaded (or placeholder) sprite
 _COARSE_CACHE = {}
 _SOURCE_CACHE = {}   # vehicle type -> the full-resolution PNG (bottom trimmed), or None when it cannot be loaded
+_PIECE_CACHE = {}    # (file name, scale) -> an overlay piece at its size, or None when it cannot be loaded
 _PLACEHOLDER_SIZE = (40, 20)   # in art pixels: about the size of a real sprite at its low resolution
 _SPRITE_FILES = {
     "Pickup Truck": "pickup_truck.png",
@@ -88,6 +92,7 @@ _SPRITE_FILES = {
     "Wrecking Ball Truck": "wrecking_ball_truck.png",
     "Prototype Military Vehicle": "prototype_military_vehicle.png",
     "Formula 1 Car": "formula_1_car.png",
+    "Moon Rover": "moon_rover.png",
     # Not a vehicle type: the look of the Semi-Truck once its cargo upgrade (the trailer) is installed (upgrade_data.py,
     # Vehicle.sprite_type). Nothing iterates this table; the convoy scene sizes itself from the real vehicle types only.
     "Semi-Truck Trailer": "semi_truck_trailer.png",
@@ -138,31 +143,139 @@ def _placeholder_sprite():
     return sprite
 
 
-def get_vehicle_sprite(vehicle_type, coarse=False):
+def _applicable_overlays(vehicle_type, overlays):
+    """Only the overlays that have a layout for this vehicle (the others change nothing, so they must not make a second
+    cache entry), as (cache key, overlays)."""
+    overlays = tuple(o for o in overlays if has_overlay(vehicle_type, o))
+    return ((vehicle_type, overlays) if overlays else vehicle_type), overlays
+
+
+def _overlay_piece(filename, scale, flip=False):
+    """One overlay piece (assets/vehicles/upgrades) at `scale`, mirrored left to right when `flip`, cached; None (and one
+    warning) when it cannot be loaded."""
+    key = (filename, scale, flip)
+    if key not in _PIECE_CACHE:
+        path = os.path.join(_UPGRADE_DIR, filename)
+        try:
+            piece = pygame.image.load(path).convert_alpha()
+            if scale != 1.0:
+                piece = pygame.transform.smoothscale(
+                    piece, (max(1, round(piece.get_width() * scale)), max(1, round(piece.get_height() * scale))))
+            if flip:
+                piece = pygame.transform.flip(piece, True, False)
+        except (pygame.error, OSError) as exc:
+            print(f"Warning: could not load upgrade picture {path!r} ({exc}); it is left out.", file=sys.stderr)
+            piece = None
+        _PIECE_CACHE[key] = piece
+    return _PIECE_CACHE[key]
+
+
+def _pieces(vehicle_type, overlays):
+    """[(picture, x, y)] of every piece of `overlays` on this vehicle, in pasting order; x and y are measured from the top-left of
+    the vehicle's own PNG (negative: left of / above it). A piece that cannot be loaded is left out."""
+    placed = []
+    for overlay in overlays:
+        for piece, x, y, scale, *flip in OVERLAY_LAYOUTS[overlay][vehicle_type]:   # an optional 5th item True mirrors the piece
+            picture = _overlay_piece(OVERLAY_FILES[overlay][piece], scale, bool(flip and flip[0]))
+            if picture is not None:
+                placed.append((picture, x, y))
+    return placed
+
+
+def _overhang_of(vehicle_type, overlays, width):
+    """(left, top, right): how many PNG pixels the pieces stick out of a vehicle PNG `width` pixels wide at each side (0 for
+    a side where nothing does). Nothing is ever added at the bottom: the vehicle rests on the road by its bottom edge."""
+    left = top = right = 0
+    for picture, x, y in _pieces(vehicle_type, overlays):
+        left, top = max(left, -x), max(top, -y)
+        right = max(right, x + picture.get_width() - width)
+    return left, top, right
+
+
+_OVERHANG_CACHE = {}
+
+
+def overhang(vehicle_type, overlays=()):
+    """(left, top, right) in PNG pixels: how far the pieces of `overlays` stick out of the vehicle's own PNG (a front bumper at
+    the left, a roof rack or gun above it, a rear piece at the right). (0, 0, 0) when nothing does. The pictures that
+    get_vehicle_source / get_vehicle_sprite / get_rig_* return with overlays are this much bigger than the plain PNG:
+    the vehicle itself sits `left` pixels in from the left edge and `top` pixels down from the top."""
+    key, overlays = _applicable_overlays(vehicle_type, overlays)
+    if not overlays:
+        return 0, 0, 0
+    if key not in _OVERHANG_CACHE:
+        plain = get_vehicle_source(vehicle_type)
+        _OVERHANG_CACHE[key] = (0, 0, 0) if plain is None else _overhang_of(vehicle_type, overlays, plain.get_width())
+    return _OVERHANG_CACHE[key]
+
+
+def convoy_pads(vehicle_look, trailer, overlays, scale):
+    """(left, top, right) in SCREEN pixels of the room the overlay pieces need around a vehicle drawn at `scale` (screen pixels per
+    art pixel, as in ui/convoy.py), so the convoy can leave that room and keep the vehicle itself where it would be.
+    A vehicle with a trailer has no right pad (a piece there lies over the trailer)."""
+    left, top, right = overhang(vehicle_look, overlays)
+    if not (left or top or right):
+        return 0, 0, 0
+    factor = scale / block_size(vehicle_look)   # screen pixels per PNG pixel
+    return round(left * factor), round(top * factor), 0 if trailer else round(right * factor)
+
+
+def _add_overlays(vehicle_type, image, overlays, part="all"):
+    """The vehicle's full-resolution PNG with the pieces of each overlay pasted on (layouts: upgrade_overlays.py). A piece that
+    sticks out of the PNG is kept: the picture grows by overhang() at the left, top and right, and the vehicle's own PNG sits
+    at (left, top) in it. Without overlays (or when nothing sticks out) the picture keeps the PNG's size.
+    `part` splits the result into two layers of the SAME size, so the convoy scene can draw the spinning wheels between them
+    (wheels under the upgrade pieces): "base" is the vehicle's PNG alone, "pieces" is only the pasted pieces on a transparent
+    canvas, "all" (the default) is both in one picture."""
+    if not overlays:
+        return image
+    left, top, right = _overhang_of(vehicle_type, overlays, image.get_width())
+    size = (image.get_width() + left + right, image.get_height() + top)
+    if part == "pieces":
+        canvas = pygame.Surface(size, pygame.SRCALPHA)
+    elif left or top or right:
+        canvas = pygame.Surface(size, pygame.SRCALPHA)
+        canvas.blit(image, (left, top))
+    else:
+        canvas = image.copy()
+    if part != "base":
+        for picture, x, y in _pieces(vehicle_type, overlays):
+            canvas.blit(picture, (left + x, top + y))
+    return canvas
+
+
+def get_vehicle_sprite(vehicle_type, coarse=False, overlays=()):
     """Return a cached transparent pixel-art sprite facing left (west), at its true low resolution (about 1/4 of the PNG; finer for a vehicle whose scene size factor is above 1).
     With coarse=True: the same sprite with 2 x 2 art pixels merged (about 1/8 of the PNG). Draw either at a whole-number
-    scale (pixel_art.whole_scale)."""
+    scale (pixel_art.whole_scale).
+    `overlays`: the picture overlays of the installed upgrades (upgrade_data.overlays_of), pasted onto the sprite."""
+    key, overlays = _applicable_overlays(vehicle_type, overlays)
     if coarse:
-        if vehicle_type not in _COARSE_CACHE:
-            _COARSE_CACHE[vehicle_type] = _trim_empty_bottom(pixelate(get_vehicle_sprite(vehicle_type), COARSE))
-        return _COARSE_CACHE[vehicle_type]
-    if vehicle_type in _SPRITE_CACHE:
-        return _SPRITE_CACHE[vehicle_type]
+        if key not in _COARSE_CACHE:
+            _COARSE_CACHE[key] = _trim_empty_bottom(pixelate(get_vehicle_sprite(vehicle_type, False, overlays), COARSE))
+        return _COARSE_CACHE[key]
+    if key in _SPRITE_CACHE:
+        return _SPRITE_CACHE[key]
     filename = _SPRITE_FILES.get(vehicle_type)
     if filename is None:
         raise KeyError(f"Unknown vehicle type: {vehicle_type}")   # a programming error, not a missing file
-    path = os.path.join(_ASSET_DIR, filename)
-    try:
-        # A vehicle drawn bigger (vehicle_scene_size > 1) is shrunk less, so it has more art pixels; it is still drawn at
-        # the same whole-number scale as the rest, so every art pixel is the same size on screen.
-        block = SPRITE_BLOCK.get(vehicle_type) or ART_BLOCK["vehicle"] / vehicle_scene_size(vehicle_type)
-        # Trim again after shrinking: rounding in pixelate can leave a transparent row under the wheels even when the
-        # PNG itself was trimmed (the vehicle would then float above the road).
-        sprite = _trim_empty_bottom(pixelate(_trim_empty_bottom(pygame.image.load(path).convert_alpha()), block))
-    except (pygame.error, OSError) as exc:   # OSError covers FileNotFoundError and unreadable files
-        print(f"Warning: could not load vehicle sprite {path!r} ({exc}); drawing a placeholder.", file=sys.stderr)
+    # The PNG comes from get_vehicle_source (read and bottom-trimmed once, shared with the sharp picture, the wheels and the
+    # treads), so a vehicle's file is no longer loaded twice. get_vehicle_source prints the warning when it cannot be read.
+    source = get_vehicle_source(vehicle_type)
+    if source is None:
         sprite = _placeholder_sprite()
-    _SPRITE_CACHE[vehicle_type] = sprite   # the placeholder is cached too, so the file is not retried every frame
+    else:
+        try:
+            # A vehicle drawn bigger (vehicle_scene_size > 1) is shrunk less, so it has more art pixels; it is still drawn at
+            # the same whole-number scale as the rest, so every art pixel is the same size on screen.
+            block = block_size(vehicle_type)
+            # Trim again after shrinking: rounding in pixelate can leave a transparent row under the wheels even when the
+            # PNG itself was trimmed (the vehicle would then float above the road).
+            sprite = _trim_empty_bottom(pixelate(_add_overlays(vehicle_type, source, overlays), block))
+        except (pygame.error, ValueError) as exc:
+            print(f"Warning: could not shrink vehicle sprite {vehicle_type!r} ({exc}); drawing a placeholder.", file=sys.stderr)
+            sprite = _placeholder_sprite()
+    _SPRITE_CACHE[key] = sprite   # the placeholder is cached too, so the file is not retried every frame
     return sprite
 
 
@@ -221,7 +334,7 @@ _REFERENCE_HEIGHTS = {
     'Tank': 66,
     'Excavator': 70,
     'Bulldozer': 61,
-    'Crane Truck': 67,
+    'Crane Truck': 65,
     'Wrecking Ball Truck': 99,
     'Monster Truck': 94,
     'Armored Cash Truck': 74,
@@ -230,6 +343,7 @@ _REFERENCE_HEIGHTS = {
     'Mobile Laboratory': 89,
     'Food Truck': 66,
     'Prototype Military Vehicle': 100,
+    'Moon Rover': 86,
     'Formula 1 Car': 59,
 }
 
@@ -302,6 +416,7 @@ _REFERENCE_WIDTHS = {
     'Wrecking Ball Truck': 295,
     'Prototype Military Vehicle': 285,
     'Formula 1 Car': 204,
+    'Moon Rover': 284,
     'Semi-Truck Trailer': 395,
     'Utility Trailer': 163,
     'Flatbed Trailer': 184,
@@ -314,8 +429,39 @@ def reference_sprite_width(vehicle_type, coarse=False):
     the type is not in it). With coarse=True: the width of the coarse sprite (2 x 2 art pixels merged)."""
     fine = _REFERENCE_WIDTHS.get(vehicle_type)
     if fine is None:
-        fine = get_vehicle_sprite(vehicle_type).get_width()
+        size = _art_size(vehicle_type)   # worked out from the PNG's size: nothing is shrunk for it
+        fine = size[0] if size else get_vehicle_sprite(vehicle_type).get_width()
     return max(1, round(fine / COARSE)) if coarse else fine
+
+
+def _art_size(vehicle_type, overlays=()):
+    """(width, height) in art pixels of the sprite get_vehicle_sprite(vehicle_type, overlays=overlays) returns, worked out from
+    the full PNG's size and the block pixelate() would use, WITHOUT shrinking anything. None when the PNG cannot be loaded.
+
+    The width is exact. The height can be up to one art pixel more than the sprite's: get_vehicle_sprite trims a transparent
+    bottom row that only exists after the shrink (see tools/check_art_sizes.py), which this does not repeat."""
+    plain = get_vehicle_source(vehicle_type)
+    if plain is None:
+        return None
+    left, top, right = overhang(vehicle_type, overlays)   # (0, 0, 0) without overlays
+    block = block_size(vehicle_type)
+    return (max(1, round((plain.get_width() + left + right) / block)),
+            max(1, round((plain.get_height() + top) / block)))
+
+
+def art_rig_size(vehicle_look, trailer, overlays=()):
+    """(width, height) in art pixels of get_rig_sprite(vehicle_look, trailer, overlays=overlays) (the fine sprite), worked out
+    without building any sprite (same arithmetic as get_rig_sprite; see _art_size for the height). None when a PNG cannot be
+    loaded, so the caller can fall back to the sprite itself."""
+    vehicle = _art_size(vehicle_look, overlays)
+    if vehicle is None or not trailer:
+        return vehicle
+    tow, plain = _art_size(trailer), _art_size(vehicle_look)
+    if tow is None:
+        return None
+    pad = round(overhang(vehicle_look, overlays)[0] / block_size(vehicle_look))   # the vehicle's own part starts this far in
+    hitch = pad + plain[0] - rig_overlap(tow[0])                              # where the trailer starts
+    return max(vehicle[0], hitch + tow[0]), max(vehicle[1], tow[1])
 
 
 def reference_rig_width(vehicle_look, trailer, coarse=False):
@@ -325,7 +471,7 @@ def reference_rig_width(vehicle_look, trailer, coarse=False):
     if not trailer:
         return width
     tow = reference_sprite_width(trailer, coarse)
-    return width + tow - _rig_overlap(tow)
+    return width + tow - rig_overlap(tow)
 
 
 def reference_sprite_height(vehicle_type, coarse=False):
@@ -341,45 +487,61 @@ def reference_sprite_height(vehicle_type, coarse=False):
     return max(1, round(fine / COARSE)) if coarse else fine
 
 
-def get_vehicle_source(vehicle_type):
+def get_vehicle_source(vehicle_type, overlays=(), part="all"):
     """The vehicle's full-resolution PNG (transparent rows trimmed off the bottom, facing left), cached, or None when the
     file cannot be loaded (the caller then falls back to get_vehicle_sprite). For big pictures such as the vehicles
     screen's card: the PNGs are not perfectly regular pixel art, so shrinking them to ART_BLOCK and enlarging that by
-    3x / 4x makes them blurry; a smooth shrink of the original stays sharp."""
+    3x / 4x makes them blurry; a smooth shrink of the original stays sharp.
+    `overlays`: the picture overlays of the installed upgrades (upgrade_data.overlays_of), pasted onto the picture.
+    `part`: "all" (picture + pieces), "base" (the picture alone, on the same bigger canvas) or "pieces" (only the pieces, same
+    canvas; None when the vehicle has no applicable overlays): see _add_overlays."""
+    key, overlays = _applicable_overlays(vehicle_type, overlays)
+    if overlays:
+        plain = get_vehicle_source(vehicle_type)
+        cache_key = key if part == "all" else (key, part)
+        if cache_key not in _SOURCE_CACHE:
+            _SOURCE_CACHE[cache_key] = None if plain is None else _add_overlays(vehicle_type, plain, overlays, part)
+        return _SOURCE_CACHE[cache_key]
+    if part == "pieces":
+        return None
     if vehicle_type not in _SOURCE_CACHE:
         filename = _SPRITE_FILES.get(vehicle_type)
         if filename is None:
             raise KeyError(f"Unknown vehicle type: {vehicle_type}")
+        path = os.path.join(_ASSET_DIR, filename)
         try:
-            _SOURCE_CACHE[vehicle_type] = _trim_empty_bottom(
-                pygame.image.load(os.path.join(_ASSET_DIR, filename)).convert_alpha())
-        except (pygame.error, OSError):   # already reported by get_vehicle_sprite
-            _SOURCE_CACHE[vehicle_type] = None
+            _SOURCE_CACHE[vehicle_type] = _trim_empty_bottom(pygame.image.load(path).convert_alpha())
+        except (pygame.error, OSError) as exc:   # OSError covers FileNotFoundError and unreadable files
+            print(f"Warning: could not load vehicle sprite {path!r} ({exc}); drawing a placeholder.", file=sys.stderr)
+            _SOURCE_CACHE[vehicle_type] = None   # cached, so the file is not retried (and the warning not repeated) every frame
     return _SOURCE_CACHE[vehicle_type]
 
 
-def _block(name):
+def block_size(name):
     """Source pixels per art pixel of this sprite (as get_vehicle_sprite works it out)."""
     return SPRITE_BLOCK.get(name) or ART_BLOCK["vehicle"] / vehicle_scene_size(name)
 
 
-def _rig_overlap(trailer_width):
+def rig_overlap(trailer_width):
     return int(trailer_width * TRAILER_HITCH_OVERLAP)
 
 
-def get_rig_sprite(vehicle_look, trailer, coarse=False):
+def get_rig_sprite(vehicle_look, trailer, coarse=False, overlays=()):
     """The vehicle and the trailer it tows as ONE art-pixel sprite (vehicle in front on the left, trailer behind it on the
     right, wheels on the same road line, hitch overlapping a little). Without a trailer: the vehicle's own sprite."""
-    sprite = get_vehicle_sprite(vehicle_look, coarse)
+    sprite = get_vehicle_sprite(vehicle_look, coarse, overlays)   # `overlays`: the vehicle's upgrade overlays (a trailer has none)
     if not trailer:
         return sprite
-    key = (vehicle_look, trailer, coarse)
+    key = (vehicle_look, trailer, coarse, _applicable_overlays(vehicle_look, overlays)[1])
     if key not in _RIG_CACHE:
         tow = get_vehicle_sprite(trailer, coarse)
-        overlap = _rig_overlap(tow.get_width())
-        rig = pygame.Surface((sprite.get_width() + tow.get_width() - overlap, max(sprite.get_height(), tow.get_height())),
+        overlap = rig_overlap(tow.get_width())
+        # The vehicle's own part of `sprite` starts `pad` pixels in from its left edge when overlay pieces stick out (overhang).
+        pad = round(overhang(vehicle_look, overlays)[0] / block_size(vehicle_look) / (COARSE if coarse else 1))
+        hitch = pad + get_vehicle_sprite(vehicle_look, coarse).get_width() - overlap   # where the trailer starts
+        rig = pygame.Surface((max(sprite.get_width(), hitch + tow.get_width()), max(sprite.get_height(), tow.get_height())),
                              pygame.SRCALPHA)
-        rig.blit(tow, (sprite.get_width() - overlap, rig.get_height() - tow.get_height()))   # behind: drawn first
+        rig.blit(tow, (hitch, rig.get_height() - tow.get_height()))   # behind: drawn first
         rig.blit(sprite, (0, rig.get_height() - sprite.get_height()))
         _RIG_CACHE[key] = rig
     return _RIG_CACHE[key]
@@ -387,27 +549,31 @@ def get_rig_sprite(vehicle_look, trailer, coarse=False):
 
 def rig_dust_points(vehicle_look, trailer, vehicle_fractions, trailer_fractions, coarse=False):
     """Wheel dust points (fractions of the rig's width) of a vehicle and its trailer drawn by get_rig_sprite."""
-    vw = get_vehicle_sprite(vehicle_look, coarse).get_width()
-    tw = get_vehicle_sprite(trailer, coarse).get_width()
-    total = vw + tw - _rig_overlap(tw)
-    return tuple(f * vw / total for f in vehicle_fractions) + tuple((vw - _rig_overlap(tw) + f * tw) / total
+    vw = reference_sprite_width(vehicle_look, coarse)   # the same widths the sprites have, without building them
+    tw = reference_sprite_width(trailer, coarse)
+    total = vw + tw - rig_overlap(tw)
+    return tuple(f * vw / total for f in vehicle_fractions) + tuple((vw - rig_overlap(tw) + f * tw) / total
                                                                     for f in trailer_fractions)
 
 
-def get_rig_source(vehicle_look, trailer):
+def get_rig_source(vehicle_look, trailer, overlays=(), part="all"):
     """Full-resolution picture of a vehicle with its trailer (for the upgrade screen's card), or None when a PNG cannot be
     loaded. The trailer is resized so that it keeps the size relative to the vehicle it has in the convoy scene."""
-    vehicle, tow = get_vehicle_source(vehicle_look), get_vehicle_source(trailer)
+    vehicle, tow = get_vehicle_source(vehicle_look, overlays, part), get_vehicle_source(trailer)
     if vehicle is None or tow is None:
         return None
-    key = ("source", vehicle_look, trailer)
+    full = get_vehicle_source(vehicle_look, overlays)   # the layers all have the size of the whole picture
+    key = ("source", vehicle_look, trailer, _applicable_overlays(vehicle_look, overlays)[1], part)
     if key not in _RIG_CACHE:
-        ratio = _block(vehicle_look) / _block(trailer)
+        ratio = block_size(vehicle_look) / block_size(trailer)
         tow = pygame.transform.smoothscale(tow, (max(1, round(tow.get_width() * ratio)), max(1, round(tow.get_height() * ratio))))
-        overlap = _rig_overlap(tow.get_width())
-        rig = pygame.Surface((vehicle.get_width() + tow.get_width() - overlap, max(vehicle.get_height(), tow.get_height())),
+        overlap = rig_overlap(tow.get_width())
+        _left, _top, right = overhang(vehicle_look, overlays)   # overlay pieces sticking out of the vehicle's PNG (a trailer has none)
+        hitch = vehicle.get_width() - right - overlap   # where the trailer starts: the vehicle's own PNG ends `right` pixels before the picture does
+        rig = pygame.Surface((max(full.get_width(), hitch + tow.get_width()), max(full.get_height(), tow.get_height())),
                              pygame.SRCALPHA)
-        rig.blit(tow, (vehicle.get_width() - overlap, rig.get_height() - tow.get_height()))
+        if part != "pieces":   # the pieces layer holds only the vehicle's upgrade pieces, never the trailer
+            rig.blit(tow, (hitch, rig.get_height() - tow.get_height()))
         rig.blit(vehicle, (0, rig.get_height() - vehicle.get_height()))
         _RIG_CACHE[key] = rig
     return _RIG_CACHE[key]

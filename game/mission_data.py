@@ -9,7 +9,12 @@ Each mission contains:
 - prerequisites: Mission IDs that must be completed first.
 - objectives: List of objectives to complete.
 - rewards: Rewards granted upon completion.
-- failure_conditions: Conditions that cause mission failure.
+- failure_conditions: Conditions that cause mission failure (a failed mission stays failed for the run):
+    {"type": "vehicle_lost", "vehicle": name, "from_stage": n, optional "reason": text}: the convoy no longer owns that
+      vehicle (destroyed, abandoned or given up) while the mission is at stage n (0-based) or later. Use the stage AFTER
+      the one whose event hands the vehicle out. (MissionManager.check_failures)
+    {"type": "event_failed", "event_id": id, optional "reason": text}: that mission event was resolved with a risky choice
+      whose roll went wrong. (MissionManager.on_event_resolved)
 
 Multi-stage missions: instead of "objectives", give a mission a "stages" list. Each stage is a dict with "title",
 "description", "objectives" and optional "rewards" (paid when that stage is done). Stages are played in order; the
@@ -34,14 +39,26 @@ Supported objective types:
   "declines_mission". Declining ("not now") brings it back at the next stop.
   An event objective may add "escorts": a special survivor key the event brings aboard. Once that objective is met, the
   mission fails at once if the survivor leaves, even before the stage with the escort objective starts.
+  Any objective may add "guards": a special survivor key kept aboard while that objective is still open (the mission
+  fails if he leaves). Once it is met he is free to go: Rocket Man's launch pad event lifts him off ("rocket_load" effect).
 - stockpile: HOLD at least "target" of a resource ("resource": fuel, food, water or scrap) in the convoy at the same
   time as every other objective of the mission. Not cumulative: progress is the amount currently held (capped at the
   target), so it falls again when the resource is spent, and spending what was collected does not count.
+- deliver: decided when the run ends (like escort): the objective is met when the run is WON and everything it lists holds
+  at that moment, otherwise the mission FAILS (MissionManager.on_run_ended). It never blocks the stage's "event" objective.
+    "vehicle": a vehicle type that must still be in the convoy
+    "children": at least this many children must have boarded the ship
+    "special_any": [special survivor keys]: at least one of them must have boarded, optionally only when "if_flag" is set
+      ("if_flag": the "mission_flag" of an event choice, see mission_event_data.py); "group": how the failure text names them
 - escort: keep the special survivor "special" (a key of survivor_data.SPECIAL_SURVIVORS) in the convoy until the run ends.
   The mission FAILS the moment that survivor is no longer aboard (left, died or was lost), and the objective is met only
   when the run ends with the survivor still aboard (MissionManager.on_run_ended: the Pacific evacuation succeeded). It never
   blocks the stage's "event" objective from opening (MissionManager.pending_event_ids ignores it).
 """
+
+# The Travelling Circus: survivor_data.SPECIAL_SERIES["the_travelling_circus"]["members"] (the clown car's twelve).
+CIRCUS_CREW = ("circus_bubbles", "circus_felix", "circus_ruby", "circus_bruno", "circus_luna", "circus_dizzy",
+               "circus_bella", "circus_sparky", "circus_rosie", "circus_twinkle", "circus_buttons", "circus_charlie")
 
 MISSIONS = [
     {
@@ -314,7 +331,11 @@ MISSIONS = [
             {"type": "resource", "resource": "scrap", "amount": 12},
             {"type": "resource", "resource": "fuel", "amount": 10},
         ],
-        "failure_conditions": [],
+        # Both ways through the wreckage are risky: a roll that goes wrong still opens the road, but the mission is lost.
+        "failure_conditions": [
+            {"type": "event_failed", "event_id": "heavy_machinery",
+             "reason": "The attempt to clear the road went wrong."},
+        ],
     },
     {
         "id": "last_broadcast",
@@ -333,10 +354,13 @@ MISSIONS = [
             },
             {
                 "title": "Broadcast from the End",
-                "description": "The van's transmitter eats fuel. Fill the tanks, then transmit.",
+                "description": "The van's transmitter eats fuel. Fill the tanks and keep the van alive until City 4, the "
+                               "last city before the coast, then transmit.",
                 "objectives": [
                     {"type": "vehicle", "vehicle": "TV Broadcasting Van", "target": 1, "description": "Keep the news van"},
                     {"type": "stockpile", "resource": "fuel", "target": 20, "description": "Hold 20 fuel"},
+                    {"type": "destination", "stop_id": 4, "target": 1,
+                     "description": "Reach City 4, the last city before the coast"},   # id 4 is City 4 in every layout
                     {"type": "event", "event_id": "tv_broadcast", "target": 1, "description": "Make the broadcast"},
                 ],
             },
@@ -346,7 +370,8 @@ MISSIONS = [
             {"type": "resource", "resource": "water", "amount": 10},
             {"type": "survivors", "amount": 1},
         ],
-        "failure_conditions": [],
+        # The van is handed out in stage 0; from stage 1 on, losing it fails the mission.
+        "failure_conditions": [{"type": "vehicle_lost", "vehicle": "TV Broadcasting Van", "from_stage": 1}],
     },
     {
         "id": "sweet_tooth",
@@ -371,12 +396,21 @@ MISSIONS = [
                     {"type": "event", "event_id": "ice_cream_van", "target": 1, "description": "Meet the children"},
                 ],
             },
+            {
+                "title": "A Place on the Ship",
+                "description": "The children have had their ice cream. Now keep them safe, and the van running, all the way "
+                               "to the last ship: at least 6 children must be aboard when it sails.",
+                "objectives": [
+                    {"type": "deliver", "children": 6, "target": 1, "description": "Get 6 children onto the ship"},
+                ],
+            },
         ],
         "rewards": [
             {"type": "resource", "resource": "food", "amount": 10},
             {"type": "resource", "resource": "water", "amount": 6},
         ],
-        "failure_conditions": [],
+        # The van is handed out in stage 0; from stage 1 on, losing it fails the mission.
+        "failure_conditions": [{"type": "vehicle_lost", "vehicle": "Ice Cream Van", "from_stage": 1}],
     },
     {
         "id": "strange_music",
@@ -400,12 +434,23 @@ MISSIONS = [
                     {"type": "event", "event_id": "travelling_circus", "target": 1, "description": "Find the circus"},
                 ],
             },
+            {
+                "title": "The Last Show",
+                "description": "The troupe has nowhere left to play but the end of the road. Bring the clown car to the "
+                               "ship. If the performers came aboard too, at least one of them must sail with you.",
+                "objectives": [
+                    {"type": "deliver", "vehicle": "Clown Car", "target": 1,
+                     "special_any": CIRCUS_CREW, "if_flag": "circus_crew", "group": "the troupe",
+                     "description": "Bring the clown car (and a performer) to the ship"},
+                ],
+            },
         ],
         "rewards": [
             {"type": "resource", "resource": "food", "amount": 8},
             {"type": "resource", "resource": "scrap", "amount": 8},
         ],
-        "failure_conditions": [],
+        # The car is handed out in stage 1; from stage 2 (the last show) on, losing it fails the mission.
+        "failure_conditions": [{"type": "vehicle_lost", "vehicle": "Clown Car", "from_stage": 2}],
     },
     {
         "id": "the_package",
@@ -455,7 +500,71 @@ MISSIONS = [
             {"type": "resource", "resource": "scrap", "amount": 15},
             {"type": "survivors", "amount": 2},
         ],
-        "failure_conditions": [],
+        # The limousine is handed out in stage 1 (the garage); from stage 2 on, losing it fails the mission. The escort
+        # objective (the President) is a failure condition of its own.
+        "failure_conditions": [{"type": "vehicle_lost", "vehicle": "Presidential Limo", "from_stage": 2}],
+    },
+    {
+        "id": "rocket_man",
+        "title": "Rocket Man",
+        "description": "A garbled radio message claims the world's richest man has a rocket, a launch pad on the coast "
+                       "and no way to reach it. He is sure space is the one place the horde cannot follow.",
+        "prerequisites": ["long_haul"],
+        "stages": [
+            {
+                "title": "A Message from Orbit",
+                "description": "Somebody keeps repeating the same message on every frequency. Find out who.",
+                "objectives": [
+                    {"type": "event", "event_id": "rocket_distress", "target": 1, "description": "Answer the call"},
+                ],
+            },
+            {
+                "title": "The Bunker",
+                "description": "The signal's coordinates lead to a sealed bunker. Fuel is the price of a rocket, so fill "
+                               "the tanks before you knock.",
+                "objectives": [
+                    {"type": "stockpile", "resource": "fuel", "target": 30, "description": "Hold 30 fuel"},
+                    {"type": "event", "event_id": "rocket_bunker", "target": 1, "description": "Open the bunker"},
+                ],
+                "rewards": [{"type": "resource", "resource": "scrap", "amount": 8}],
+            },
+            {
+                "title": "Elon Aboard",
+                "description": "Elon Musk wants a seat. Make room, then carry him towards the launch pad.",
+                "objectives": [
+                    {"type": "event", "event_id": "rocket_boarding", "target": 1, "description": "Take Elon aboard",
+                     "escorts": "elon_musk"},   # once met, losing him fails the mission at once
+                ],
+            },
+            {
+                "title": "The Launch Pad",
+                "description": "The Starship stands on the coast, beyond City 4. Get Elon there, choose who flies with him "
+                               "and ready it for launch before the horde arrives. When it lifts off with him aboard, "
+                               "the mission is won: he does not need the ship. Everybody aboard escapes with him, but the "
+                               "more people you send, the riskier the launch.",
+                "objectives": [
+                    {"type": "travel", "target": 2, "description": "Complete 2 journeys"},
+                    {"type": "destination", "min_axis": 430, "target": 1, "description": "Reach City 4"},
+                    # The loading event comes first (an event objective opens in order, once the others are met): its
+                    # choice is remembered as a mission flag that the launch pad reads (event_manager.py, Rocket Man section).
+                    {"type": "event", "event_id": "rocket_loading", "target": 1, "description": "Choose who flies"},
+                    {"type": "event", "event_id": "rocket_launch_pad", "target": 1, "description": "Launch the rocket",
+                     "guards": "elon_musk"},   # losing him before liftoff fails the mission; his liftoff does not
+                ],
+            },
+        ],
+        "rewards": [
+            {"type": "resource", "resource": "fuel", "amount": 15},
+            {"type": "resource", "resource": "scrap", "amount": 20},
+            {"type": "survivors", "amount": 2},
+        ],
+        # No vehicle is handed out. The mission is won when the rocket lifts off with Elon aboard (the "rocket_load" effect of
+        # rocket_launch_pad removes him from the convoy as an escapee). A rocket that blows up on the pad (a failed roll
+        # on either launch choice) and Elon leaving or dying before liftoff are the two ways to lose it.
+        "failure_conditions": [
+            {"type": "event_failed", "event_id": "rocket_launch_pad",
+             "reason": "The Starship exploded on the launch pad."},
+        ],
     },
     {
         "id": "armour_up",
@@ -488,6 +597,7 @@ MISSIONS = [
             {"type": "resource", "resource": "fuel", "amount": 15},
             {"type": "resource", "resource": "scrap", "amount": 12},
         ],
-        "failure_conditions": [],
+        # The tank is handed out in stage 0; from stage 1 on, losing it fails the mission.
+        "failure_conditions": [{"type": "vehicle_lost", "vehicle": "Tank", "from_stage": 1}],
     },
 ]

@@ -15,6 +15,7 @@ from game.effect_handler import RESOURCE_FIELDS, validate_effect
 from game.mission_data import MISSIONS
 from game.mission_manager import MissionManager
 from game.null_audio import NullAudio
+from game.survivor_manager import SurvivorManager
 from vehicle_data import VEHICLE_SPECS
 
 from tests.helpers import LayoutTestCase
@@ -35,6 +36,25 @@ class MissionGame:
 
     def convoy_stats(self):
         return {"fuel_capacity": 9999}
+
+
+class EndOfRunGame(MissionGame):
+    """MissionGame plus what the end of a run needs: a status and the survivor records of the people who boarded."""
+
+    def __init__(self):
+        super().__init__()
+        self.status = "playing"
+        self.survivor_manager = SurvivorManager(0)
+
+    def board(self, children=0, adults=0, special=()):
+        """Who is on the ship: the survivor records after the evacuation trimmed them to the berths."""
+        self.survivor_manager.add_children(children)
+        self.survivor_manager.add_survivors(adults)
+        for key in special:
+            self.survivor_manager.add_special_survivor(key)
+
+    def end(self, status="won"):
+        self.status = status
 
 
 def objective_groups(mission):
@@ -447,13 +467,21 @@ class StageDataTests(unittest.TestCase):
                     if objective["type"] == "event":
                         offered |= vehicles_gained_by(objective["event_id"])
 
-    def test_every_event_achievement_has_its_mission(self):
+    def test_every_mission_achievement_names_a_real_mission(self):
         from achievement_data import ACHIEVEMENTS
-        used = {o["event_id"] for m in MISSIONS for o in all_objectives(m) if o["type"] == "event"}
+        ids = {m["id"] for m in MISSIONS}
         for achievement in ACHIEVEMENTS:
-            if achievement["condition"]["kind"] == "event":
-                for event_id in achievement["condition"]["events"]:
-                    self.assertIn(event_id, used, achievement["id"])
+            if achievement["condition"]["kind"] == "mission_complete":
+                self.assertIn(achievement["condition"]["mission"], ids, achievement["id"])
+
+    def test_the_vehicle_unlock_missions_are_earned_by_completing_the_mission(self):
+        """Resolving the event is not enough: a mission can still fail after it (a lost vehicle, a failed roll)."""
+        from achievement_data import BY_ID
+        for achievement_id, mission_id in (("heavy_machinery", "clear_the_road"), ("broadcast_from_the_end", "last_broadcast"),
+                                           ("sweet_survival", "sweet_tooth"), ("one_last_laugh", "strange_music"),
+                                           ("presidential_protection", "the_package")):
+            with self.subTest(achievement=achievement_id):
+                self.assertEqual(BY_ID[achievement_id]["condition"], {"kind": "mission_complete", "mission": mission_id})
 
 
 class StageBehaviourTests(unittest.TestCase):
@@ -473,22 +501,22 @@ class StageBehaviourTests(unittest.TestCase):
         self.assertEqual(data["stage_title"], mission["stages"][0]["title"])
         self.assertEqual(len(self.state("last_broadcast")["progress"]), 2)
 
-    def test_a_mission_with_one_stage_shows_stage_one_of_one(self):
+    def test_clear_the_road_shows_stage_one_of_two(self):
         open_mission(self.manager, self.game, "clear_the_road")
         data = self.state("clear_the_road")["data"]
-        self.assertEqual((data["stage"], data["stage_count"]), (1, 1))
-        self.assertEqual(len(self.state("clear_the_road")["progress"]), 2)   # collect 10 scrap, then the event
+        self.assertEqual((data["stage"], data["stage_count"]), (1, 2))
+        self.assertEqual(len(self.state("clear_the_road")["progress"]), 2)   # travel with the machinery, then the yard event
 
     def test_the_event_waits_until_the_other_objectives_are_met(self):
-        open_mission(self.manager, self.game, "clear_the_road")
+        accept_stage(self.manager, self.game, "clear_the_road", 1)          # the wall of wrecks: collect 10 scrap, then the event
         self.assertEqual(self.manager.pending_event_ids(self.game), [])
         self.manager.on_resource_collected(self.game, "scrap", 9)
         self.assertEqual(self.manager.pending_event_ids(self.game), [])
         self.manager.on_resource_collected(self.game, "scrap", 1)
         self.assertEqual(self.manager.pending_event_ids(self.game), ["heavy_machinery"])
 
-    def test_resolving_the_event_of_a_single_stage_mission_completes_it_and_pays_once(self):
-        open_mission(self.manager, self.game, "clear_the_road")
+    def test_resolving_the_event_of_the_last_stage_completes_the_mission_and_pays_once(self):
+        accept_stage(self.manager, self.game, "clear_the_road", 1)
         self.manager.on_resource_collected(self.game, "scrap", 10)
         self.manager.on_event_resolved(self.game, "heavy_machinery")
         self.assertEqual(self.state("clear_the_road")["status"], "Completed")
@@ -515,28 +543,38 @@ class StageBehaviourTests(unittest.TestCase):
         self.assertEqual(self.state("last_broadcast")["progress"], [0, 0])
         self.assertEqual(self.state("last_broadcast")["data"]["stage"], 1)
 
-    def test_the_last_stage_completes_the_mission_and_pays_the_mission_reward(self):
+    def test_the_ice_cream_event_opens_the_last_stage_but_does_not_end_the_mission(self):
         accept_stage(self.manager, self.game, "sweet_tooth", 1)
         self.game.vehicles = owned("Ice Cream Van")
         self.game.water = 15
         self.manager.on_resources_changed(self.game)
         self.assertEqual(self.state("sweet_tooth")["status"], "Active")         # the event is still to come
         self.manager.on_event_resolved(self.game, "ice_cream_van")
-        self.assertEqual(self.state("sweet_tooth")["status"], "Completed")
-        self.assertEqual((self.game.food, self.game.water), (10, 15 + 6))
+        state = self.state("sweet_tooth")
+        self.assertEqual((state["status"], state["data"]["stage"]), ("Active", 3))   # now: 6 children on the ship
+        self.assertEqual((self.game.food, self.game.water), (0, 15))             # the mission reward is not paid yet
 
-    def test_a_vehicle_objective_is_a_level(self):
+    def test_a_vehicle_objective_is_a_level_until_the_vehicle_is_lost(self):
         accept_stage(self.manager, self.game, "last_broadcast", 1)
+        self.manager.on_destination_reached(self.game, 4)             # City 4, the last city before the coast
         self.game.fuel = 20                                           # the fuel stockpile is met
         self.assertEqual(self.state("last_broadcast")["progress"][0], 0)
+        self.assertEqual(self.manager.pending_event_ids(self.game), [])   # no van yet
         self.game.vehicles = owned("TV Broadcasting Van")
         self.manager.on_resources_changed(self.game)
-        self.assertEqual(self.state("last_broadcast")["progress"][:2], [1, 20])
+        self.assertEqual(self.state("last_broadcast")["progress"][:3], [1, 20, 1])
         self.assertEqual(self.manager.pending_event_ids(self.game), ["tv_broadcast"])
-        self.game.vehicles = []                                       # the van is lost
+
+    def test_the_broadcast_waits_for_city_4(self):
+        accept_stage(self.manager, self.game, "last_broadcast", 1)
+        self.game.vehicles = owned("TV Broadcasting Van")
+        self.game.fuel = 25
         self.manager.on_resources_changed(self.game)
-        self.assertEqual(self.state("last_broadcast")["progress"][0], 0)
+        self.assertEqual(self.manager.pending_event_ids(self.game), [])   # van and fuel, but not at City 4 yet
+        self.manager.on_destination_reached(self.game, 3)
         self.assertEqual(self.manager.pending_event_ids(self.game), [])
+        self.manager.on_destination_reached(self.game, 4)
+        self.assertEqual(self.manager.pending_event_ids(self.game), ["tv_broadcast"])
 
     def test_travel_only_counts_with_the_vehicle(self):
         accept_stage(self.manager, self.game, "armour_up", 1)
@@ -598,15 +636,243 @@ class StageBehaviourTests(unittest.TestCase):
                 MissionManager()
 
 
+class FailureDataTests(unittest.TestCase):
+    """failure_conditions are real and consistent with what the stages hand out."""
+
+    def test_every_vehicle_mission_guards_its_vehicle_from_the_stage_after_the_pickup(self):
+        guarded = {"last_broadcast": "TV Broadcasting Van", "sweet_tooth": "Ice Cream Van", "strange_music": "Clown Car",
+                   "the_package": "Presidential Limo", "armour_up": "Tank"}
+        for mission in MISSIONS:
+            if mission["id"] not in guarded:
+                continue
+            with self.subTest(mission=mission["id"]):
+                guards = [c for c in mission["failure_conditions"] if c["type"] == "vehicle_lost"]
+                self.assertEqual([g["vehicle"] for g in guards], [guarded[mission["id"]]])
+                pickup = next(n for n, stage in enumerate(mission["stages"])
+                              for o in stage["objectives"]
+                              if o["type"] == "event" and guarded[mission["id"]] in vehicles_gained_by(o["event_id"]))
+                self.assertEqual(guards[0]["from_stage"], pickup + 1, "the guard starts the stage AFTER the pickup")
+
+    def test_failure_conditions_are_known_types_that_name_real_things(self):
+        for mission in MISSIONS:
+            for condition in mission["failure_conditions"]:
+                with self.subTest(mission=mission["id"], condition=condition):
+                    self.assertIn(condition["type"], ("vehicle_lost", "event_failed"))
+                    if condition["type"] == "vehicle_lost":
+                        self.assertIn(condition["vehicle"], VEHICLE_SPECS)
+                        self.assertLess(condition["from_stage"], len(mission["stages"]))
+                    else:
+                        self.assertIn(condition["event_id"], mission_event_ids())
+
+    def test_clear_the_road_fails_on_a_failed_roll(self):
+        mission = next(m for m in MISSIONS if m["id"] == "clear_the_road")
+        self.assertEqual([c["event_id"] for c in mission["failure_conditions"] if c["type"] == "event_failed"],
+                         ["heavy_machinery"])
+
+    def test_deliver_objectives_are_well_formed(self):
+        from game.survivor_data import SPECIAL_SURVIVORS
+        for mission in MISSIONS:
+            for objective in all_objectives(mission):
+                if objective["type"] != "deliver":
+                    continue
+                with self.subTest(mission=mission["id"]):
+                    self.assertTrue(any(key in objective for key in ("vehicle", "children", "special_any")))
+                    if "vehicle" in objective:
+                        self.assertIn(objective["vehicle"], VEHICLE_SPECS)
+                    for key in objective.get("special_any", ()):
+                        self.assertIn(key, SPECIAL_SURVIVORS)
+                    flags = {c.get("mission_flag") for e in event_data.EVENTS for c in e["choices"]}
+                    self.assertTrue("if_flag" not in objective or objective["if_flag"] in flags)
+
+    def test_the_circus_crew_are_the_travelling_circus_special_survivors(self):
+        from game.mission_data import CIRCUS_CREW
+        from game.mission_event_data import CIRCUS_CREW as EVENT_CREW
+        from game.survivor_data import SPECIAL_SERIES
+        members = SPECIAL_SERIES["the_travelling_circus"]["members"]
+        self.assertEqual(list(CIRCUS_CREW), list(members))
+        self.assertEqual(list(EVENT_CREW), list(members))
+        event = next(e for e in event_data.EVENTS if e["id"] == "travelling_circus")
+        crew_choice = next(c for c in event["choices"] if c.get("mission_flag") == "circus_crew")
+        gain = next(e for e in crew_choice["effects"] if e["type"] == "vehicle_gain")
+        self.assertEqual(gain["special"], list(members))
+        self.assertNotIn("crew", gain)
+
+
+class FailureBehaviourTests(unittest.TestCase):
+    def setUp(self):
+        self.manager = MissionManager()
+        self.game = EndOfRunGame()
+
+    def status(self, mission_id):
+        return self.manager.missions[mission_id]["status"]
+
+    # ---- a lost vehicle ----
+    def test_losing_the_vehicle_after_the_pickup_fails_the_mission(self):
+        for mission_id, stage, vehicle in (("last_broadcast", 1, "TV Broadcasting Van"), ("sweet_tooth", 1, "Ice Cream Van"),
+                                           ("strange_music", 2, "Clown Car"), ("the_package", 2, "Presidential Limo"),
+                                           ("armour_up", 1, "Tank")):
+            with self.subTest(mission=mission_id):
+                manager, game = MissionManager(), EndOfRunGame()
+                accept_stage(manager, game, mission_id, stage)
+                game.vehicles = owned(vehicle)
+                manager.on_resources_changed(game)
+                self.assertEqual(manager.missions[mission_id]["status"], "Active")
+                game.vehicles = []                                   # destroyed, abandoned, given up: gone
+                manager.on_resources_changed(game)
+                self.assertEqual(manager.missions[mission_id]["status"], "Failed")
+
+    def test_a_missing_vehicle_before_the_pickup_is_not_a_failure(self):
+        for mission_id in ("last_broadcast", "sweet_tooth", "strange_music", "the_package", "armour_up"):
+            with self.subTest(mission=mission_id):
+                manager, game = MissionManager(), EndOfRunGame()
+                open_mission(manager, game, mission_id)
+                manager.on_resources_changed(game)
+                self.assertEqual(manager.missions[mission_id]["status"], "Active")
+
+    def test_a_failed_mission_stays_failed_and_can_not_be_accepted_again(self):
+        accept_stage(self.manager, self.game, "armour_up", 1)
+        self.manager.on_resources_changed(self.game)
+        self.assertEqual(self.status("armour_up"), "Failed")
+        self.manager.on_resources_changed(self.game)
+        self.assertEqual(self.status("armour_up"), "Failed")
+        self.assertFalse(self.manager.accept_mission(self.game, "armour_up"))
+
+    def test_the_vehicles_at_the_end_of_a_run_are_not_a_loss(self):
+        accept_stage(self.manager, self.game, "strange_music", 2)
+        self.game.vehicles = owned("Clown Car")
+        self.game.end("won")
+        self.game.vehicles = []                                       # whatever the ending does to the convoy
+        self.manager.check_failures(self.game)
+        self.assertEqual(self.status("strange_music"), "Active")
+
+    # ---- a failed roll ----
+    def test_a_failed_roll_fails_clear_the_road_and_a_good_one_completes_it(self):
+        for failed, expected in ((True, "Failed"), (False, "Completed")):
+            with self.subTest(failed=failed):
+                manager, game = MissionManager(), EndOfRunGame()
+                accept_stage(manager, game, "clear_the_road", 1)
+                manager.on_resource_collected(game, "scrap", 10)
+                manager.on_event_resolved(game, "heavy_machinery", failed=failed)
+                self.assertEqual(manager.missions["clear_the_road"]["status"], expected)
+
+    def test_a_failed_roll_costs_a_mission_without_that_condition_nothing(self):
+        accept_stage(self.manager, self.game, "sweet_tooth", 1)
+        self.game.vehicles = owned("Ice Cream Van")
+        self.game.water = 15
+        self.manager.on_resources_changed(self.game)
+        self.manager.on_event_resolved(self.game, "ice_cream_van", failed=True)
+        self.assertEqual(self.status("sweet_tooth"), "Active")        # the stage moved on as before
+
+    # ---- the ship ----
+    def reach_last_stage(self, mission_id, stage, vehicle, flag=None):
+        accept_stage(self.manager, self.game, mission_id, stage)
+        self.game.vehicles = owned(vehicle)
+        if flag:
+            self.manager.set_flag(mission_id, flag)
+
+    def test_sweet_tooth_needs_six_children_aboard(self):
+        for children, status, expected in ((6, "won", "Completed"), (9, "won", "Completed"), (5, "won", "Failed"),
+                                           (8, "lost", "Failed")):
+            with self.subTest(children=children, status=status):
+                manager, game = MissionManager(), EndOfRunGame()
+                accept_stage(manager, game, "sweet_tooth", 2)
+                game.vehicles = owned("Ice Cream Van")
+                game.board(children=children, adults=3)
+                game.end(status)
+                manager.on_run_ended(game)
+                self.assertEqual(manager.missions["sweet_tooth"]["status"], expected)
+        self.assertEqual((game.food, game.water), (0, 0))             # a failed mission pays nothing
+
+    def test_a_finished_sweet_tooth_pays_its_reward_only_when_the_run_is_over(self):
+        accept_stage(self.manager, self.game, "sweet_tooth", 2)
+        self.game.vehicles = owned("Ice Cream Van")
+        self.game.board(children=6)
+        self.manager.on_resources_changed(self.game)                  # mid-run: nothing happens
+        self.assertEqual(self.status("sweet_tooth"), "Active")
+        self.game.end("won")
+        self.manager.on_run_ended(self.game)
+        self.assertEqual(self.status("sweet_tooth"), "Completed")
+
+    def test_strange_music_with_the_crew_needs_a_performer_aboard(self):
+        key = "circus_ruby"
+        for flag, aboard, expected in ((True, (key,), "Completed"), (True, (), "Failed"), (False, (), "Completed"),
+                                       (False, (key,), "Completed")):
+            with self.subTest(crew_taken=flag, performers_aboard=len(aboard)):
+                manager, game = MissionManager(), EndOfRunGame()
+                accept_stage(manager, game, "strange_music", 2)
+                game.vehicles = owned("Clown Car")
+                if flag:
+                    manager.set_flag("strange_music", "circus_crew")
+                game.board(adults=2, special=aboard)
+                game.end("won")
+                manager.on_run_ended(game)
+                self.assertEqual(manager.missions["strange_music"]["status"], expected)
+
+    def test_strange_music_fails_on_a_lost_run(self):
+        self.reach_last_stage("strange_music", 2, "Clown Car")
+        self.game.end("lost")
+        self.manager.on_run_ended(self.game)
+        self.assertEqual(self.status("strange_music"), "Failed")
+
+    def test_the_crew_flag_is_set_by_the_choice_that_carries_it(self):
+        accept_stage(self.manager, self.game, "strange_music", 1)
+        self.manager.on_event_resolved(self.game, "travelling_circus", flag="circus_crew")
+        self.assertTrue(self.manager.has_flag("strange_music", "circus_crew"))
+        other = MissionManager()
+        accept_stage(other, self.game, "strange_music", 1)
+        other.on_event_resolved(self.game, "travelling_circus")        # the other choices carry no flag
+        self.assertFalse(other.has_flag("strange_music", "circus_crew"))
+
+    def test_the_flag_is_saved_with_the_declined_events_and_forgotten_on_abandon(self):
+        accept_stage(self.manager, self.game, "strange_music", 1)
+        self.manager.on_event_resolved(self.game, "travelling_circus", flag="circus_crew")
+        restored = MissionManager()
+        restored.restore_declined(json.loads(json.dumps(self.manager.declined_events())))
+        self.assertTrue(restored.has_flag("strange_music", "circus_crew"))
+        self.manager.abandon_mission(self.game, "strange_music")
+        self.assertFalse(self.manager.has_flag("strange_music", "circus_crew"))
+        open_mission(self.manager, self.game, "strange_music")
+        self.assertFalse(self.manager.has_flag("strange_music", "circus_crew"))
+
+    def test_the_live_counter_follows_the_convoy(self):
+        accept_stage(self.manager, self.game, "sweet_tooth", 2)
+        objective = next(o for o in self.manager.missions["sweet_tooth"]["data"]["objectives"] if o["type"] == "deliver")
+        status = lambda: self.manager.delivery_status(self.game, "sweet_tooth", objective)
+        self.assertEqual(status(), ("0/6 now", False))
+        self.game.board(children=4)
+        self.assertEqual(status(), ("4/6 now", False))
+        self.game.board(children=2)
+        self.assertEqual(status(), ("6/6 now", True))
+
+    def test_the_circus_counter_shows_the_car_and_the_troupe_only_when_it_came_along(self):
+        accept_stage(self.manager, self.game, "strange_music", 2)
+        objective = next(o for o in self.manager.missions["strange_music"]["data"]["objectives"] if o["type"] == "deliver")
+        status = lambda: self.manager.delivery_status(self.game, "strange_music", objective)
+        self.game.vehicles = owned("Clown Car")
+        self.assertEqual(status(), ("with us", True))                  # the car only: no performer needed
+        self.manager.set_flag("strange_music", "circus_crew")
+        self.assertEqual(status(), ("with us, 0 of the troupe", False))
+        self.game.board(special=("circus_ruby", "circus_felix"))
+        self.assertEqual(status(), ("with us, 2 of the troupe", True))
+
+    def test_the_president_escort_still_works(self):
+        accept_stage(self.manager, self.game, "the_package", 3)
+        self.game.vehicles = owned("Presidential Limo")
+        self.game.board(adults=2, special=("donald_trump",))
+        self.game.end("won")
+        self.manager.on_run_ended(self.game)
+        self.assertEqual(self.status("the_package"), "Completed")
+
+
 class StageGameTests(unittest.TestCase):
     """The real Game: mission events open by themselves, "not now" defers them, achievements follow."""
 
     def setUp(self):
         self.game = Game(music=NullAudio(), sound=NullAudio())
         self.game.screen = "convoy"                                  # a new Game starts on the title screen
-        open_mission(self.game.mission_manager, self.game, "clear_the_road")
         self.manager = self.game.mission_manager
-        self.game.gain_cargo({"scrap": 10})                          # stage one: collect 10 scrap
+        accept_stage(self.manager, self.game, "clear_the_road", 1)   # the wall of wrecks (stage two)
+        self.game.gain_cargo({"scrap": 10})                          # collect 10 scrap
 
     def open_event(self):
         self.assertTrue(self.manager.open_stage_event(self.game))
@@ -645,6 +911,24 @@ class StageGameTests(unittest.TestCase):
         self.assertEqual(self.manager.missions["clear_the_road"]["status"], "Completed")
         self.assertTrue(game.achievements.is_complete("heavy_machinery"))
         self.assertIn("Excavator", game.achievements.unlocked_vehicles())
+
+    def test_a_failed_roll_fails_the_mission_and_earns_no_achievement(self):
+        game = self.game
+        self.assertEqual(self.open_event(), "heavy_machinery")
+        with mock.patch("random.random", return_value=0.999):        # the risky choices fail
+            game.resolve_event_choice(0)
+        game.dismiss_event_result()
+        self.assertEqual(self.manager.missions["clear_the_road"]["status"], "Failed")
+        self.assertFalse(game.achievements.is_complete("heavy_machinery"))
+
+    def test_the_circus_flag_is_saved_and_loaded(self):
+        import savegame
+        open_mission(self.manager, self.game, "strange_music")
+        self.manager.set_flag("strange_music", "circus_crew")
+        data = json.loads(json.dumps(savegame.to_dict(self.game)))
+        fresh = Game(music=NullAudio(), sound=NullAudio())
+        savegame.load_into(fresh, data)
+        self.assertTrue(fresh.mission_manager.has_flag("strange_music", "circus_crew"))
 
     def test_the_stage_is_saved_and_loaded(self):
         import savegame

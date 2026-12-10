@@ -1,5 +1,6 @@
 """Situation-based music management for THE LAST CONVOY."""
 
+import math
 import time
 from pathlib import Path
 
@@ -24,14 +25,22 @@ class MusicManager:
         self.victory_volume = 0.25
         self.game_volume = 0.50
 
-        # Temporary "ducking" (e.g. while the engine loop plays). Separate from the settings volume.
-        self.duck_factor = 0.4          # music plays at 40% of normal while ducked (lower = quieter music)
-        self.duck_fade_seconds = 0.4    # time to go fully down or back up
-        self.duck_level = 1.0           # current multiplier, eased towards 1.0 or duck_factor
+        # Temporary "ducking" (engine loop, event sounds). Separate from the settings volume.
+        self.duck_factor = 0.4          # music level while the journey is running (lower = quieter)
+        self.event_duck_factor = 0.0    # music level while an event popup's sound plays (0.0 = silent)
+        self.duck_fade_down_seconds = 0.6         # going down for the engine
+        self.event_duck_fade_down_seconds = 1.5   # going down for an event's sound (longer: the music melts away, no cut)
+        self.duck_fade_up_seconds = 3.0           # coming back up (slow, so it never feels sudden)
+        self.duck_level = 1.0           # current multiplier, eased towards the goal
+        self._fade_from = 1.0           # where the current fade started
+        self._fade_goal = 1.0           # where it is heading
+        self._fade_elapsed = 0.0        # seconds into it
+        self._fade_seconds = 1.0        # how long it takes
         self._duck_time = time.monotonic()
 
         self.enabled = True
         self.current_track = None
+        self.paused = False             # True while the current track is paused, so it can resume where it left off
         self.initialized = False
 
         self.tracks = {
@@ -77,21 +86,36 @@ class MusicManager:
             max(0.0, min(1.0, final_volume))
         )
 
-    def set_ducking(self, active):
-        """Smoothly lower the music while `active` and restore it afterwards. Cheap enough to call every frame."""
+    def set_ducking(self, active, deep=False):
+        """Smoothly lower the music while `active` and restore it afterwards. Cheap enough to call every frame.
+        `deep` (an event popup's sound is playing) lowers it to event_duck_factor instead of duck_factor.
+        Every change of target starts a fresh fade from the current level, shaped like a smoothstep (it begins gently, speeds
+        up in the middle and settles gently), so the music never drops or jumps at the start of a fade."""
         now = time.monotonic()
         dt = min(now - self._duck_time, 0.1)    # ignore long frame hitches
         self._duck_time = now
 
-        goal = self.duck_factor if active else 1.0
+        if active:
+            goal = self.event_duck_factor if deep else self.duck_factor
+        else:
+            goal = 1.0
+
+        if goal != self._fade_goal:
+            self._fade_goal = goal
+            self._fade_from = self.duck_level
+            self._fade_elapsed = 0.0
+            if goal < self.duck_level:
+                self._fade_seconds = self.event_duck_fade_down_seconds if deep else self.duck_fade_down_seconds
+            else:
+                self._fade_seconds = self.duck_fade_up_seconds
+
         if self.duck_level == goal:
             return
 
-        step = dt / self.duck_fade_seconds * (1.0 - self.duck_factor)
-        if self.duck_level < goal:
-            self.duck_level = min(goal, self.duck_level + step)
-        else:
-            self.duck_level = max(goal, self.duck_level - step)
+        self._fade_elapsed += dt
+        t = min(1.0, self._fade_elapsed / self._fade_seconds)
+        t = t * t * (3.0 - 2.0 * t)
+        self.duck_level = goal if t >= 1.0 else self._fade_from + (goal - self._fade_from) * t
 
         self.apply_volume()
 
@@ -106,12 +130,16 @@ class MusicManager:
         if filename is None:
             return False
 
-        # Avoid restarting the current track.
-        if (
-            self.current_track == situation
-            and pygame.mixer.music.get_busy()
-        ):
-            return True
+        # Avoid restarting the current track. If it is only paused (muted, window lost focus), carry on where it
+        # stopped. (pygame's get_busy() is False while paused, which used to make this restart the track.)
+        if self.current_track == situation:
+            if self.paused:
+                self.apply_volume()
+                pygame.mixer.music.unpause()
+                self.paused = False
+                return True
+            if pygame.mixer.music.get_busy():
+                return True
 
         path = self.music_dir / filename
         if IS_WEB and path.suffix.lower() == ".mp3":
@@ -128,6 +156,7 @@ class MusicManager:
         try:
             # Stop previous music.
             pygame.mixer.music.stop()
+            self.paused = False
 
             # Load new track.
             pygame.mixer.music.load(str(path))
@@ -152,6 +181,7 @@ class MusicManager:
         except pygame.error as exc:
             print(f"Could not play {filename}: {exc}")
             self.current_track = None
+            self.paused = False
             return False
 
     def stop_music(self):
@@ -161,18 +191,21 @@ class MusicManager:
             pygame.mixer.music.stop()
 
         self.current_track = None
+        self.paused = False
 
     def pause_music(self):
-        """Pause the current music."""
+        """Pause the current music (it resumes from the same spot)."""
 
-        if self.initialized:
+        if self.initialized and self.current_track is not None:
             pygame.mixer.music.pause()
+            self.paused = True
 
     def resume_music(self):
         """Resume music if audio is enabled."""
 
         if self.initialized and self.enabled:
             pygame.mixer.music.unpause()
+            self.paused = False
 
     def set_volume(self, volume):
         """Set master volume while preserving individual track multipliers."""
@@ -194,6 +227,7 @@ class MusicManager:
             else:
                 self.apply_volume()
                 pygame.mixer.music.unpause()
+                self.paused = False
 
         return self.enabled
 

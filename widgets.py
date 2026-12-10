@@ -1,15 +1,15 @@
 """Small reusable UI pieces for THE LAST CONVOY: the Button class, a bar, text drawing and text helpers.
 
-Text is never scaled: helpers pick a font that fits (pick_font), wrap by pixel width (wrap_pixels), and shorten
+Text is never scaled and never changes size to fit (pick_font gives the role's font), wrap by pixel width (wrap_pixels), and shorten
 with "..." (fit_text, ellipsize) so that no string runs outside its rectangle. Rendered text surfaces are kept in
 a small bounded cache (text_surface), so the same string is not rendered again every frame.
 """
 import pygame
 
-from game.history_log import Marked
-from textscale import LADDER_BASE, text_k, text_px
-from theme import (ACCESS, ANTIALIAS, BLUE, BORDER, DARK, DISABLED_BG, DISABLED_TEXT, FONT, GREEN, PANEL_LIGHT, RED, SMALL,
-                   TEXT_FONTS, TEXT_SIZES, TINY, TITLE, WHITE, YELLOW)
+from history_log import Marked
+from layout_sizes import element_size
+from theme import (ACCESS, ANTIALIAS, BLUE, BORDER, DARK, DISABLED_BG, DISABLED_TEXT, FONT, GREEN, PANEL_LIGHT, RED, WHITE,
+                   YELLOW, pixel_font)
 
 # ---- Pixel-art building blocks -----------------------------------------------------------------------------------
 PIX = 2   # one "pixel" of the UI frame in screen pixels: outlines, bevels and corner steps are whole multiples of it
@@ -96,15 +96,10 @@ def fit_variants(font, width, variants):
 
 
 def pick_font(fonts, strings, max_width, max_height=None):
-    """The largest font of `fonts` (listed largest first) in which every string fits `max_width` pixels and one
-    line fits `max_height`. When none fits, the last (smallest) font; callers then shorten with fit_text."""
-    strings = [str(s) for s in strings]
-    for font in fonts:
-        if max_height is not None and font.get_linesize() > max_height:
-            continue
-        if all(font.size(s)[0] <= max_width for s in strings):
-            return font
-    return fonts[-1]
+    """The font for this text: the first of `fonts` (the role's own size for the current setting). It never moves to a
+    smaller one because the text is long or the box is small: the caller cuts a string that is too wide with "..." (fit_text).
+    The arguments after `fonts` are accepted so that existing callers keep working, and are ignored."""
+    return fonts[0]
 
 
 def wrap_pixels(string, font, max_width):
@@ -123,59 +118,10 @@ def wrap_pixels(string, font, max_width):
     return lines
 
 
-def wrap_text(text, max_chars):
-    """Wrap by character count. Kept for old callers; the popups and screens wrap by pixel width (wrap_pixels)."""
-    lines, current = [], ""
-    for word in text.split():
-        if current and len(current) + 1 + len(word) > max_chars:
-            lines.append(current)
-            current = word
-        else:
-            current = (current + " " + word).strip()
-    if current:
-        lines.append(current)
-    return lines
-
-
-def scaled_font(size, base=15):
-    """The font for text that is `base` px in the default 1000 x 680 window with the Normal text-size setting: larger
-    in a bigger window or with a larger setting, smaller with the Small setting (textscale.text_px, the same factor
-    the layout multiplies its text rows by, so a font always fits its row). `size` is the window size."""
-    target = text_px(size[0], size[1], base)
-    best = TINY
-    for px, font in TEXT_SIZES:
-        if px <= target:
-            best = font
-    return best
-
-
-def text_ladder(size, base=LADDER_BASE):
-    """The fonts a screen or popup may choose from in a window of this size, largest first: scaled_font(size) and
-    every smaller one. Use it wherever "the largest font that fits" is picked, so text grows with the window.
-    `base` is 15 with the system font; with the pixel font it is 17, so that its 16 px size is in the ladder (it is the
-    next clean size above 8 px, see textscale.py)."""
-    cap = scaled_font(size, base).get_linesize()
-    return tuple(font for font in TEXT_FONTS if font.get_linesize() <= cap)
-
-
-def screen_fonts(size):
-    """(medium, body, small, tiny): the scaled versions of the fixed MEDIUM / FONT / SMALL / TINY fonts for a window of
-    this size, the same ones the HUD uses (text-size setting and window size). Use them instead of the fixed fonts so a
-    screen follows the text-size setting; pair them with k = textscale.text_k(*size) for the rows they sit in."""
-    return (scaled_font(size, 17), scaled_font(size, 19), scaled_font(size, 15), scaled_font(size, 13))
-
-
 def fit_paragraph(string, fonts, width, height, line_gap=2):
-    """(font, lines) for wrapped text that fits a `width` x `height` box.
-
-    The largest of `fonts` (largest first) in which the whole text fits is used. If even the smallest is too
-    tall, its lines are cut to what fits and the last visible line ends in "..." so the cut is visible.
-    """
-    for font in fonts:
-        lines = wrap_pixels(string, font, width)
-        if len(lines) * (font.get_linesize() + line_gap) <= height:
-            return font, lines
-    font = fonts[-1]
+    """(font, lines) for wrapped text in a `width` x `height` box, in the first of `fonts`. The size never shrinks to fit: if
+    the text is too tall, its lines are cut to what fits and the last visible line ends in "..." so the cut is visible."""
+    font = fonts[0]
     lines = wrap_pixels(string, font, width)
     room = max(1, height // (font.get_linesize() + line_gap))
     if len(lines) > room:
@@ -323,17 +269,16 @@ def text_in_rect(surface, string, rect, color, font, align="left"):
         surface.blit(image, (x, ty))
 
 
-def heading_fonts(size):
-    """The fonts a heading may use in a window of this size, largest first: the bold TITLE size in the default
-    text size, then the (larger) text ladder from there up when the window or the text-size setting is larger."""
-    if text_k(size[0], size[1]) <= 1.0:
-        return (TITLE, FONT, SMALL)
-    return text_ladder(size, 27)
+def element_font(name):
+    """The font of text element `name` (see layout_sizes.py) with the current text-size setting."""
+    return pixel_font(element_size(name))
 
 
-def draw_heading(surface, string, rect, color=WHITE, fonts=None, align="left"):
-    """A heading in the largest of `fonts` (default: heading_fonts of the window) that fits the rectangle."""
-    font = pick_font(fonts or heading_fonts(surface.get_size()), [string], rect[2], rect[3])
+def draw_heading(surface, string, rect, color=WHITE, fonts=None, align="left", element="heading"):
+    """A heading in the heading font of the text-size setting (24 px at Normal). The size never changes to fit the rectangle:
+    a title that is too wide is cut with "...". `element` is the name in layout_sizes.py (default "heading"). `fonts` is accepted
+    so that existing callers keep working, and is ignored."""
+    font = element_font(element)
     text_in_rect(surface, string, rect, color, font, align)
 
 
@@ -414,7 +359,8 @@ class Button:
             color, text_color = (BLUE if selected else PANEL_LIGHT), WHITE
             raised = -1 if selected else 1   # a selected / toggled-on button looks pressed in
         draw_panel(surface, self.rect, color, raised)
-        # Long labels use a smaller font, and are cut short if they still do not fit inside the button.
+        # The label never changes size: one that does not fit the button is cut short with "..." (or to nothing), so layouts
+        # must make a button at least label_width(chars) wide.
         room = max(1, self.rect.w - 8)
         font = self.font if self.font is not None else self._auto_font(surface.get_size(), room)
         label = text_surface(fit_text(self.label, font, room), font, text_color)
@@ -424,13 +370,9 @@ class Button:
             draw_frame(surface, self.rect, YELLOW)   # keyboard focus ring
 
     def _auto_font(self, window, room):
-        """The largest font of the window's text ladder that fits the label's width and the button's height. Never
-        smaller than the old SMALL-or-TINY choice, so small windows look as before."""
-        legacy = SMALL if SMALL.size(self.label)[0] <= room else TINY
-        for font in text_ladder(window):
-            if font.get_linesize() <= self.rect.h * 0.62 and font.size(self.label)[0] <= room:
-                return font if font.get_linesize() >= legacy.get_linesize() else legacy
-        return legacy
+        """The body font of the text-size setting (16 px at Normal), the same for every button: it does not depend on the
+        label, the button's size or the window (`room` is accepted and ignored). A label that is too wide is cut with "..." """
+        return element_font("button")
 
     def clicked(self, pos):
         return self.enabled and self.rect.collidepoint(pos)

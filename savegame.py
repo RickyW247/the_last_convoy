@@ -11,9 +11,11 @@ thing that must be switched before the last checks (they need the stops), so a f
 layout back.
 
 What is saved is the state of the run (supplies, survivors, vehicles and upgrades, position, journey, horde, day,
-log and history, weather, missions, conditions, run statistics, difficulty and sandbox). Settings (volumes, text size, ...)
+log and history, weather, missions (and the mission events the player said "not now" to), conditions, run statistics,
+difficulty, sandbox and the player background). Older saves that lack a newer key still load (the default is used). Settings (volumes, text size, ...)
 and achievements (achievements.py, achievements.json) are not part of a save: they belong to the player. A run can be saved while it is going on (also mid-journey), not while an event, a result or
-a vehicle choice is waiting for the player.
+a vehicle choice is waiting for the player. The one exception is the VEHICLE FOUND offer of a scavenge (scavenge.py): it is saved
+("vehicle_offer") and the popup opens again after loading (it only opens once the scavenge result has been dismissed).
 """
 import json
 import os
@@ -24,9 +26,13 @@ import time
 import map_data
 import settings_store
 from platform_web import IS_WEB, storage_delete, storage_exists, storage_read, storage_write
-from config import DIFFICULTIES, HORDE_STATES, TRAVEL_DAY_DELAY, WEATHER
+from config import DIFFICULTIES, HORDE_STATES, SHORE_WARNING_KM, TRAVEL_DAY_DELAY, WEATHER
 from game import Vehicle
+from game.conditions import CONDITION_KEYS
+from game.survivor_priority import PRIORITY_MODES
+from history_log import HISTORY_LIMIT, TONES
 from map_data import NODES, load_layout
+from background_data import BACKGROUNDS
 from vehicle_data import VEHICLE_SPECS
 
 APP_FOLDER = "TheLastConvoy"
@@ -36,6 +42,7 @@ SLOT_COUNT = 3
 MAX_FILE_BYTES = 8 * 1024 * 1024   # a real save is some tens of KB (the history grows with the run)
 MISSION_STATUSES = ("Locked", "Available", "Active", "Completed", "Failed")
 BAD_FILE = "This file is not a valid save game."
+LOSS_KEYS = ("hunger", "thirst", "injury", "horde", "event", "seats")   # game.condition_losses (conditions.reset_conditions)
 
 
 class SaveError(Exception):
@@ -90,6 +97,8 @@ def write_slot(slot, data):
         temporary = handle.name
         with handle:
             handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())   # on disk before the swap, so a power cut cannot leave an empty save
         os.replace(temporary, path)
         temporary = None
     except SaveError:
@@ -175,12 +184,14 @@ def _summary_of(slot):
             raise SaveError("Saved by a newer version of the game.")
         summary = data.get("summary")
         summary = summary if isinstance(summary, dict) else {}
+        background = summary.get("background", data["state"].get("background"))   # saves from before the summary had it: use the state's
     except SaveError as problem:
         return {"damaged": True, "reason": str(problem)}
     return {"damaged": False, "saved_at": str(summary.get("saved_at", "")), "day": summary.get("day"),
             "location": str(summary.get("location", "")), "survivors": summary.get("survivors"),
             "vehicles": summary.get("vehicles"), "difficulty": str(summary.get("difficulty", "")),
-            "sandbox": summary.get("sandbox") is True}
+            "sandbox": summary.get("sandbox") is True,
+            "background": background if background in BACKGROUNDS else ""}
 
 
 def slot_summaries():
@@ -197,20 +208,24 @@ def to_dict(game):
     journey = dict(game.journey) if game.journey else None
     state = {
         "difficulty": game.difficulty,
+        "background": game.background,   # abilities, discounts and starting-vehicle logic follow it (background_rules.py)
         "sandbox": bool(game.sandbox),
         "sandbox_used": bool(game.sandbox or getattr(game, "sandbox_used", False)),
         "map_layout": game.map_layout_name,
         "fuel": game.fuel, "food": game.food, "water": game.water, "scrap": game.scrap,
         "survivors": game.survivors,
         "survivor_records": [dict(record) for record in game.survivor_manager.survivors],
+        "survivor_priority": game.survivor_manager.priority,   # who is lost last (survivor_priority.py); None: not chosen
         "vehicles": [{"type": v.vehicle_type, "health": v.health, "upgrades": list(v.upgrades)}
                      for v in game.vehicles],
         "vehicle_upgrades": {name: list(ids) for name, ids in game.vehicle_upgrades.items()},
         "selected_vehicle_type": game.selected_vehicle_type,
+        "vehicle_offer": game.pending_vehicle_offer(),   # a scavenged vehicle waiting for YES / NO (scavenge.py); None: no offer
         "position": game.position,
         "current_location": game.current_location,
         "selected": game.selected,
         "horde_km": game.horde_km,
+        "horde_front_km": game.horde_front(),   # the horde's leading edge (horde.py); saves without it start at horde_km
         "last_horde_state": game.last_horde_state,
         "horde_attack_streak": getattr(game, "horde_attack_streak", 0),
         "day": game.day,
@@ -225,11 +240,18 @@ def to_dict(game):
         "vehicles_start": game.vehicles_start,
         "vehicles_recovered": game.vehicles_recovered,
         "vehicles_gained": game.vehicles_gained,
+        "vehicles_wrecked": int(getattr(game, "vehicles_wrecked", 0) or 0),   # "Scorched Earth" progress
+        "repairs_done": int(getattr(game, "repairs_done", 0) or 0),           # Civilian: every other repair refunds scrap
         "missions": {mission_id: {"status": m["status"], "progress": list(m["progress"]), "stage": m.get("stage", 0)}
                      for mission_id, m in game.mission_manager.missions.items()},
+        "declined_events": game.mission_manager.declined_events(),   # mission event id -> travel_count of its "not now"
+        "owed_survivors": game.mission_manager.owed_survivors(),      # reward survivors still waiting for a free seat
         "last_event_ids": list(game.event_manager.last_event_ids),
         "conditions": dict(getattr(game, "conditions", {}) or {}),
         "condition_losses": dict(getattr(game, "condition_losses", {}) or {}),
+        "zombies_killed": int(getattr(game, "zombies_killed", 0) or 0),   # the ending screen's "Zombies killed"
+        "survivors_lost": int(getattr(game, "survivors_lost", 0) or 0),   # the ending screen's "Survivors lost"
+        "survivors_launched": int(getattr(game, "survivors_launched", 0) or 0),   # escaped by rocket: counted as escaped
         "run_achievements": list(getattr(game, "run_achievements", None) or []),   # shown on the ending screen
     }
     return {
@@ -237,7 +259,7 @@ def to_dict(game):
         "game_version": GAME_VERSION,
         "summary": {"saved_at": time.strftime("%Y-%m-%d %H:%M"), "day": game.day, "location": game.current_location,
                     "survivors": game.survivors, "vehicles": len(game.vehicles), "difficulty": game.difficulty,
-                    "sandbox": bool(game.sandbox)},
+                    "sandbox": bool(game.sandbox), "background": game.background},
         "state": state,
     }
 
@@ -268,6 +290,93 @@ def _str_list(value, name):
     return list(value)
 
 
+def _clean_int(value, low, high):
+    """`value` as an int from `low` to `high` (a whole float is accepted), or None when it is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        return None
+    if isinstance(value, float):
+        if value in (float("inf"), float("-inf")) or value != int(value):
+            return None
+        value = int(value)
+    return value if low <= value <= high else None
+
+
+def _clean_survivor(record):
+    """One survivor record in the shape survivor_generator._build_person makes, or None when it cannot be used. The
+    screens and SurvivorManager read id, first_name, last_name (specials are matched by name), age and gender straight
+    from the record, so every one of them is present and of the right type afterwards."""
+    clean = dict(record)
+    if isinstance(clean["id"], bool) or not isinstance(clean["id"], (str, int)):
+        return None
+    if isinstance(clean["id"], str) and not 0 < len(clean["id"]) <= 80:
+        return None
+    age = _clean_int(clean.get("age"), 0, 120)
+    if age is None:
+        return None   # every real record has an age; one that is not a sensible number is not trustworthy
+    clean["age"] = age
+    for key, limit, default in (("first_name", 40, "Unknown"), ("last_name", 40, ""), ("gender", 20, "Unknown")):
+        value = clean.get(key)
+        clean[key] = value[:limit] if isinstance(value, str) else default
+    clean["is_child"] = age < 18                                  # the generator derives it from the age
+    clean["can_drive"] = clean["can_drive"] is True and not clean["is_child"]   # and children never drive
+    clean["is_special"] = clean.get("is_special") is True
+    series = clean.get("series")
+    clean["series"] = series[:60] if isinstance(series, str) and series else None
+    return clean
+
+
+def _clean_marks(marks, length):
+    """The good / bad marks of a history message as [start, end, tone] lists inside the text (history_log.Marked
+    would skip damaged ones too; this keeps the saved list small and clean)."""
+    clean = []
+    if isinstance(marks, list):
+        for mark in marks[:50]:
+            if isinstance(mark, (list, tuple)) and len(mark) == 3:
+                start, end, tone = _clean_int(mark[0], 0, length), _clean_int(mark[1], 0, length), mark[2]
+                if start is not None and end is not None and start < end and tone in TONES:
+                    clean.append([start, end, tone])
+    return clean
+
+
+def _clean_history(history):
+    """The history entries the history screen can draw, in the shape history_log.add_entry makes: day (int),
+    location (text) and text (text) are required (history_rows reads day and location directly); marks and kind are
+    optional. An entry that is not usable is dropped (the rest of the save still loads); at most HISTORY_LIMIT are kept."""
+    clean = []
+    for entry in history:
+        if not isinstance(entry, dict):
+            continue
+        day = _clean_int(entry.get("day"), 0, 10 ** 6)
+        location, text = entry.get("location"), entry.get("text")
+        if day is None or not isinstance(location, str) or not isinstance(text, str):
+            continue
+        item = {"day": day, "location": location[:200], "text": text[:1000]}
+        marks = _clean_marks(entry.get("marks"), len(item["text"]))
+        if marks:
+            item["marks"] = marks
+        if entry.get("kind") == "result":   # the only other kind there is; "header" would be drawn as a heading
+            item["kind"] = "result"
+        clean.append(item)
+    return clean[-HISTORY_LIMIT:]
+
+
+def _clean_counts(value, keys, high):
+    """A dict with exactly `keys`: each a whole number from 0 to `high` taken from `value` (0 when missing or not a
+    number). Unknown keys are dropped. The game indexes these dicts by key, so none may be missing."""
+    return {key: _clean_int(value.get(key), 0, high) or 0 for key in keys}
+
+
+def _clean_conditions(value):
+    """The hunger / thirst / injury counts (conditions.CONDITION_KEYS), every key present."""
+    return _clean_counts(value, CONDITION_KEYS, 10 ** 5)
+
+
+def _clean_condition_losses(value):
+    """The per-cause loss counts (hunger, thirst, injury, horde, event, seats), every key present: older saves
+    lack the last three."""
+    return _clean_counts(value, LOSS_KEYS, 10 ** 9)
+
+
 def _parse(data):
     """Check a loaded file and return the clean values (a dict) _commit puts into the game. Touches nothing."""
     if not isinstance(data, dict):
@@ -285,6 +394,10 @@ def _parse(data):
     if s.get("difficulty") not in DIFFICULTIES:
         raise SaveError(f"{BAD_FILE} (difficulty)")
     p["difficulty"] = s["difficulty"]
+    background = s.get("background")   # older saves have none: None keeps the background that is selected now
+    if background is not None and (not isinstance(background, str) or background not in BACKGROUNDS):
+        raise SaveError(f"{BAD_FILE} (background)")
+    p["background"] = background
     p["sandbox"] = s.get("sandbox") is True
     p["sandbox_used"] = p["sandbox"] or s.get("sandbox_used") is True   # older saves have no key: only sandbox itself counts
     p["map_layout"] = _text(s.get("map_layout"), "map layout", 80)
@@ -304,7 +417,12 @@ def _parse(data):
             ids.add(record["id"])
         except TypeError:
             raise SaveError(f"{BAD_FILE} (survivors)")
-    p["survivor_records"] = [dict(record) for record in records]
+    cleaned_records = [_clean_survivor(record) for record in records]
+    if any(record is None for record in cleaned_records):
+        raise SaveError(f"{BAD_FILE} (survivors)")
+    p["survivor_records"] = cleaned_records
+    priority = s.get("survivor_priority")
+    p["survivor_priority"] = priority if priority in PRIORITY_MODES else None   # older saves have none
     p["survivors"] = _num(s.get("survivors"), "survivors", 1, 10 ** 5)
     if p["survivors"] != len(records):
         raise SaveError(f"{BAD_FILE} (survivors)")
@@ -332,11 +450,14 @@ def _parse(data):
     p["vehicle_upgrades"] = {_text(name, "upgrades", 80): _str_list(ids, "upgrades") for name, ids in remembered.items()}
     chosen = s.get("selected_vehicle_type")
     p["selected_vehicle_type"] = chosen if chosen in VEHICLE_SPECS else vehicles[0].vehicle_type
+    offer = s.get("vehicle_offer")   # older saves have none; a type this version lacks is simply no offer
+    p["vehicle_offer"] = offer if isinstance(offer, str) and offer in VEHICLE_SPECS else None
 
     p["position"] = _num(s.get("position"), "position", 0, 10 ** 4)
     p["selected"] = _num(s.get("selected"), "selected stop", 0, 10 ** 4)
     p["current_location"] = _text(s.get("current_location"), "location", 200)
     p["horde_km"] = _num(s.get("horde_km"), "horde", -10 ** 6, 10 ** 6, integer=False)
+    p["horde_front_km"] = _num(s.get("horde_front_km", p["horde_km"]), "horde front", -10 ** 6, 10 ** 6, integer=False)
     if s.get("last_horde_state") not in HORDE_STATES:
         raise SaveError(f"{BAD_FILE} (horde)")
     p["last_horde_state"] = s["last_horde_state"]
@@ -348,6 +469,8 @@ def _parse(data):
     p["scene_scroll"] = _num(s.get("scene_scroll"), "scene", -10 ** 6, 10 ** 6)
     for name in ("km_traveled", "vehicles_start", "vehicles_recovered", "vehicles_gained"):
         p[name] = _num(s.get(name), name, 0, 10 ** 7)
+    p["vehicles_wrecked"] = _num(s.get("vehicles_wrecked", 0), "vehicles wrecked", 0, 10 ** 7)   # older saves have none: 0
+    p["repairs_done"] = _num(s.get("repairs_done", 0), "repairs", 0, 10 ** 7)                   # older saves have none: 0
 
     journey = s.get("journey")
     if journey is None:
@@ -377,7 +500,7 @@ def _parse(data):
     history = s.get("history")
     if not isinstance(history, list) or len(history) > 200000:
         raise SaveError(f"{BAD_FILE} (history)")
-    p["history"] = list(history)
+    p["history"] = _clean_history(history)
     visited = s.get("visited")
     if not isinstance(visited, list):
         raise SaveError(f"{BAD_FILE} (visited stops)")
@@ -398,15 +521,37 @@ def _parse(data):
             raise SaveError(f"{BAD_FILE} (missions)")
         p["missions"][mission_id] = {"status": state["status"], "progress": list(progress), "stage": stage}
 
+    owed = s.get("owed_survivors", 0)   # older saves owe nobody
+    if isinstance(owed, bool) or not isinstance(owed, int) or not 0 <= owed <= 100:
+        raise SaveError(f"{BAD_FILE} (owed survivors)")
+    p["owed_survivors"] = owed
+
+    declined = s.get("declined_events", {})   # older saves have none: nothing was declined
+    if not isinstance(declined, dict) or len(declined) > 200:
+        raise SaveError(f"{BAD_FILE} (declined events)")
+    p["declined_events"] = {_text(event_id, "declined events", 100): _num(count, "declined events", 0, 10 ** 6)
+                            for event_id, count in declined.items()}
+
     last = s.get("last_event_ids", [])
-    if not isinstance(last, list):
+    if not isinstance(last, list) or any(not isinstance(event_id, str) for event_id in last):
         raise SaveError(f"{BAD_FILE} (events)")
     p["last_event_ids"] = list(last)[-2:]
     for name in ("conditions", "condition_losses"):
         value = s.get(name)
         if value is not None and not isinstance(value, dict):
             raise SaveError(f"{BAD_FILE} ({name})")
-        p[name] = dict(value) if value else None
+        if not value:
+            p[name] = None
+        elif name == "conditions":
+            p[name] = _clean_conditions(value)
+        else:
+            p[name] = _clean_condition_losses(value)
+    p["zombies_killed"] = _num(s.get("zombies_killed", 0), "zombies killed", 0, 10 ** 9)   # older saves have none: 0
+    if s.get("survivors_lost") is None:   # older saves: the best that is known is the per-cause counts
+        p["survivors_lost"] = sum(v for v in (p["condition_losses"] or {}).values() if isinstance(v, int) and not isinstance(v, bool))
+    else:
+        p["survivors_lost"] = _num(s.get("survivors_lost"), "survivors lost", 0, 10 ** 6)
+    p["survivors_launched"] = _num(s.get("survivors_launched", 0), "survivors launched", 0, 10 ** 6)   # older saves: 0
     earned = s.get("run_achievements", [])   # older saves have none
     if not isinstance(earned, list) or len(earned) > 64:
         raise SaveError(f"{BAD_FILE} (achievements)")
@@ -438,9 +583,15 @@ def _commit(game, p):
     game.sandbox = p["sandbox"]
     game.sandbox_used = p["sandbox_used"]
     game.difficulty = p["difficulty"]
+    if p["background"] is not None:   # an old save without one keeps the selected background
+        game.background = p["background"]
     game.map_layout_name = p["map_layout"]
     game.survivors = p["survivors"]
+    game.zombies_killed = p["zombies_killed"]
+    game.survivors_launched = p["survivors_launched"]
+    game.survivors_lost = p["survivors_lost"]   # after the line above: setting survivors can count a drop as a loss
     game.survivor_manager.survivors = p["survivor_records"]
+    game.survivor_manager.priority = p["survivor_priority"]
     game.vehicles = p["vehicles"]
     game.vehicle_upgrades = p["vehicle_upgrades"]
     game.position = p["position"]
@@ -449,6 +600,8 @@ def _commit(game, p):
     game.selected = p["selected"]
     game.selected_site = 0
     game.horde_km = p["horde_km"]
+    game.horde_front_km = max(p["horde_front_km"], p["horde_km"])
+    game.shore_warned = game.shore_distance() <= SHORE_WARNING_KM   # no second warning for a loaded game
     game.last_horde_state = p["last_horde_state"]
     game.horde_attack_streak = p["horde_attack_streak"]
     game.day = p["day"]
@@ -464,6 +617,8 @@ def _commit(game, p):
     game.vehicles_start = p["vehicles_start"]
     game.vehicles_recovered = p["vehicles_recovered"]
     game.vehicles_gained = p["vehicles_gained"]
+    game.vehicles_wrecked = p["vehicles_wrecked"]
+    game.repairs_done = p["repairs_done"]
     game.run_achievements = list(p["run_achievements"])
     game.status = "playing"
     game.end_reason = ""
@@ -474,6 +629,8 @@ def _commit(game, p):
     game.event_manager = type(game.event_manager)()   # nothing is waiting on an event
     game.event_manager.last_event_ids = p["last_event_ids"]
     game.mission_manager = type(game.mission_manager)()
+    game.mission_manager.restore_owed(p["owed_survivors"])   # reward survivors still waiting for a seat
+    game.mission_manager.restore_declined(p["declined_events"])   # a "not now" mission event waits for the next stop again
     for mission_id, saved in p["missions"].items():
         state = game.mission_manager.missions.get(mission_id)
         if state is not None:
@@ -502,7 +659,10 @@ def _commit(game, p):
     game.survivor_vehicles = {}
     game.assign_survivors_to_vehicles()
     game.travel_delay = TRAVEL_DAY_DELAY if p["journey"] else 0.0   # a trip in progress carries on after a short pause
-    game.screen = "convoy"     # (Game.screen also closes any pending popup)
+    game._achieve("check")     # like begin_game: the loaded convoy's vehicle types / run stats count at once (Convoy Collector, ...)
+    game.screen = "convoy"     # (Game.screen also closes any pending popup; it reports "convoy" to the achievements' on_screen)
+    if p["vehicle_offer"]:
+        game.restore_vehicle_offer(p["vehicle_offer"])   # after the screen change, which would have closed the popup
     game.update_music()
 
 
@@ -528,6 +688,10 @@ def save_problem(game):
         return "Start a game first: there is nothing to save yet."
     if game.status != "playing":
         return "The run is over: there is nothing to save."
+    if getattr(game, "evacuation", None):
+        return "The Pacific evacuation cannot be saved: finish it first."
+    # (A scavenged vehicle's YES / NO offer may be saved: it is written down and asked again after loading. It only opens
+    # after the scavenge result has been dismissed, so the two are never open together.)
     if game.event_manager.active or game.event_manager.result or game.abandon_pick_needed() or game.site_picker:
         return "Finish what is on screen first (an event, a result or a choice), then save."
     return ""

@@ -15,12 +15,17 @@ from upgrade_data import get_upgrade
 
 DEFAULT_BACKGROUND = "Civilian"
 
+# Starting supplies and survivors. Every background may give its own "start" dict in BACKGROUNDS; any key it leaves out
+# falls back to this one. (A run still starts with no more survivors / fuel than the starting vehicles can hold.)
+DEFAULT_START = {"fuel": 32, "food": 24, "water": 24, "scrap": 5, "survivors": 8}
+
 BACKGROUND_ORDER = ["Military", "Police", "Government", "Corporate", "Criminal", "Civilian"]
 
 BACKGROUNDS = {
     "Military": {
         "blurb": "You served in the U.S. military, in logistics, transport or support.",
         "vehicles": ["Military Humvee", "Military Cargo Truck", "Fuel Tanker"],
+        "start": {"fuel": 48, "food": 24, "water": 24, "scrap": 5, "survivors": 8},   # fuel, food, water, scrap, survivors
         "ability": "Military Logistics",
         "ability_key": "military_logistics",
         "ability_text": "Military vehicles cost less to maintain, and the whole convoy travels 10% faster.",
@@ -31,6 +36,7 @@ BACKGROUNDS = {
     "Police": {
         "blurb": "You were a police officer during the emergency response and civilian evacuation.",
         "vehicles": ["Police Sedan", "Prison Transport Bus", "Police SUV"],   # Police patrol car, Police transport van
+        "start": {"fuel": 32, "food": 24, "water": 24, "scrap": 5, "survivors": 8},   # fuel, food, water, scrap, survivors
         "ability": "Emergency Response",
         "ability_key": "emergency_response",
         "ability_text": "Events cost less time: horde-gap penalties are reduced.",
@@ -40,7 +46,8 @@ BACKGROUNDS = {
     },
     "Government": {
         "blurb": "You worked in a government emergency management or disaster response department.",
-        "vehicles": ["Passenger Van", "Ambulance", "Box Truck"],   # Utility SUV = Government utility SUV
+        "vehicles": ["Passenger Van", "Ambulance", "Box Truck"],
+        "start": {"fuel": 32, "food": 24, "water": 24, "scrap": 5, "survivors": 8},   # fuel, food, water, scrap, survivors
         "ability": "Resource Coordination",
         "ability_key": "resource_coordination",
         "ability_text": "Scavenging operations have a chance to yield additional supplies.",
@@ -51,6 +58,7 @@ BACKGROUNDS = {
     "Corporate": {
         "blurb": "You worked for a logistics or industrial company and took its last vehicles and resources.",
         "vehicles": ["Delivery Van", "Moving Truck", "Semi-Truck"],   # Delivery Van = Commercial delivery van
+        "start": {"fuel": 40, "food": 32, "water": 32, "scrap": 10, "survivors": 8},   # fuel, food, water, scrap, survivors
         "starting_upgrades": {"Semi-Truck": ["semi_trailer"]},   # the Semi-Truck starts with its Cargo Trailer installed
         "ability": "Fleet Management",
         "ability_key": "fleet_management",
@@ -62,6 +70,7 @@ BACKGROUNDS = {
     "Criminal": {
         "blurb": "You led a gang. When the outbreak hit you gathered your people, vehicles and supplies.",
         "vehicles": ["Sports Car", "Utility SUV", "Pickup Truck"],   # Sports Car = Modified muscle car, Utility SUV = stand-in for the Armoured van (the real Armored Cash-in-Transit Van is a bonus vehicle), Pickup = Stolen pickup
+        "start": {"fuel": 32, "food": 24, "water": 24, "scrap": 5, "survivors": 8},   # fuel, food, water, scrap, survivors
         "ability": "Underworld Connections",
         "ability_key": "underworld_connections",
         "ability_text": "Certain locations and events offer rare supplies, valuable goods and other opportunities.",
@@ -72,6 +81,7 @@ BACKGROUNDS = {
     "Civilian": {
         "blurb": "You were an ordinary civilian who took charge of a group of survivors in the first chaos.",
         "vehicles": ["Pickup Truck", "Passenger Van", "School Bus"],
+        "start": {"fuel": 32, "food": 24, "water": 24, "scrap": 5, "survivors": 8},   # fuel, food, water, scrap, survivors
         "ability": "Improvisation",
         "ability_key": "improvisation",
         "ability_text": "Basic vehicle repairs require fewer mechanical parts.",
@@ -133,6 +143,13 @@ def starting_vehicles(background):
     return list(data["vehicles"])
 
 
+def starting_supplies(background):
+    """{"fuel", "food", "water", "scrap", "survivors"} a run with this background starts with (the background's "start"
+    entry over DEFAULT_START; falls back to the default background's for an unknown name)."""
+    data = BACKGROUNDS.get(background) or BACKGROUNDS[DEFAULT_BACKGROUND]
+    return {**DEFAULT_START, **data.get("start", {})}
+
+
 def starting_upgrades(background):
     """{vehicle type: [upgrade ids]} installed for free on the starting vehicles of a run with this background."""
     data = BACKGROUNDS.get(background) or BACKGROUNDS[DEFAULT_BACKGROUND]
@@ -145,6 +162,9 @@ for _name, _data in BACKGROUNDS.items():
     assert len(set(_types)) == len(_types), f"{_name}: duplicate starting vehicle"
     assert all(t in VEHICLE_SPECS for t in _types), f"{_name}: unknown vehicle in {_types}"
     assert _data.get("ability_key"), f"{_name}: no ability_key"
+    assert set(_data.get("start", {})) <= set(DEFAULT_START), f"{_name}: unknown key in start"
+    assert all(isinstance(v, int) and v >= 0 for v in starting_supplies(_name).values()), f"{_name}: bad start value"
+    assert starting_supplies(_name)["survivors"] >= 1, f"{_name}: needs at least 1 starting survivor"
     for _t, _ids in _data.get("starting_upgrades", {}).items():
         assert _t in _types, f"{_name}: starting upgrade on a vehicle it does not start with: {_t}"
         for _id in _ids:

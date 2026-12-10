@@ -39,7 +39,8 @@ CORE_CONVOY_BUTTONS = ("SCAVENGE", "REPAIR", "TRAVEL", "MISSIONS", "SURVIVORS", 
 
 # Every screen name the game shows. Update this (and config.SCREENS_TO_VISIT) when a screen is added.
 ALL_SCREENS = {"title", "lore", "background", "convoy", "map", "vehicles", "missions", "survivors", "menu",
-               "difficulty", "settings", "credits", "instructions", "upgrade", "achievements", "history"}
+               "difficulty", "settings", "credits", "instructions", "upgrade", "achievements", "history",
+               "background_info"}
 
 SAVE_SUMMARY = {"damaged": False, "reason": "", "day": 7, "location": "City 2", "sandbox": False, "survivors": 5,
                 "vehicles": 3, "difficulty": "Normal", "saved_at": "2026-11-10 14:00"}
@@ -643,7 +644,8 @@ class ScreenDrawingTests(LayoutTestCase):
 
     def test_screens_draw_with_the_accessibility_palettes_on(self):
         saved = dict(theme.ACCESS)
-        self.addCleanup(theme.set_accessibility, saved["high_contrast"], saved["colorblind"])
+        self.addCleanup(theme.set_accessibility, high_contrast=saved["high_contrast"], colorblind=saved["colorblind"],
+                        reduce_motion=saved["reduce_motion"])
         for high_contrast, colorblind in ((True, False), (False, True), (True, True)):
             theme.set_accessibility(high_contrast, colorblind)
             ui.draw_hud(surface(), self.g)
@@ -764,7 +766,8 @@ class ScreenDrawingTests(LayoutTestCase):
         g = self.g
         g.vehicles = list(g.vehicles) * 6
         saved = dict(theme.ACCESS)
-        self.addCleanup(theme.set_accessibility, saved["high_contrast"], saved["colorblind"])
+        self.addCleanup(theme.set_accessibility, high_contrast=saved["high_contrast"], colorblind=saved["colorblind"],
+                        reduce_motion=saved["reduce_motion"])
         for colorblind in (False, True):
             theme.set_accessibility(colorblind=colorblind)
             for scroll in (0, 10 ** 6):

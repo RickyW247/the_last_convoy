@@ -89,7 +89,7 @@ License terms: The audio is released under CC0 1.0. It may be copied, modified, 
 
 ========================================
 
-Title: Parisian Ring Road
+Title: Parisian Ring Road #1
 Author: Joseph SARDIN
 
 Source: https://bigsoundbank.com/parisian-ring-road-s1080.html
@@ -100,9 +100,9 @@ License: CC0 1.0 Universal (Public Domain Dedication)
 
 License URL: https://creativecommons.org/publicdomain/zero/1.0/
 
-Usage: Traffic ambience and background environmental audio used in this Pygame project.
+Usage: City traffic with a siren played during gridlock, ambulance and police events in this Pygame project.
 
-Changes: No changes were made to the original audio file.
+Changes: The first 10 seconds were cut out, faded out at the end and converted to OGG.
 
 Attribution: Created by Joseph SARDIN and obtained from BigSoundBank.com.
 
@@ -128,6 +128,472 @@ Changes: No changes were made to the original audio file.
 Attribution: Created by Joseph SARDIN and obtained from BigSoundBank.com.
 
 License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Crowd Of Zombies Groaning, Increasing Intensity (Freesound file name: CREAHmn_Crowd Of Zombies Groaning, Increasing Intensity_ShaneVincent_GSC24_SpacedOmni-MK012.wav)
+
+Author: ShangusBurger
+
+Source: https://freesound.org/people/ShangusBurger/sounds/764250/
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Zombie horde ambience (murmur, build-up and roar) played during horde-related events in this Pygame project.
+
+Changes: The recording was cut into sections (murmur, build-up and roar); the quieter sections were raised in volume, the two steady sections were cross-faded so that they loop seamlessly, and the build-up got short fades at both ends. No other changes were made to the original audio file.
+
+Attribution: Created by ShangusBurger and obtained from Freesound.org.
+
+License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Zombies Sound Pack
+
+Author: artisticdude
+
+Source: https://opengameart.org/content/zombies-sound-pack
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Zombie groans and other zombie sound effects played during zombie-related events in this Pygame project.
+
+Changes: No changes were made to the original sound effects.
+
+Attribution: Created by artisticdude and obtained from OpenGameArt.org.
+
+License terms: The sound effects are released under CC0 1.0. They may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Repeated Cranking Car Engine Start 02
+
+Author: SFXMint (AI-generated, per the site)
+
+Source: https://sfxmint.com/sounds/car-engine-start-02
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Event sound for vehicle breakdown events in this Pygame project.
+
+Changes: No changes were made to the original sound effect.
+
+Attribution: Created by SFXMint and obtained from sfxmint.com.
+
+License terms: The sound effects are released under CC0 1.0. They may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Distant War Zone Ambiance
+
+Author: Dragout
+
+Source: https://sfxfree.com/sound/fs-150305-distant-war-zone-ambiance
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Distant gunfire and explosions played during the port evacuation event in this Pygame project.
+
+Changes: No changes were made to the original sound effect.
+
+Attribution: Created by Dragout and obtained from SFXfree.com.
+
+License terms: The sound effects are released under CC0 1.0. They may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Gunshots
+
+Author: kurt
+
+Source: https://opengameart.org/content/gunshots
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Pistol shots played during ambush and gunfight events in this Pygame project.
+
+Changes: Cut to a clip of several shots and converted to OGG.
+
+Attribution: Created by kurt and obtained from OpenGameArt.org.
+
+License terms: The sound effects are released under CC0 1.0. They may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: The Free Firearm Sound Library
+
+Author: Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney (submitted to OpenGameArt by bart)
+
+Source: https://opengameart.org/content/the-free-firearm-sound-library
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Machine gun fire played during ambush and checkpoint events in this Pygame project.
+
+Changes: Cut to a short clip and converted to OGG.
+
+Attribution: Created by Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney and obtained from OpenGameArt.org.
+
+License terms: The sound effects are released under CC0 1.0. They may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: wind1 (five wind sounds, wind1 to wind5)
+
+Author: Luke.RUSTLTD
+
+Source: https://opengameart.org/content/wind1
+
+Website: http://www.rustltd.com
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Wind ambience played during quiet roadside events in this Pygame project.
+
+Changes: No changes were made to the original sound effects other than the file format.
+
+Attribution: Created by Luke.RUSTLTD and obtained from OpenGameArt.org.
+
+License terms: The sound effects are released under CC0 1.0. They may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Ambience, Creepy Wind, A.wav
+
+Author: InspectorJ (www.jshaw.co.uk)
+
+Source: https://freesound.org/people/InspectorJ/sounds/413549/
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Usage: Eerie wind played during unsettling roadside events in this Pygame project.
+
+Changes: Converted to OGG.
+
+Attribution: "Ambience, Creepy Wind, A.wav" by InspectorJ (www.jshaw.co.uk) of Freesound.org. No ownership of the original sound is claimed by the developer of this game.
+
+License terms: The sound is used under the Creative Commons Attribution 4.0 International license. Appropriate credit must be provided, a link to the license must be included, and any changes must be indicated.
+
+========================================
+
+Title: Radio Static 08 (Shortwave Warble) and Walkie Talkie 03 (Static Burst)
+
+Author: SFXMint (AI-generated, per the site)
+
+Source: https://sfxmint.com/sound-effects/radio-static
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Radio and walkie-talkie sounds played during radio events in this Pygame project.
+
+Changes: The walkie-talkie sound was repeated twice with a short gap and converted to OGG; the radio static was not changed.
+
+Attribution: Created by SFXMint and obtained from sfxmint.com.
+
+License terms: The sound effects are released under CC0 1.0. They may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: traffic jam
+
+Author: isohoo
+
+Source: https://freesound.org/people/isohoo/sounds/501820/
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Honking traffic jam played during the Endless Traffic Jam event in this Pygame project.
+
+Changes: The last 25 seconds were cut out, faded out at the end and converted to OGG.
+
+Attribution: Created by isohoo and obtained from Freesound.org.
+
+License terms: The sound effects are released under CC0 1.0. They may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: R04-30-Music Box (Vintage Music, Red Lib)
+
+Author: craigsmith (Craig Smith)
+
+Source: https://freesound.org/people/craigsmith/sounds/486239/
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Ice cream van jingle played during the ice cream mission events in this Pygame project.
+
+Changes: Converted to OGG.
+
+Attribution: Created by craigsmith and obtained from Freesound.org.
+
+License terms: The sound effects are released under CC0 1.0. They may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Roll Up
+
+Author: Yubatake
+
+Source: https://opengameart.org/content/roll-up
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Usage: Circus music played during the travelling circus mission events in this Pygame project.
+
+Changes: Shortened to the first 30 seconds and converted to OGG.
+
+Attribution: The music is credited to its original composer, Yubatake (OpenGameArt.org). No ownership of the original music is claimed by the developer of this game.
+
+License terms: The sound is used under the Creative Commons Attribution 4.0 International license. Appropriate credit must be provided, a link to the license must be included, and any changes must be indicated.
+
+========================================
+
+Title: AMB Rain Loop 2
+
+Author: Kresiek The Furry
+
+Source: https://opengameart.org/content/amb-rain-loop-2
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Steady rain played during the Rainwater Collection event in this Pygame project.
+
+Changes: A 30-second excerpt was cut out of the original recording.
+
+Attribution: Created by Kresiek The Furry and obtained from OpenGameArt.org.
+
+License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Sea and river wave sounds (file VistulaShort.mp3)
+
+Author: RandomMind
+
+Source: https://opengameart.org/content/sea-and-river-wave-sounds
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Flowing river ambience played during river-related events in this Pygame project.
+
+Changes: A 30-second excerpt (2:00 to 2:30) was cut out and converted to OGG.
+
+Attribution: Created by RandomMind and obtained from OpenGameArt.org.
+
+License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Distant Fog Ship Horn 06
+
+Author: SFXMint (AI-generated, per the site)
+
+Source: https://sfxmint.com/sounds/ship-horn-06
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: A ship horn played during the port evacuation events in this Pygame project.
+
+Changes: No changes were made to the original sound effect.
+
+Attribution: Created by SFXMint and obtained from sfxmint.com.
+
+License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Harbor Ambience 01 (Ships And Workers), 05 (Ferry Berth) and 06 (Fogbound)
+
+Author: SFXMint (AI-generated, per the site)
+
+Source: https://sfxmint.com/sounds/harbor-ambience
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Harbour ambience (dock workers, a ship engine, ship horns) played during the port evacuation events in this Pygame project.
+
+Changes: No changes were made to the original sound effects.
+
+Attribution: Created by SFXMint and obtained from sfxmint.com.
+
+License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Children Playing, Laughing And Screaming (Playground ambience)
+
+Author: Eightmate
+
+Source: https://freesound.org/people/Eightmate/sounds/752675/
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Children playing, used as a background bed during the Community Garden event in this Pygame project.
+
+Changes: Converted to OGG.
+
+Attribution: Created by Eightmate and obtained from Freesound.org.
+
+License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: CUA bells rear.wav
+
+Author: dnlucex
+
+Source: https://freesound.org/people/dnlucex/sounds/321207/
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Church bells played during the church group and community garden events in this Pygame project.
+
+Changes: A 15-second excerpt was cut out and converted to OGG.
+
+Attribution: Created by dnlucex and obtained from Freesound.org.
+
+License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Car Honking
+
+Author: MicktheMicGuy
+
+Source: https://freesound.org/people/MicktheMicGuy/sounds/434878/
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: A single car horn played during trader and traveller events in this Pygame project.
+
+Changes: Converted to OGG.
+
+Attribution: Created by MicktheMicGuy and obtained from Freesound.org.
+
+License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Random Sounds Samples (dog barking clip)
+
+Author: Augmentality (Brandon Morris), submitted to OpenGameArt by HaelDB
+
+Source: https://opengameart.org/content/random-sounds-samples
+
+License: CC0 1.0 Universal (Public Domain Dedication); the author also offers it under OGA-BY 3.0, but it is used here under CC0
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: A dog barking, played during roadside events in this Pygame project.
+
+Changes: The dog barking clip was taken from the pack and its volume was raised.
+
+Attribution: Created by Augmentality and obtained from OpenGameArt.org.
+
+License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Night Ambience w/ Crickets
+
+Author: clif_creates
+
+Source: https://freesound.org/people/clif_creates/sounds/253664/
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: Night-time cricket ambience played during quiet roadside events in this Pygame project.
+
+Changes: Converted to OGG and the volume was raised.
+
+Attribution: Created by clif_creates and obtained from Freesound.org.
+
+License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: We Are Americans, Praise the Lord
+
+Performers: Bertha Houston and her congregation
+
+Recordist: Willis Laurence James, 1943, for the Library of Congress Archive of American Folk Song (Fort Valley, Georgia)
+
+Source: https://commons.wikimedia.org/wiki/File:Bertha_Houston_-_We_are_Americans,_Praise_the_Lord.ogg
+
+License: Public domain (no known copyright)
+
+License URL: https://creativecommons.org/publicdomain/mark/1.0/
+
+Usage: Gospel choir music played during the church group event in this Pygame project.
+
+Changes: Cut to a short excerpt (about 20 seconds) and used as a background bed.
+
+Attribution: Credited to Bertha Houston and her congregation and to the recordist, Willis James. Obtained from Wikimedia Commons; the Library of Congress lists the recording as having no known copyright.
+
+License terms: Public domain. No permission or attribution is required; attribution is included here as a courtesy.
+
+========================================
+
+Title: Hail to the Chief
+
+Performer: United States Air Force Concert Band
+
+Composer: James Sanderson
+
+Source: https://commons.wikimedia.org/wiki/File:United_States_Air_Force_Concert_Band_-_Hail_to_the_Chief.ogg
+
+License: Public domain (no known copyright)
+
+License URL: https://creativecommons.org/publicdomain/mark/1.0/
+
+Usage: Presidential fanfare and march played during the Presidential Escort event in this Pygame project.
+
+Changes: No changes were made to the original recording (the game fades it out while it plays).
+
+Attribution: Performed by the United States Air Force Concert Band and obtained from Wikimedia Commons. The recording is a work of the United States Air Force and is in the public domain.
+
+License terms: Public domain. No permission or attribution is required; attribution is included here as a courtesy.
 
 ========================================
 

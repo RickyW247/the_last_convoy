@@ -6,16 +6,15 @@ rectangle, and the buttons come from the same layout. Mouse positions are raw wi
 """
 import pygame
 
-from widgets import PIX, draw_frame, draw_panel
-
 from game.effect_handler import (affordable_flags, ambush_scaled, command_adjusted, defended_loss, is_payment, resource_costs, shortfalls,
                             unmet_requirement_notes, vehicle_to_lose)
-from config import EVENT_LINE_GAP, RESULT_LINE_GAP, RESULT_SECTION_GAP, scraps
+from config import scraps
 from layout import LINE_H, popup_layout
+from layout_sizes import line_gap
 from textscale import tpx
-from theme import DISABLED_TEXT, GREEN, MEDIUM, MUTED, PANEL, RED, SMALL, TINY, WHITE, YELLOW
-from widgets import (Button, draw_heading, draw_lines, ellipsize, fit_paragraph, fit_text, fit_variants, pick_font,
-                     scaled_font, text_in_rect, text_ladder, wrap_pixels)
+from theme import DISABLED_TEXT, GREEN, MUTED, PANEL, RED, WHITE, YELLOW
+from widgets import (PIX, Button, draw_frame, draw_heading, draw_lines, draw_panel, element_font, ellipsize, fit_paragraph,
+                     fit_text, fit_variants, text_in_rect, wrap_pixels)
 
 
 def _amount(count, field):
@@ -83,16 +82,9 @@ def _flags(event, game):
 
 
 def _option_font(event, g, size, game=None):
-    """The one font of the event popup's options: the largest of the window's text ladder in which every option (with its
-    cost note) fits its button. The description never uses a bigger one, so the popup's text is one consistent size."""
-    choices, flags = event.get("choices", []), _flags(event, game)
-    labels = ["".join(_choice_text(i, c, game, flags, event)) for i, c in enumerate(choices)] or ["1.  Continue"]
-    _x, _y, w, h = g["buttons"][0]
-    ladder = list(text_ladder(size))
-    for font in ladder:   # the largest font in which every option fits its button, wrapped onto as many lines as needed
-        if all(len(wrap_pixels(text, font, w - 16)) * font.get_linesize() <= h - 8 for text in labels):
-            return font
-    return ladder[-1]
+    """The one font of the event popup's options (event.choice in layout_sizes.py), whatever the window. An option that does
+    not fit its button is wrapped and cut with "..." (WrappedButton), never set in a smaller font."""
+    return element_font("event.choice")
 
 
 class WrappedButton(Button):
@@ -110,6 +102,10 @@ class WrappedButton(Button):
         room = rect.w - 16
         lines = wrap_pixels(label, font, room)
         step = font.get_linesize()
+        fits = max(1, (rect.h - 4) // step)
+        if len(lines) > fits:   # more lines than the button has room for: the last visible one ends in "..."
+            lines = lines[:fits]
+            lines[-1] = ellipsize(lines[-1], font, room)
         y = rect.y + (rect.h - step * len(lines)) // 2
         color = WHITE if self.enabled else DISABLED_TEXT
         for line in lines:
@@ -137,8 +133,9 @@ def _draw_panel(surface, g):
     draw_frame(surface, g["panel"], YELLOW, 2 * PIX)
 
 
-# EVENT_LINE_GAP and RESULT_LINE_GAP (config.py): px between the lines of the description / of the result, at the
-# default text size (scaled with the window, like the rows).# RESULT_SECTION_GAP (config.py): px above and below the RESULT heading and after the "You chose" line.
+# layout_sizes.GAPS "event.text" and "event.result": px between the lines of the description / of the result, at the
+# default text size (scaled with the text-size setting, like the rows). "event.result_section": px above and below the RESULT
+# heading and after the "You chose" line.
 
 
 def plan_description(event, size, buttons=None, game=None):
@@ -147,11 +144,10 @@ def plan_description(event, size, buttons=None, game=None):
     g = popup_layout(int(size[0]), int(size[1]), "event", max(1, len(event.get("choices", []))))
     if buttons is None:
         buttons = make_event_buttons(event, size, game)
-    option_font = buttons[0].font if buttons and buttons[0].font else _option_font(event, g, size, game)
-    ladder = tuple(f for f in text_ladder(size) if f.get_linesize() <= option_font.get_linesize())
+    ladder = (element_font("event.text"),)   # one size: a description that does not fit is cut with "...", never set smaller
     text = event.get("description", "Choose how the convoy should respond.")
     _bx, _by, bw, bh = g["body"]
-    gap = tpx(EVENT_LINE_GAP, g["k"])
+    gap = tpx(line_gap("event.text"), g["k"])
     font, lines = fit_paragraph(text, ladder, bw, bh, line_gap=gap)
     cut = len(lines) < len(wrap_pixels(text, font, bw))
     shrunk = font.get_linesize() < ladder[0].get_linesize()
@@ -167,14 +163,14 @@ def draw_event_overlay(surface, event, buttons=None, game=None):
         buttons = make_event_buttons(event, size, game)
     g = popup_layout(*size, "event", max(1, len(event.get("choices", []))))
     _draw_panel(surface, g)
-    draw_heading(surface, event.get("title", "Unexpected Event"), g["title"], YELLOW, None, "center")
+    draw_heading(surface, event.get("title", "Unexpected Event"), g["title"], YELLOW, None, "center", element="event.title")
 
     font, lines, gap, _cut, _shrunk = plan_description(event, size, buttons, game)
     draw_lines(surface, lines, g["body"], font, WHITE, "center", gap)
 
     count = max(1, len(event.get("choices", [])))
     keys = f"1-{count}" if count > 1 else "1"
-    tiny = scaled_font(size, 13)
+    tiny = element_font("event.hint")
     text_in_rect(surface, fit_variants(tiny, g["hint"][2], (
         f"{keys}: choose   |   Tab or arrows: move   |   ENTER: select",
         f"{keys}: choose | Tab: move | ENTER: select", f"{keys}: choose")),
@@ -188,10 +184,12 @@ def make_result_buttons(result, size):
     return [Button(popup_layout(int(size[0]), int(size[1]), "result")["buttons"][0], "OK [Enter]", lambda: True)]
 
 
-def _plan_result(result, width, height, fonts=(MEDIUM, SMALL, TINY), line_h=LINE_H, gap=2, section=6):
+def _plan_result(result, width, height, fonts=None, line_h=LINE_H, gap=2, section=6):
     """What fits the result popup's body: (font, [(text, colour, kind)]) with kind "chosen", "outcome", "heading",
     "change" or "more". The largest font in which everything fits is used; in the smallest one the result list is
     shortened to "+N more" and then the outcome text is cut with "...", so the cut is always visible."""
+    if fonts is None:
+        fonts = (element_font("event.result"),)
     chosen = result.get("choice")
     outcome = result.get("outcome") or "The convoy moves on."
     changes = list(result.get("changes", []))
@@ -231,12 +229,12 @@ def draw_event_result_overlay(surface, result, buttons=None):
     size = surface.get_size()
     g = popup_layout(*size, "result")
     _draw_panel(surface, g)
-    draw_heading(surface, result.get("title", "Event"), g["title"], YELLOW, None, "center")
+    draw_heading(surface, result.get("title", "Event"), g["title"], YELLOW, None, "center", element="event.title")
     bx, by, bw, bh = g["body"]
     line_h = tpx(LINE_H, g["k"])
-    gap = tpx(RESULT_LINE_GAP, g["k"])   # config.RESULT_LINE_GAP
-    section = tpx(RESULT_SECTION_GAP, g["k"])   # space between "You chose", the outcome, RESULT and the list
-    font, plan = _plan_result(result, bw, bh, text_ladder(size), line_h, gap, section)
+    gap = tpx(line_gap("event.result"), g["k"])   # layout_sizes.GAPS
+    section = tpx(line_gap("event.result_section"), g["k"])   # space between "You chose", the outcome, RESULT and the list
+    font, plan = _plan_result(result, bw, bh, (element_font("event.result"),), line_h, gap, section)   # one font: too much is shortened ("+N more", "...")
     step = font.get_linesize() + gap
     y = by
     for text, color, kind in plan:

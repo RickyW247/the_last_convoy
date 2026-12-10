@@ -1,6 +1,6 @@
 """Weather of THE LAST CONVOY: random weather on the road that slows the convoy and, when it is very bad, damages the vehicles.
 
-No pygame code (like the rest of game/): ui/weather.py draws it. The numbers are config.WEATHER.
+No pygame code (like the rest of game/): ui/weather_ui.py draws it. The numbers are config.WEATHER.
 
 Rules:
 - Game.weather is the name of the weather now (a key of config.WEATHER); a fresh run starts "Clear".
@@ -11,7 +11,7 @@ Rules:
 - SPEED: a weather with speed below 1.0 makes every travel day lose (1 - speed) of a day. When those losses add up to a whole
   day the journey gets one more day (journey["days"] grows, journey["delay"] keeps the fraction), so a trip in a storm takes
   longer: more days of food, water and horde advance. Fuel is paid when setting off and does not change.
-- DAMAGE: Storm, Blizzard, Sandstorm and Heatwave may also hurt every vehicle on a travel day (damage_chance / damage_pct).
+- DAMAGE: Storm, Blizzard, Sandstorm and Heatwave may also damage the convoy on a travel day (damage_chance / damage_pct; the damage pool, see Game.damage_vehicles).
 - SIDE EFFECTS (v2.40, only on the road; config.WEATHER "ambush_factor" / "survivors_per_water" / "injury_recovery"): Fog and Storm make
   a road ambush more likely, a Heatwave makes one water feed 3 survivors instead of 4, a Blizzard halves injury recovery. The effect
   is read from the weather of the day the convoy is in; at a stop the weather does nothing (as before).
@@ -27,7 +27,7 @@ import random
 from config import (DIFFICULTIES, GRITTER_SLOWDOWN_CUT, GRITTER_WEATHERS, STORM_REPAIRS_RESTORE_FRACTION, SURVIVORS_PER_WATER,
                     WEATHER, WEATHER_CHANGE_CHANCE, WEATHER_ENABLED, WEATHER_REPORT_SHOWN)
 from map_data import PACIFIC, START, scenery_for
-from .history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
+from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 
 DEFAULT_WEATHER = "Clear"
 HEATWAVE = "Heatwave"
@@ -126,6 +126,37 @@ class WeatherMixin:
             speed = 1.0 - (1.0 - speed) * (1.0 - GRITTER_SLOWDOWN_CUT)
         return speed
 
+    def weather_speed_in(self, name):
+        """The convoy's speed multiplier in the weather `name` (not necessarily the current one), counting Cool Treats and
+        the Gritter like weather_speed() does. Used to forecast a trip."""
+        if not WEATHER_ENABLED:
+            return 1.0
+        if name == HEATWAVE and self.has_ability("cool_treats"):
+            return 1.0
+        speed = weather_speed(name)
+        if name in GRITTER_WEATHERS and self.has_ability("gritter"):
+            speed = 1.0 - (1.0 - speed) * (1.0 - GRITTER_SLOWDOWN_CUT)
+        return speed
+
+    def expected_trip_days(self, dest, days):
+        """The days a trip of `days` clear-weather days to `dest` is expected to take once weather delays are counted.
+        Each travel day loses on average L of a day (the long-run weather odds of the trip's sceneries and the
+        difficulty, with Cool Treats / the Gritter), and every whole lost day adds a day, so the trip takes about
+        days / (1 - L) days. Never less than `days`; this is an estimate, the real weather is still rolled day by day.
+        The journey itself still uses the clear-weather `days` (the delay is added as it happens, _weather_day).
+        Only a convoy with the Weather Report (TV Broadcasting Van) gets this estimate; without it the plain clear-weather
+        `days` are returned, so every forecast, warning and label that uses it stays optimistic."""
+        if not WEATHER_ENABLED or days <= 0 or not self.has_ability("weather_report"):
+            return days
+        odds = weather_odds(self.trip_sceneries(dest), self.difficulty)
+        if not odds:
+            return days
+        loss = sum(share * (1.0 - self.weather_speed_in(name)) for name, share in odds.items())
+        if loss <= 0:
+            return days
+        loss = min(loss, 0.9)
+        return max(days, int(days / (1.0 - loss) + 0.5))
+
     def slowdown_pct(self):
         """How many percent slower the convoy is now (0 for none), counting Cool Treats and the Gritter."""
         return round((1.0 - self.weather_speed()) * 100)
@@ -221,7 +252,7 @@ class WeatherMixin:
 
     def _weather_day(self):
         """One travel day of weather (travel._travel_day calls it first): the weather may change, the day may be lost to it,
-        and very bad weather may damage every vehicle."""
+        and very bad weather may damage the convoy (random vehicles)."""
         journey = self.journey
         self.update_weather()
         if not WEATHER_ENABLED or not journey:
@@ -237,7 +268,7 @@ class WeatherMixin:
         if spec.get("damage_chance") and not self.heat_immune() and random.random() < spec["damage_chance"]:
             pct = random.randint(*spec["damage_pct"])
             text = DAMAGE_TEXT.get(self.weather, f"The {self.weather.lower()} hits the convoy!")
-            self.say(compose(f"{text} ", (f"Every vehicle took {pct}% damage.", "bad")))
+            self.say(compose(f"{text} ", (f"The convoy took {pct}% damage.", "bad")))
             before = {id(vehicle): vehicle.health for vehicle in self.vehicles}
             self.damage_vehicles(pct)   # wrecks are logged and removed there
             self._storm_repairs(before)

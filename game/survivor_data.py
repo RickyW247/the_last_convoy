@@ -1,6 +1,6 @@
 
 # The Last Convoy
-# Survivor name data
+# Survivor name data and the special survivors (SPECIAL_SURVIVORS, SPECIAL_SERIES)
 
 MALE_FIRST_NAMES = [
     "Aaron", "Adam", "Adrian", "Alan", "Albert",
@@ -95,6 +95,40 @@ SPECIAL_SURVIVORS = {
         "last_name": "Musk",
         "gender": "Male",
         "age": 55,
+    },
+
+    # The President's bodyguards (The Package mission; they board with Donald Trump)
+    "agent_calloway": {
+        "first_name": "Agent",
+        "last_name": "Calloway",
+        "gender": "Male",
+        "age": 41,
+    },
+    "agent_whitaker": {
+        "first_name": "Agent",
+        "last_name": "Whitaker",
+        "gender": "Female",
+        "age": 36,
+    },
+
+    # Elon Musk's engineers (Rocket Man mission; they board with Elon Musk)
+    "engineer_hargrove": {
+        "first_name": "Engineer",
+        "last_name": "Hargrove",
+        "gender": "Female",
+        "age": 34,
+    },
+    "engineer_sullivan": {
+        "first_name": "Engineer",
+        "last_name": "Sullivan",
+        "gender": "Male",
+        "age": 39,
+    },
+    "engineer_delaney": {
+        "first_name": "Engineer",
+        "last_name": "Delaney",
+        "gender": "Female",
+        "age": 45,
     },
     "rick_grimes": {
         "first_name": "Rick",
@@ -397,21 +431,21 @@ SPECIAL_SURVIVORS = {
         "gender": "Female",
         "age": 8,
     },
-    "kenny_russell": {
+    "kenny_fisher": {
         "first_name": "Kenny",
-        "last_name": "Telltale",
+        "last_name": "Fisher",
         "gender": "Male",
         "age": 55,
     },
-    "katjaa_russell": {
+    "katjaa_fisher": {
         "first_name": "Katjaa",
-        "last_name": "Telltale",
+        "last_name": "Fisher",
         "gender": "Female",
         "age": 35,
     },
-    "duck_russell": {
+    "duck_fisher": {
         "first_name": "Duck",
-        "last_name": "Telltale",
+        "last_name": "Fisher",
         "gender": "Male",
         "age": 10,
     },
@@ -497,6 +531,80 @@ SPECIAL_SURVIVORS = {
         "gender": "Male",
         "age": 9,
     },
+
+    # The Travelling Circus
+    "circus_bubbles": {
+        "first_name": "Clown",
+        "last_name": "Bubbles",
+        "gender": "Male",
+        "age": 34,
+    },
+    "circus_felix": {
+        "first_name": "Magician",
+        "last_name": "Felix",
+        "gender": "Male",
+        "age": 45,
+    },
+    "circus_ruby": {
+        "first_name": "Acrobat",
+        "last_name": "Ruby",
+        "gender": "Female",
+        "age": 26,
+    },
+    "circus_bruno": {
+        "first_name": "Strongman",
+        "last_name": "Bruno",
+        "gender": "Male",
+        "age": 40,
+    },
+    "circus_luna": {
+        "first_name": "Fortuneteller",
+        "last_name": "Luna",
+        "gender": "Female",
+        "age": 52,
+    },
+    "circus_dizzy": {
+        "first_name": "Juggler",
+        "last_name": "Dizzy",
+        "gender": "Male",
+        "age": 29,
+    },
+    "circus_bella": {
+        "first_name": "Tightroper",
+        "last_name": "Bella",
+        "gender": "Female",
+        "age": 31,
+    },
+    "circus_sparky": {
+        "first_name": "Firebreather",
+        "last_name": "Sparky",
+        "gender": "Male",
+        "age": 27,
+    },
+    "circus_rosie": {
+        "first_name": "Contortionist",
+        "last_name": "Rosie",
+        "gender": "Female",
+        "age": 24,
+    },
+    "circus_twinkle": {
+        "first_name": "Dancer",
+        "last_name": "Twinkle",
+        "gender": "Female",
+        "age": 22,
+    },
+    "circus_buttons": {
+        "first_name": "Costumer",
+        "last_name": "Buttons",
+        "gender": "Female",
+        "age": 48,
+    },
+    "circus_charlie": {
+        "first_name": "Ringmaster",
+        "last_name": "Charlie",
+        "gender": "Male",
+        "age": 58,
+    },
 }
 
 
@@ -504,6 +612,23 @@ SPECIAL_SURVIVORS = {
 # as a "special family". Members must be keys of SPECIAL_SURVIVORS.
 # Real-life special survivors (no series) are not listed here.
 SPECIAL_SERIES = {
+    "presidential_detail": {
+        "name": "Presidential Detail",
+        "members": ["donald_trump", "agent_calloway", "agent_whitaker"],
+    },
+    "rocket_crew": {
+        "name": "The Rocket Crew",
+        "members": ["elon_musk", "engineer_hargrove", "engineer_sullivan", "engineer_delaney"],
+    },
+    "the_travelling_circus": {
+        "name": "The Travelling Circus",
+        "members": [
+            "circus_bubbles", "circus_felix", "circus_ruby",
+            "circus_bruno", "circus_luna", "circus_dizzy",
+            "circus_bella", "circus_sparky", "circus_rosie",
+            "circus_twinkle", "circus_buttons", "circus_charlie",
+        ],
+    },
     "the_walking_dead": {
         "name": "The Walking Dead",
         "members": [
@@ -515,8 +640,8 @@ SPECIAL_SERIES = {
     "the_walking_dead_telltale": {
         "name": "The Walking Dead (Telltale)",
         "members": [
-            "lee_everett", "clementine", "kenny_russell",
-            "katjaa_russell", "duck_russell", "lilly_caul",
+            "lee_everett", "clementine", "kenny_fisher",
+            "katjaa_fisher", "duck_fisher", "lilly_caul",
             "larry_caul", "ben_paul", "hershel_greene", "glenn_rhee",
         ],
     },

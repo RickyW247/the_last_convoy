@@ -1,10 +1,11 @@
 """The TRAVELLING... banner drawn over the top of the convoy scene while the convoy is on the road."""
 import pygame
 
+from layout_sizes import element_size
 from textscale import tpx
 from theme import ACCESS, BLUE, MUTED, PANEL, WHITE, YELLOW
-from .convoy import scene_rect
-from widgets import PIX, draw_frame, draw_panel, fit_variants, scaled_font, text_in_rect
+from .convoy_ui import scene_rect
+from widgets import PIX, draw_frame, draw_panel, element_font, fit_variants, text_in_rect
 
 DOT_STEP_MS = 400   # one more dot every 0.4 s: "TRAVELLING", "TRAVELLING.", "TRAVELLING.." ...
 
@@ -19,11 +20,12 @@ def draw_travel_banner(surface, game, layout):
     k = layout["k"]
     scene = scene_rect(layout["scene"])   # the rectangle the scene art is drawn in (it can be wider than layout["scene"])
     pad = tpx(6, k)
-    rect = pygame.Rect(scene.x + pad, scene.y + pad, max(120, scene.w - 2 * pad), tpx(28, k))
+    banner_h = max(tpx(28, k), element_size("travel.banner") + tpx(12, k))   # the text row is 8 px shorter than the strip
+    rect = pygame.Rect(scene.x + pad, scene.y + pad, max(120, scene.w - 2 * pad), banner_h)
     draw_panel(surface, rect, PANEL, 1)
     draw_frame(surface, rect, YELLOW, PIX)
 
-    font = scaled_font(surface.get_size(), 15)
+    font = element_font("travel.banner")
     dots = "..." if ACCESS["reduce_motion"] else "." * (pygame.time.get_ticks() // DOT_STEP_MS % 4)   # still dots with REDUCE MOTION
     title = f"TRAVELLING{dots:<3}"   # padded, so the text does not jump while the dots change
     dest = game.current_location.replace("On the road to ", "")
@@ -42,5 +44,6 @@ def draw_travel_banner(surface, game, layout):
     bar = pygame.Rect(rect.x + pad, rect.bottom - tpx(6, k), inner, max(3, tpx(3, k)))
     pygame.draw.rect(surface, MUTED, bar, 1)
     done = bar.copy()
-    done.w = int(bar.w * day / max(1, days))
+    progress = game.journey_progress() if hasattr(game, "journey_progress") else day / max(1, days)
+    done.w = int(bar.w * progress)   # progress never goes back when weather adds a day
     pygame.draw.rect(surface, BLUE, done)

@@ -235,7 +235,7 @@ class EventUiTests(unittest.TestCase):
 
     def test_plan_without_a_choice_has_no_you_chose_line(self):
         plan = self.plan({"title": "T", "choice": "", "outcome": "Nothing.", "changes": []})
-        self.assertNotIn("chosen", [kind for _t, _c, kind in plan])
+        self.assertFalse(any(text.startswith("You chose") for text, _c, _k in plan))
 
     def test_plan_without_an_outcome_uses_the_default(self):
         plan = self.plan({"title": "T", "changes": []})

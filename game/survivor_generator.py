@@ -35,8 +35,13 @@ def _pick_first_name(gender, last_name):
 
 
 def _build_person(first_name, last_name, age, gender,
-                  is_special=False, series=None):
-    """Build a person dict. Adults and children share identical keys."""
+                  is_special=False, series=None, special_key=None):
+    """Build a person dict. Adults and children share identical keys.
+
+    special_key is the SPECIAL_SURVIVORS key for special survivors (None
+    for everyone else). Special survivors are identified by this key,
+    never by their name.
+    """
 
     is_child = age < MIN_SURVIVOR_AGE
 
@@ -49,6 +54,7 @@ def _build_person(first_name, last_name, age, gender,
         "is_child": is_child,
         "can_drive": not is_child,
         "is_special": is_special,
+        "special_key": special_key,
         "series": series,
     }
 
@@ -85,6 +91,22 @@ def generate_child(last_name):
     first_name = _pick_first_name(gender, last_name)
 
     return _build_person(first_name, last_name, age, gender)
+
+
+def generate_children(amount):
+    """Generate a group of children only (no adult), all sharing one surname (a group of orphans, siblings)."""
+
+    if amount < 0:
+        raise ValueError(
+            "Amount cannot be negative."
+        )
+
+    family_name = random.choice(LAST_NAMES)
+
+    return [
+        generate_child(last_name=family_name)
+        for _ in range(amount)
+    ]
 
 
 def generate_family(size, child_chance=CHILD_JOIN_CHANCE):
@@ -153,6 +175,7 @@ def generate_special_survivor(key):
         data["gender"],
         is_special=True,
         series=_series_of(key),
+        special_key=key,
     )
 
 

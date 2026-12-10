@@ -16,19 +16,27 @@ a temporary folder, never the player's own saves.
 
 Coverage:
 - tests/test_game_rules.py ..... the game rules: flow, statistics, difficulty, horde, convoy, survival, sites,
-                                 travel, victory (GameFlowTests, RunStatisticsTests, DifficultyTests, HordeTests,
-                                 ConvoyTests, SurvivalTests, SiteTests, TravelTests)
-- tests/test_effects.py ........ effect_handler.py: every effect type, losses, payments, data validators
-                                 (ApplyEffectsTests, ResourceLossTests, PaymentTests, ValidatorTests)
-- tests/test_events.py ......... event_data.py and the event manager: data, selection, results, requirements
-                                 (EventDataTests, EventManagerTests, EventEligibilityTests)
+                                 travel, journeys, sandbox, conditions, evacuation, scavenging (GameFlowTests,
+                                 RunStatisticsTests, HordeAttackAndConditionTests, DifficultyTests, HordeTests,
+                                 ConvoyTests, SurvivalTests, SiteTests, TravelTests, JourneyTests, SandboxTests,
+                                 ConditionTests, HordeAttackTests, EvacuationTests, ScavengeResultTests)
+- tests/test_effects.py ........ effect_handler.py: every effect type, losses, payments, requirements, rescues that
+                                 do not fit, data validators (ApplyEffectsTests, VehicleToLoseTests,
+                                 ResourceLossTests, CostTests, PaymentTests, RequirementTests, FittedEffectsTests,
+                                 DefendedLossTests, ValidatorTests)
+- tests/test_events.py ......... event_data.py and the event manager: data, mission events, crewed vehicles,
+                                 selection, results, locked choices, result-screen changes (EventDataTests,
+                                 MissionEventDataTests, CrewedVehicleTests, EventManagerTests, ChangesTests)
 - tests/test_event_ui.py ....... event_ui.py: choice buttons, clicks, result screen, hover cursor (EventUiTests)
 - tests/test_map.py ............ map_data.py and map_system.py: map data, sites, roads, pathfinding, drawing
                                  (MapSystemTests, SiteDataTests)
-- tests/test_missions.py ....... missions: every destination reachable on every layout, prerequisites, rewards
-                                 (DestinationMissionTests, MissionDataTests)
-- tests/test_vehicles.py ....... vehicle_data.py, vehicle_rendering.py and the upgrade rules (VehicleDataTests,
-                                 VehicleSpriteTests, UpgradeCatalogueTests, VehicleUpgradeTests, GameUpgradeTests)
+- tests/test_missions.py ....... missions: every destination reachable on every layout, prerequisites, rewards,
+                                 stockpile missions and multi-stage missions (DestinationMissionTests,
+                                 MissionDataTests, StockpileDataTests, StockpileBehaviourTests,
+                                 StockpileGameHookTests, StageDataTests, StageBehaviourTests, StageGameTests)
+- tests/test_vehicles.py ....... vehicle_data.py, vehicle_rendering.py, the upgrade rules and the convoy rules
+                                 (VehicleDataTests, VehicleSpriteTests, UpgradeCatalogueTests, VehicleUpgradeTests,
+                                 GameUpgradeTests, UninstallTests, ConvoyRulesTests)
 - tests/test_layouts.py ........ window-pixel layouts of every screen and popup at many window sizes
                                  (ScreenLayoutTests, ListScreenLayoutTests)
 - tests/test_screens.py ........ buttons.py and ui screens: title, lore, background, menu, settings, difficulty,
@@ -48,8 +56,15 @@ Coverage:
 - tests/test_achievements.py ... achievement tracker, saved progress, screen layout (function tests)
 - tests/test_backgrounds.py .... player background abilities (BackgroundRulesTest, SmokeTest)
 - tests/test_background_icons.py background icons: files and layout (function tests)
-- tests/test_scenery.py ........ desert / highway scenery on every map layout (function test)
+- tests/test_background_info.py  YOUR BACKGROUND: the HUD icon button, the read-only background screen and its
+                                 open / close rules (HudIconLayoutTests, BackgroundInfoLayoutTests, OpenCloseTests)
+- tests/test_reduce_motion.py .. the REDUCE MOTION accessibility option: setting, saving, still scene (function tests)
+- tests/test_weather.py ........ weather rules, config.WEATHER and ui/weather.py drawing (function tests)
+- tests/test_warmup.py ......... the convoy warm-up queue, ui/warmup.py WarmupQueue (function tests)
+- tests/test_scenery.py ........ desert / highway scenery on every map layout (SceneryTests)
 - tests/test_structure.py ...... no star imports, README version and file list (StructureTests, ReadmeTests)
+Files marked "function tests" use plain module-level test_* functions: they run through this file (or pytest), but
+`python -m unittest tests.test_weather` finds nothing in them. Run one with `python -m tests.test_weather`.
 Tests that need the PNG files in assets/ are skipped automatically when that folder is missing.
 """
 import importlib

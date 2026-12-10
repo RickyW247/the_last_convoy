@@ -193,7 +193,7 @@ def fit_web_viewport(surface):
 
     stretch_canvas_to_page()   # the canvas's box on the page follows the new surface size
     try:   # TEMPORARY check of which build is live: the tab title starts with the zoom and the surface size
-        pygame.display.set_caption("[v2.19 %gx zoom, %dx%d] The Last Convoy" % (zoom, wanted[0], wanted[1]))
+        pygame.display.set_caption("[v2.87 %gx zoom, %dx%d] The Last Convoy" % (zoom, wanted[0], wanted[1]))
     except Exception:
         pass
     return surface
@@ -253,6 +253,8 @@ def create(width, height):
         # In the browser the audio is mixed on the same thread as the game, so a slow frame can starve a small buffer
         # and crackle. A bigger buffer rides those out (a little more delay on sound effects, which is fine here).
         pygame.mixer.pre_init(44100, -16, 2, 4096)
+    else:
+        pygame.mixer.pre_init(48000, -16, 2)   # desktop: match the Windows output format (48000 Hz)
     pygame.init()
     if IS_WEB:
         install_leave_guard()   # the "Leave site?" dialog freezes the page: silence the audio while it is open

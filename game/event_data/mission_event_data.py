@@ -11,9 +11,16 @@ Two things are specific to mission events:
 - The event "requires" is NOT checked when a mission opens an event (like the evacuation events), so a choice that
   needs a vehicle carries its own "requires" and is greyed out without it.
 
-Event ids that achievement_data.py names (they unlock the bonus vehicles): heavy_machinery, tv_broadcast,
-ice_cream_van, travelling_circus, presidential_escort.
+Achievements (achievement_data.py, the bonus vehicles) are earned by COMPLETING the missions that carry these events
+(condition "mission_complete"), not by resolving the events. Two more things a mission event's choice can do:
+- "mission_flag": a name the mission manager remembers for the mission that was waiting for the event
+  (MissionManager.set_flag); a "deliver" objective can ask for something only when it was set (mission_data.py).
+- a risky choice (success_chance) that goes wrong can fail the mission ("event_failed" in mission_data.py failure_conditions).
 """
+
+# The Travelling Circus: survivor_data.SPECIAL_SERIES["the_travelling_circus"]["members"], the twelve people of the clown car.
+CIRCUS_CREW = ["circus_bubbles", "circus_felix", "circus_ruby", "circus_bruno", "circus_luna", "circus_dizzy",
+               "circus_bella", "circus_sparky", "circus_rosie", "circus_twinkle", "circus_buttons", "circus_charlie"]
 
 MISSION_EVENTS = [
     # ---- Clear the Road -------------------------------------------------------------------------------
@@ -90,8 +97,9 @@ MISSION_EVENTS = [
                     {"type": "vehicle_damage_pct", "amount": 3, "defense": True},
                     {"type": "horde_gap", "amount": -8},
                 ],
-                "failure_outcome": "A stack of crushed trucks gives way and buries the work crew. By the time the "
-                                   "lane is finally clear, people are hurt, vehicles are scraped and the horde is closer.",
+                "failure_outcome": "A stack of crushed trucks gives way and buries the work crew. It takes far longer "
+                                   "and costs dearly, but the lane is open at last. People are hurt, vehicles are "
+                                   "scraped and the horde is closer.",
                 "failure_effects": [
                     {"type": "survivors", "amount": -2, "defense": True},
                     {"type": "injury", "amount": 3, "defense": True},
@@ -100,7 +108,7 @@ MISSION_EVENTS = [
                 ],
             },
             {
-                "label": "Burn a lane with cutting torches (5 scraps, 3 fuel)",
+                "label": "Burn a lane with cutting torches",
                 "obstacle": "wreckage",
                 "payment": True,
                 "success_chance": 0.60,
@@ -116,7 +124,8 @@ MISSION_EVENTS = [
                     {"type": "horde_gap", "amount": -6},
                 ],
                 "failure_outcome": "A fuel line in one of the wrecks catches. The fire costs the convoy hours, and "
-                                   "the torches and fuel are gone by the time it is out.",
+                                   "the torches and fuel are gone by the time it is out, but the blackened steel has "
+                                   "been cut through and the road is open.",
                 "failure_effects": [
                     {"type": "resource", "resource": "scrap", "amount": -5},
                     {"type": "resource", "resource": "fuel", "amount": -3},
@@ -146,12 +155,19 @@ MISSION_EVENTS = [
         "choices": [
             {
                 "label": "Take the van",
-                "requires": {"vehicle_slot": True},
+                "requires": {"vehicle_slot": True, "vehicle_absent": "TV Broadcasting Van"},
                 "outcome": "The van's batteries are flat but the engine turns over. Its mast folds down for the road.",
                 "effects": [
                     {"type": "vehicle_gain", "vehicle": "TV Broadcasting Van", "health": 0.7},
                     {"type": "horde_gap", "amount": -5},
                 ],
+            },
+            {
+                "label": "Tune your own van to the signal",
+                "requires": {"vehicle": "TV Broadcasting Van"},   # already owned: finishes the stage without a second van
+                "outcome": "Your own broadcast van picks up the dead van's beacon and locks onto the frequency. There is "
+                           "nothing left here to take, but the way ahead is clear.",
+                "effects": [{"type": "horde_gap", "amount": -5}],
             },
             {
                 "label": "Not now",
@@ -175,8 +191,8 @@ MISSION_EVENTS = [
                 "requires": {"vehicle": "TV Broadcasting Van", "free_seats_at_least": 1},
                 "outcome": "Your voice goes out over the dead cities. Within hours people begin to arrive, and so does the horde.",
                 "effects": [
-                    {"type": "resource", "resource": "fuel", "amount": -6},
-                    {"type": "survivors", "amount": 4},
+                    {"type": "resource", "resource": "fuel", "amount": -3},
+                    {"type": "survivors", "amount": 6},
                     {"type": "horde_gap", "amount": -15},
                 ],
             },
@@ -212,12 +228,19 @@ MISSION_EVENTS = [
         "choices": [
             {
                 "label": "Take the ice cream van",
-                "requires": {"vehicle_slot": True},
+                "requires": {"vehicle_slot": True, "vehicle_absent": "Ice Cream Van"},
                 "outcome": "You silence the music box. The van joins the convoy, and it is surprisingly comfortable inside.",
                 "effects": [
                     {"type": "vehicle_gain", "vehicle": "Ice Cream Van", "health": 0.8},
                     {"type": "horde_gap", "amount": -5},
                 ],
+            },
+            {
+                "label": "Answer with your own ice cream van's music box",
+                "requires": {"vehicle": "Ice Cream Van"},   # already owned: finishes the stage without a second van
+                "outcome": "Your own music box plays back across the empty road. The abandoned van stays where it is, but "
+                           "you are sure now that the road ahead is safe to follow.",
+                "effects": [{"type": "horde_gap", "amount": -5}],
             },
             {
                 "label": "Not now",
@@ -240,8 +263,8 @@ MISSION_EVENTS = [
                 "requires": {"free_seats_at_least": 1},
                 "outcome": "For ten minutes it is an ordinary afternoon. The children climb aboard, laughing.",
                 "effects": [
-                    {"type": "survivors", "amount": 3},
-                    {"type": "injury", "amount": -2},
+                    {"type": "survivors", "amount": 6, "children": True},   # all children, no adult (not a family roll)
+                    {"type": "injury", "amount": -3},
                     {"type": "horde_gap", "amount": -6},
                 ],
             },
@@ -250,9 +273,10 @@ MISSION_EVENTS = [
                 "payment": True,
                 "outcome": "They eat in silence, then smile. One of the older kids repays you with scavenged scrap.",
                 "effects": [
-                    {"type": "resource", "resource": "water", "amount": -3},
+                    {"type": "resource", "resource": "food", "amount": -2},
+                    {"type": "resource", "resource": "water", "amount": -1},
                     {"type": "resource", "resource": "scrap", "amount": 6},
-                    {"type": "injury", "amount": -1},
+                    {"type": "injury", "amount": -2},
                     {"type": "horde_gap", "amount": -5},
                 ],
             },
@@ -297,7 +321,7 @@ MISSION_EVENTS = [
             {
                 "label": "Trade supplies for the clown car",
                 "payment": True,
-                "requires": {"vehicle_slot": True},
+                "requires": {"vehicle_slot": True, "vehicle_absent": "Clown Car"},
                 "outcome": "The ringmaster presses the keys into your hand. A dozen people clap as the tiny car rattles out.",
                 "effects": [
                     {"type": "resource", "resource": "food", "amount": -6},
@@ -308,12 +332,23 @@ MISSION_EVENTS = [
             },
             {
                 "label": "Take the show on the road with you",
-                "requires": {"free_seats_at_least": 2, "vehicle_slot": True},
+                "requires": {"vehicle_slot": True, "vehicle_absent": "Clown Car"},
+                "mission_flag": "circus_crew",   # the troupe came along: Strange Music needs one of them on the ship
                 "outcome": "The performers pile into the convoy and the clown car follows. For an hour it feels almost normal.",
                 "effects": [
-                    {"type": "survivors", "amount": 2},
-                    {"type": "vehicle_gain", "vehicle": "Clown Car", "health": 0.7},
+                    # The twelve are the special survivors of the Travelling Circus (survivor_data.py), not an ordinary family.
+                    {"type": "vehicle_gain", "vehicle": "Clown Car", "health": 0.7, "special": CIRCUS_CREW},
                     {"type": "horde_gap", "amount": -10},
+                ],
+            },
+            {
+                "label": "Share an evening with the troupe",
+                "requires": {"vehicle": "Clown Car"},   # already owned: finishes the stage without a second car
+                "outcome": "Your own clown car honks along with theirs. The troupe asks for nothing and the convoy leaves "
+                           "feeling lighter.",
+                "effects": [
+                    {"type": "injury", "amount": -1},
+                    {"type": "horde_gap", "amount": -5},
                 ],
             },
             {
@@ -357,12 +392,19 @@ MISSION_EVENTS = [
         "choices": [
             {
                 "label": "Take the limousine",
-                "requires": {"vehicle_slot": True},
+                "requires": {"vehicle_slot": True, "vehicle_absent": "Presidential Limo"},
                 "outcome": "The armoured limo starts at the first turn. The orders say to protect it at all costs.",
                 "effects": [
                     {"type": "vehicle_gain", "vehicle": "Presidential Limo", "health": 1.0},
                     {"type": "horde_gap", "amount": -8},
                 ],
+            },
+            {
+                "label": "Collect the sealed orders",
+                "requires": {"vehicle": "Presidential Limo"},   # already owned: finishes the stage without a second limo
+                "outcome": "You pull the sealed orders from the glove box of the limousine you already have. The garage "
+                           "holds nothing else you need.",
+                "effects": [{"type": "horde_gap", "amount": -5}],
             },
             {
                 "label": "Not now",
@@ -387,12 +429,13 @@ MISSION_EVENTS = [
                 "payment": True,
                 "requires": {"vehicle": "Presidential Limo", "free_seats_at_least": 3},   # the President and two guards
                 "ignores_distrust": True,   # the President always boards, even for Criminal (Untrusted Reputation)
-                "outcome": "President Donald Trump takes his seat and the guards take the rear. The convoy tightens up around "
-                           "the limousine. Get him to the ship alive.",
+                "outcome": "President Donald Trump takes his seat and Agents Calloway and Whitaker take the rear. The convoy "
+                           "tightens up around the limousine. Get him to the ship alive.",
                 "effects": [
                     {"type": "special_survivor", "key": "donald_trump"},   # first: he boards before anyone else
+                    {"type": "special_survivor", "key": "agent_calloway"},   # his two bodyguards are special survivors too
+                    {"type": "special_survivor", "key": "agent_whitaker"},
                     {"type": "resource", "resource": "fuel", "amount": -5},
-                    {"type": "survivors", "amount": 2},
                     {"type": "resource", "resource": "scrap", "amount": 10},
                     {"type": "horde_gap", "amount": -10},
                 ],
@@ -432,13 +475,20 @@ MISSION_EVENTS = [
             {
                 "label": "Pay 15 scraps to recover the tank",
                 "payment": True,
-                "requires": {"vehicle_slot": True},
+                "requires": {"vehicle_slot": True, "vehicle_absent": "Tank"},
                 "outcome": "Mechanics work through the night. By dawn the tank shudders to life and falls in behind the convoy.",
                 "effects": [
                     {"type": "resource", "resource": "scrap", "amount": -15},
                     {"type": "vehicle_gain", "vehicle": "Tank", "health": 0.7},
                     {"type": "horde_gap", "amount": -10},
                 ],
+            },
+            {
+                "label": "Show the quartermaster your tank",
+                "requires": {"vehicle": "Tank"},   # already owned: finishes the stage, costs nothing
+                "outcome": "The quartermaster walks around the tank you already have, nods, and signs the depot's release "
+                           "papers anyway. There is nothing more to take here.",
+                "effects": [{"type": "horde_gap", "amount": -5}],
             },
             {
                 "label": "Not now",
@@ -471,6 +521,205 @@ MISSION_EVENTS = [
                 "label": "Hold back",
                 "declines_mission": True,
                 "outcome": "You wait it out. The barricade burns on.",
+                "effects": [],
+            },
+        ],
+    },
+
+    # ---- Rocket Man (Elon Musk) -------------------------------------------------------------------------------------
+    {
+        "id": "rocket_distress",
+        "trigger": "mission",
+        "weight": 0,
+        "title": "A Message from Orbit",
+        "description": "The radio crackles with a voice that sounds far too pleased with itself. \"This is Elon Musk. I have "
+                       "a rocket, a launch pad and a plan to leave this planet. I do not have a ride. Compensation is "
+                       "negotiable. Also, I may be a little stuck.\" He reads out some coordinates and starts again.",
+        "choices": [
+            {
+                "label": "Answer the call",
+                "outcome": "You tell him the convoy is listening. He sounds delighted, and a little relieved. The "
+                           "coordinates lead to a bunker not far off the road.",
+                "effects": [{"type": "horde_gap", "amount": -4}],
+            },
+            {
+                "label": "Switch it off",
+                "declines_mission": True,
+                "outcome": "You turn the dial. The message keeps playing on every other frequency.",
+                "effects": [],
+            },
+        ],
+    },
+    {
+        "id": "rocket_bunker",
+        "trigger": "mission",
+        "weight": 0,
+        "title": "The Bunker",
+        "description": "A concrete bunker half-buried in a hillside, its steel door welded shut from the inside. A speaker "
+                       "by the hatch says: \"Is it a zombie? Say something a zombie wouldn't.\" Past the door there is "
+                       "a lot of noise, and the smell of coffee and burnt wiring.",
+        "choices": [
+            {
+                "label": "Pass his 'not a zombie' test",
+                "payment": True,
+                "outcome": "He lets you in. The bunker is full of servers, empty energy drinks and launch plans. He hands "
+                           "over a data card with the pad's access codes and some scrap he calls 'seed funding'.",
+                "effects": [
+                    {"type": "resource", "resource": "food", "amount": -3},
+                    {"type": "resource", "resource": "scrap", "amount": 8},
+                    {"type": "horde_gap", "amount": -6},
+                ],
+            },
+            {
+                "label": "Cut the door open",
+                "payment": True,
+                "outcome": "The torch takes the hatch off its hinges. Elon is furious, then thrilled, then asks if you have "
+                           "any spare fuel. The access codes are yours either way.",
+                "effects": [
+                    {"type": "resource", "resource": "scrap", "amount": -2},
+                    {"type": "resource", "resource": "fuel", "amount": -2},
+                    {"type": "horde_gap", "amount": -4},
+                ],
+            },
+            {
+                "label": "Not now",
+                "declines_mission": True,
+                "outcome": "You leave the door shut. The speaker keeps asking if anyone is still out there.",
+                "effects": [],
+            },
+        ],
+    },
+    {
+        "id": "rocket_boarding",
+        "trigger": "mission",
+        "weight": 0,
+        "title": "Elon Aboard",
+        "description": "Elon Musk steps out of the bunker with a laptop under one arm, a suitcase full of launch parts under "
+                       "the other, and three exhausted engineers. He promises the Starship is real, the pad is ready and the "
+                       "trip is, in his words, 'a very short flight'. Everything depends on getting him to the launch "
+                       "pad alive: if he leaves the convoy before the Starship lifts off, the mission is lost.",
+        "choices": [
+            {
+                "label": "Take Elon and his engineers aboard",
+                "payment": True,
+                "requires": {"free_seats_at_least": 4, "special_absent": "elon_musk"},   # Elon and three engineers
+                "ignores_distrust": True,   # he always boards, even for Criminal (Untrusted Reputation)
+                "outcome": "Elon takes the best seat, Engineers Hargrove, Sullivan and Delaney squeeze in beside the "
+                           "launch parts, and the convoy tightens up. 'Next stop: Mars,' he says. Get him to the pad.",
+                "effects": [
+                    {"type": "special_survivor", "key": "elon_musk"},   # first: he boards before anyone else
+                    {"type": "special_survivor", "key": "engineer_hargrove"},   # his three engineers are special survivors too
+                    {"type": "special_survivor", "key": "engineer_sullivan"},
+                    {"type": "special_survivor", "key": "engineer_delaney"},
+                    {"type": "resource", "resource": "fuel", "amount": -5},
+                    {"type": "resource", "resource": "food", "amount": -3},
+                    {"type": "horde_gap", "amount": -8},
+                ],
+            },
+            {
+                "label": "Take only Elon",
+                "requires": {"free_seats_at_least": 1, "special_absent": "elon_musk"},
+                "ignores_distrust": True,
+                "outcome": "The three engineers wave goodbye, and Elon barely notices. He is already drawing a launch "
+                           "trajectory on the back of a map. He must still reach the pad alive.",
+                "effects": [
+                    {"type": "special_survivor", "key": "elon_musk"},
+                    {"type": "resource", "resource": "fuel", "amount": -2},
+                    {"type": "horde_gap", "amount": -5},
+                ],
+            },
+            {
+                "label": "Not yet",
+                "declines_mission": True,
+                "outcome": "You ask him to wait while the convoy makes room. He sits on his suitcase and keeps typing.",
+                "effects": [],
+            },
+        ],
+    },
+    # Who flies. A TEMPLATE: event_manager.py (rocket_loading_event) writes the live labels and texts, the survivors each load
+    # needs ("requires") and a line about Elon's engineers when the event opens. The three loads are the three choices with a "mission_flag"
+    # (event_manager.ROCKET_LOADS: 1, 4 and 8 people, Elon included); the launch pad reads the one the player picked.
+    {
+        "id": "rocket_loading",
+        "trigger": "mission",
+        "weight": 0,
+        "dynamic": "rocket_loading",
+        "title": "Who Rides the Rocket?",
+        "description": "The coast at last. The Starship stands on its pad, white against the grey sky, and Elon is already "
+                       "circling it with a clipboard. 'The capsule seats eight,' he says. 'I fly. Everyone else is weight, "
+                       "and weight is a risk. Your call.' Whoever you choose leaves the convoy for good when the engines "
+                       "light: they escape, they are not lost. But the more people aboard, the more can go wrong.",
+        "choices": [
+            {
+                "label": "Elon alone (1 person)",
+                "mission_flag": "rocket_load_1",
+                "outcome": "Elon straps in alone.",
+                "effects": [],
+            },
+            {
+                "label": "Elon and his engineers (4 people)",
+                "mission_flag": "rocket_load_4",
+                "outcome": "Elon and three more strap in.",
+                "effects": [],
+            },
+            {
+                "label": "Elon, his engineers and 4 more survivors (8 people)",
+                "mission_flag": "rocket_load_8",
+                "outcome": "Elon and seven more strap in.",
+                "effects": [],
+            },
+            {
+                "label": "Not yet",
+                "declines_mission": True,
+                "outcome": "You tell Elon you need more time to decide. He starts a new list.",
+                "effects": [],
+            },
+        ],
+    },
+    # A TEMPLATE too: event_manager.py (rocket_launch_event) builds the effects, the failure effects, the chances and, for more
+    # than one person, the texts for the load chosen in rocket_loading. What is written here is what it keeps: the labels and
+    # the solo texts (Elon alone, also used when no load was chosen) and the chance bonuses. "rocket_route" tells it which
+    # choice is which.
+    {
+        "id": "rocket_launch_pad",
+        "trigger": "mission",
+        "weight": 0,
+        "dynamic": "rocket_launch",
+        "title": "The Launch Pad",
+        "description": "The passengers are strapped in beside the scaffolding. Elon walks around the Starship twice and "
+                       "announces it needs fuel, a few welds and 'a bit of optimism'. "
+                       "The horde is somewhere behind you, so the careful way will not be quick.",
+        "choices": [
+            {
+                "label": "Do the checks properly",
+                "rocket_route": "careful",
+                "payment": True,
+                "outcome": "The engineers go through the checklist twice. It eats scrap and fuel, but the Starship "
+                           "looks ready, and Elon has stopped saying 'probably'. He climbs the scaffolding, waves once "
+                           "and the engines light. The Starship is a bright dot in the sky before the horde even hears "
+                           "it. The engineers watch it go, then climb back into the convoy.",
+                "effects": [],   # the costs and the liftoff are built by rocket_launch_event
+            },
+            {
+                "label": "Skip the tests and trust Elon (risky)",
+                "rocket_route": "risky",
+                "success_chance": 0.55,   # rocket_launch_event replaces it (ROCKET_ODDS); kept so chance_bonus below is valid
+                "chance_bonus": [
+                    {"requires": {"survivors_at_least": 15}, "amount": 0.10},
+                    {"requires": {"scrap_at_least": 15}, "amount": 0.10},
+                ],
+                "outcome": "He presses the button on the fuelling rig and everything holds. The Starship hums, vents white "
+                           "smoke and does not explode. Elon calls it 'a rapid unscheduled success', climbs aboard and "
+                           "lifts off into the grey sky.",
+                "effects": [],   # built by rocket_launch_event
+                "failure_outcome": "The fuelling rig coughs, then the whole pad lights up. The Starship is gone in a "
+                                   "ball of fire and the convoy is knocked flat. Elon watches the cloud and says "
+                                   "something that cannot be repeated.",
+            },
+            {
+                "label": "Not now",
+                "declines_mission": True,
+                "outcome": "You tell Elon the Starship can wait a little longer. He does not enjoy this at all.",
                 "effects": [],
             },
         ],

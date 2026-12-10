@@ -12,19 +12,36 @@ for touch events only (a real mouse is never touched):
   * while the convoy is travelling, keeping a finger down for HOLD_MS is the same as holding SPACE (fast-forward), and
     that long press is not a click.
 
+A touch that goes down on something the game lets be dragged (the `grab` predicate of filter(), used for the convoy name labels) is
+NOT held back: its down, motion and up events pass straight through as an ordinary mouse press, drag and release.
+
+A touch in progress is forgotten when the window loses focus, is minimized or hidden, or the pointer leaves it (its
+release may never arrive), and holding() never reports a press the system no longer reports. A real mouse on a
+touchscreen laptop behaves like a mouse again FINGER_GRACE_MS after the last finger event.
+
 Usage in main.py:  for event in touch.filter(pygame.event.get(), size):   ...   and  touch.holding() for fast-forward.
+touch.reset() forgets every touch in progress (call it when the screen or the window mode changes, if wanted).
 """
 import pygame
 
 SLOP = 14        # pixels a finger may wander and still be a tap
 HOLD_MS = 350    # a finger down this long while travelling = fast-forward
+FINGER_GRACE_MS = 500   # a mouse event this soon after a finger event is still that finger's emulated mouse event
+CHECK_BUTTON_STATE = True   # holding() also requires the left button to still be pressed (False if a platform never reports it)
 
 _state = {"down": None, "start": None, "last_y": 0, "acc": 0.0, "dragging": False,
-          "since": 0, "long": False, "finger_seen": False}
+          "since": 0, "long": False, "fingers": set(), "finger_time": -10 ** 9}
+
+# Events after which a finger that is "down" can no longer be trusted: its FINGERUP / MOUSEBUTTONUP may never arrive.
+_LOST = tuple(getattr(pygame, name) for name in
+              ("WINDOWFOCUSLOST", "WINDOWLEAVE", "WINDOWMINIMIZED", "WINDOWHIDDEN") if hasattr(pygame, name))
 
 
 def _is_touch(event):
-    return bool(getattr(event, "touch", False)) or _state["finger_seen"]
+    """True for a mouse event that comes from a finger: flagged as touch, or a finger is down / was a moment ago."""
+    if getattr(event, "touch", False):
+        return True
+    return bool(_state["fingers"]) or pygame.time.get_ticks() - _state["finger_time"] <= FINGER_GRACE_MS
 
 
 def _step(size):
@@ -36,20 +53,42 @@ def _reset():
     _state.update(down=None, start=None, acc=0.0, dragging=False, long=False)
 
 
-def filter(events, size):
-    """Translate touch events (see the module docstring); every other event passes through unchanged."""
+def reset():
+    """Forget every touch in progress (focus lost, window hidden...). The held-back tap is dropped, not released."""
+    _reset()
+    _state["fingers"].clear()
+
+
+def filter(events, size, grab=None):
+    """Translate touch events (see the module docstring); every other event passes through unchanged. `grab(pos)` says whether a
+    finger going down at pos starts a drag the game handles itself: that press is passed on at once, not held back."""
     out = []
     step = _step(size)
     for event in events:
         kind = event.type
+        if kind in _LOST or (kind == getattr(pygame, "ACTIVEEVENT", None) and not getattr(event, "gain", 1)):
+            reset()
+            out.append(event)   # the game may want these too
+            continue
         if kind in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
-            _state["finger_seen"] = True   # some browsers send finger events without flagging the mouse ones
+            _state["finger_time"] = pygame.time.get_ticks()
+            fid = getattr(event, "finger_id", 0)
+            if kind == pygame.FINGERDOWN:
+                _state["fingers"].add(fid)
+            elif kind == pygame.FINGERUP:
+                _state["fingers"].discard(fid)
             continue
         if kind == pygame.MOUSEBUTTONDOWN and event.button == 1 and _is_touch(event):
+            if grab is not None and grab(event.pos):
+                _reset()
+                out.append(event)   # with nothing held back, its motion and button-up pass through below as mouse events
+                continue
             _state.update(down=event, start=event.pos, last_y=event.pos[1], acc=0.0, dragging=False, long=False,
                           since=pygame.time.get_ticks())
             continue
-        if kind == pygame.MOUSEMOTION and _state["down"] is not None and _is_touch(event):
+        # Motion and button-up belong to the touch that is being held back (only a touch sets "down"), so they need no
+        # _is_touch check: a real mouse never has "down" set, and a touch whose finger flags expired mid-press still ends cleanly.
+        if kind == pygame.MOUSEMOTION and _state["down"] is not None:
             x, y = event.pos
             if not _state["dragging"]:
                 sx, sy = _state["start"]
@@ -65,10 +104,9 @@ def filter(events, size):
                 out.append(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=notch, flipped=False, which=0,
                                                precise_x=0.0, precise_y=float(notch)))
             continue
-        if kind == pygame.MOUSEBUTTONUP and event.button == 1 and _state["down"] is not None and _is_touch(event):
+        if kind == pygame.MOUSEBUTTONUP and event.button == 1 and _state["down"] is not None:
             if not _state["dragging"] and not _state["long"]:
-                down = _state["down"]
-                out.append(down)    # the tap: down, then up, at the place where the finger went down
+                out.append(_state["down"])   # the tap: down, then up, at the place where the finger went down
                 out.append(event)
             _reset()
             continue
@@ -78,7 +116,13 @@ def filter(events, size):
 
 def holding(on_road=False):
     """True while a finger has been held down on the road long enough to fast-forward. Call once per frame."""
-    if not on_road or _state["down"] is None or _state["dragging"]:
+    if _state["down"] is None:
+        return False
+    # The release can be lost (focus change, finger slid off the canvas): never fast-forward on a press the system no longer reports.
+    if not pygame.key.get_focused() or (CHECK_BUTTON_STATE and not pygame.mouse.get_pressed()[0]):
+        reset()
+        return False
+    if not on_road or _state["dragging"]:
         return False
     if _state["long"] or pygame.time.get_ticks() - _state["since"] >= HOLD_MS:
         _state["long"] = True   # from now on the release is not a click

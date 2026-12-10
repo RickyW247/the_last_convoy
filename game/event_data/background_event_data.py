@@ -75,7 +75,7 @@ BACKGROUND_EVENTS = [
                     {"type": "resource", "resource": "fuel", "amount": 8},
                     {"type": "resource", "resource": "scrap", "amount": 8},
                     {"type": "resource", "resource": "food", "amount": 4},
-                    {"type": "injury", "amount": 1, "defense": True},
+                    {"type": "injury", "amount": 2, "defense": True},
                     {"type": "horde_gap", "amount": -12},
                 ],
             },
@@ -112,9 +112,9 @@ BACKGROUND_EVENTS = [
             },
             {
                 "label": "Take the long way round",
-                "outcome": "You would rather not start a war today. The detour costs time.",
+                "outcome": "You would rather not start a war today. The detour costs a day.",
                 "effects": [
-                    {"type": "horde_gap", "amount": -12},
+                    {"type": "delay", "amount": 1},
                 ],
             },
         ],
@@ -166,21 +166,22 @@ BACKGROUND_EVENTS = [
                 "label": "Salute and ask for a resupply",
                 "outcome": "The sergeant pretends not to see the stock number on the crates. 'One convoy, passing through,' he says.",
                 "effects": [
-                    {"type": "resource", "resource": "food", "amount": 4},
-                    {"type": "resource", "resource": "water", "amount": 4},
-                    {"type": "resource", "resource": "fuel", "amount": 3},
+                    {"type": "resource", "resource": "food", "amount": 2},
+                    {"type": "resource", "resource": "water", "amount": 2},
+                    {"type": "resource", "resource": "fuel", "amount": 1},
                     {"type": "horde_gap", "amount": -6},
                 ],
             },
             {
-                "label": "Take their stragglers aboard",
+                "label": "Take these stragglers aboard",
                 "payment": True,
-                "requires": {"free_seats_at_least": 2},
-                "outcome": "Two soldiers who lost their unit climb in. They do not talk much, but they know how to keep watch.",
+                "requires": {"free_seats_at_least": 1},
+                "outcome": "The soldiers who lost their unit climb in. They do not talk much, but they know how to keep watch.",
                 "effects": [
-                    {"type": "resource", "resource": "food", "amount": -2},
-                    {"type": "resource", "resource": "water", "amount": -2},
-                    {"type": "survivors", "amount": 2},
+                    {"type": "resource", "resource": "food", "amount": 4},
+                    {"type": "resource", "resource": "water", "amount": 4},
+                    {"type": "resource", "resource": "fuel", "amount": 3},
+                    {"type": "survivors", "amount": 4},
                     {"type": "horde_gap", "amount": -6},
                 ],
             },
@@ -314,18 +315,20 @@ BACKGROUND_EVENTS = [
         "choices": [
             {
                 "label": "Step in with the badge",
-                "requires": {"free_seats_at_least": 2},
-                "outcome": "The looters know the posture. They scatter, but one throws a bottle on the way. The grateful family climbs aboard.",
+                "requires": {"free_seats_at_least": 1},
+                "outcome": "The looters know the posture. They scatter with the supplies, but one throws a bottle on the way. The grateful family climbs aboard.",
                 "effects": [
-                    {"type": "survivors", "amount": 2},
+                    {"type": "survivors", "amount": 3},
                     {"type": "injury", "amount": 1, "defense": True},
                     {"type": "horde_gap", "amount": -8},
                 ],
             },
             {
                 "label": "Light them up with the siren",
-                "outcome": "A wall of noise and flashing lights is enough. The looters flee, and the family presses what they were carrying into your hands.",
+                "requires": {"free_seats_at_least": 1},
+                "outcome": "A wall of noise and flashing lights is enough. The looters flee, leaving the supplies. The grateful family climbs aboard.",
                 "effects": [
+                    {"type": "survivors", "amount": 3},
                     {"type": "resource", "resource": "food", "amount": 3},
                     {"type": "resource", "resource": "water", "amount": 2},
                     {"type": "horde_gap", "amount": -6},
@@ -382,13 +385,12 @@ BACKGROUND_EVENTS = [
         "choices": [
             {
                 "label": "Take registered survivors aboard",
-                "payment": True,
                 "requires": {"free_seats_at_least": 2},
-                "outcome": "The clerk crosses two names off his list and hands them over like an official transfer. They climb in without a word.",
+                "outcome": "The clerk crosses some names off his list and hands them over like an official transfer. They climb in without a word.",
                 "effects": [
-                    {"type": "resource", "resource": "food", "amount": -2},
-                    {"type": "resource", "resource": "water", "amount": -2},
-                    {"type": "survivors", "amount": 2},
+                    {"type": "resource", "resource": "food", "amount": 2},
+                    {"type": "resource", "resource": "water", "amount": 2},
+                    {"type": "survivors", "amount": 3},
                     {"type": "horde_gap", "amount": -6},
                 ],
             },
@@ -398,7 +400,7 @@ BACKGROUND_EVENTS = [
                 "effects": [
                     {"type": "resource", "resource": "fuel", "amount": 4},
                     {"type": "resource", "resource": "scrap", "amount": 3},
-                    {"type": "horde_gap", "amount": -8},
+                    {"type": "horde_gap", "amount": -10},
                 ],
             },
             {
@@ -440,9 +442,9 @@ BACKGROUND_EVENTS = [
             },
             {
                 "label": "Skip it by the service road",
-                "outcome": "A dirt road runs around the gate. It adds a long detour, but nobody asks for papers.",
+                "outcome": "A dirt road runs around the gate. It adds a long detour, a day's driving, but nobody asks for papers.",
                 "effects": [
-                    {"type": "horde_gap", "amount": -10},
+                    {"type": "delay", "amount": 1},
                 ],
             },
         ],
@@ -506,13 +508,15 @@ BACKGROUND_EVENTS = [
                 "outcome": "He reads the offer, shrugs, and takes a seat. He turns out to know trucks, and he starts fixing yours that night.",
                 "effects": [
                     {"type": "survivors", "amount": 1},
+                    {"type": "resource", "resource": "food", "amount": 1},
+                    {"type": "resource", "resource": "water", "amount": 1},
                     {"type": "vehicle_repair", "amount": 10},
                     {"type": "horde_gap", "amount": -4},
                 ],
             },
             {
                 "label": "Wish him luck",
-                "outcome": "You pass him a bottle of water and drive on. He waves, unsurprised.",
+                "outcome": "You pass him and drive on. He waves, unsurprised.",
                 "effects": [],
             },
         ],
@@ -652,7 +656,7 @@ BACKGROUND_EVENTS = [
                 "failure_outcome": "A dog that belonged to somebody once guards the cellar. Your people drag out what they can, bitten and bruised.",
                 "failure_effects": [
                     {"type": "resource", "resource": "food", "amount": 3},
-                    {"type": "injury", "amount": 1, "defense": True},
+                    {"type": "injury", "amount": 2, "defense": True},
                     {"type": "horde_gap", "amount": -12},
                 ],
             },

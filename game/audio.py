@@ -33,3 +33,8 @@ class AudioMixin:
 
         elif self.screen in ("convoy", "map", "vehicles", "missions", "survivors"):
             self.music_manager.play_music("game")
+
+        else:
+            # upgrade, history, achievements, background_info (and any screen added later): the track of the run they
+            # belong to, so music resumes there too (in a run -> game, from the menus -> menu).
+            self.music_manager.play_music("game" if self.started else "menu")

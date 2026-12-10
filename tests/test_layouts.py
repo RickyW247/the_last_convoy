@@ -422,8 +422,9 @@ class ListScreenLayoutTests(LayoutChecks, LayoutTestCase):
             self.assertIsNone(layout.node_at(w, h, (0, 0)))
         # relative positions follow the nodes: the coast is west (left) of the start, City 5 is north of City 1
         positions = layout.map_layout(1000, 680)["positions"]
-        self.assertLess(positions[5][0], positions[0][0])
-        self.assertLess(positions[6][1], positions[1][1])
+        by_name = {node["name"]: i for i, node in enumerate(map_data.NODES)}
+        self.assertLess(positions[map_data.PACIFIC][0], positions[map_data.START][0])
+        self.assertLess(positions[by_name["City 5"]][1], positions[by_name["City 1"]][1])
 
     def test_every_stop_of_every_map_fits_without_being_moved(self):
         """map_point_in pulls a stop that lies outside the map area onto it, so a map whose data puts a stop too near

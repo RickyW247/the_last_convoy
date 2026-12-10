@@ -1,5 +1,7 @@
-"""Achievement tests (pygame-free). Run: python test_achievements.py"""
+"""Achievement tests (pygame-free). Run: python -m tests.test_achievements (from the game folder)"""
+import atexit
 import os
+import shutil
 import tempfile
 
 import achievements
@@ -42,8 +44,12 @@ class FakeGame:
         self.said.append(message)
 
 
+_TEMP_ROOT = tempfile.mkdtemp(prefix="convoy-achievements-")   # one folder for every tracker, removed when the tests end
+atexit.register(shutil.rmtree, _TEMP_ROOT, ignore_errors=True)
+
+
 def _tracker():
-    return AchievementTracker(os.path.join(tempfile.mkdtemp(), "sub", "achievements.json"))
+    return AchievementTracker(os.path.join(tempfile.mkdtemp(dir=_TEMP_ROOT), "sub", "achievements.json"))
 
 
 def test_catalogue():

@@ -6,11 +6,12 @@ import random
 from operator import ge, lt
 
 from background_data import BACKGROUNDS
-from .history_log import note as toned   # a note that knows whether it is good or bad news (history_log.Marked)
+from history_log import note as toned   # a note that knows whether it is good or bad news (history_log.Marked)
 from config import CONSTRUCTION_ABILITY_EFFECTS, TACTICAL_COMMAND_SURVIVORS_SPARED, scraps
-from vehicle_data import ABILITY_INFO, VEHICLE_ABILITIES, VEHICLE_SPECS
+from vehicle_data import ABILITY_INFO, VEHICLE_ABILITIES, VEHICLE_SPECS, random_find_types
 from .survivor_data import SPECIAL_SURVIVORS
 from .survivor_generator import MIN_SURVIVOR_AGE
+from .survivor_priority import PRIORITY_MODES
 from .vehicle import Vehicle
 
 RESOURCE_FIELDS = {"fuel", "food", "water", "scrap"}
@@ -139,6 +140,122 @@ def recruit_special(game, key):
     return toned(f"{name} joined the convoy", "good")
 
 
+def launch_special(game, key):
+    """The special survivor `key` escapes by rocket: he leaves the convoy for good, but as an escapee, not a loss.
+    Game.survivors counts every drop as a loss (state._survivor_count), so survivors_lost is put back afterwards, and
+    survivors_launched is raised instead: the ending screen adds it to "Survivors escaped". Returns a short note
+    ("" when he is not in the convoy). Only launch_group calls it (the "rocket_load" effect), and it launches Elon LAST: it can end
+    a mission's guard on him."""
+    manager = getattr(game, "survivor_manager", None)
+    if manager is None:
+        return ""
+    record = next((s for s in manager.survivors if s.get("special_key") == key), None)
+    if record is None:
+        return ""
+    name = special_name(key)
+    manager.survivors = [s for s in manager.survivors if s is not record]
+    lost = getattr(game, "survivors_lost", 0)
+    game.survivors = max(0, game.survivors - 1)
+    game.survivors_lost = lost   # he escaped: not lost
+    game.survivors_launched = getattr(game, "survivors_launched", 0) + 1
+    mission_manager = getattr(game, "mission_manager", None)
+    if mission_manager is not None and hasattr(mission_manager, "note_launched"):
+        mission_manager.note_launched(key)   # before the next check: his mission must not fail because he is gone
+    game.assign_survivors_to_vehicles()
+    if hasattr(game, "sync_conditions"):
+        game.sync_conditions()
+    return toned(f"{name} lifted off", "good")
+
+
+# Elon Musk's three engineers (survivor_data.SPECIAL_SURVIVORS, series "rocket_crew"): the first people who fill a rocket seat.
+ROCKET_CREW = ("engineer_hargrove", "engineer_sullivan", "engineer_delaney")
+ROCKET_FATES = ("lift", "lost")
+
+
+def _ordinary_records(game):
+    """The survivor records that are not special survivors (the ones who can fill a rocket seat after the engineers)."""
+    manager = getattr(game, "survivor_manager", None)
+    return [s for s in manager.survivors if not s.get("special_key")] if manager is not None else []
+
+
+def rocket_crew_aboard(game):
+    """[key] of Elon's engineers who are in the convoy right now (they can have died, left or never been taken aboard)."""
+    manager = getattr(game, "survivor_manager", None)
+    if manager is None:
+        return []
+    return [key for key in ROCKET_CREW if not special_keys_absent(game, [key])]
+
+
+def rocket_manifest(game, people):
+    """(engineer keys, ordinary survivors) who fly with Elon on a rocket that carries `people` in all, Elon included.
+    The seats go to Elon's engineers first (the ones who are in the convoy), then to ordinary survivors, so the number of
+    people stays the same whether or not the engineers were taken aboard. The ordinary count is limited to the survivors
+    the convoy really has (the loading event locks a load the convoy cannot fill, so this only matters as a safety net)."""
+    others = max(0, int(people) - 1)
+    engineers = rocket_crew_aboard(game)[:others]
+    ordinary = min(others - len(engineers), len(_ordinary_records(game)))
+    return engineers, ordinary
+
+
+def _take_records(game, records, escaped):
+    """Remove these survivor records from the convoy. `escaped`: they left by rocket (not a loss: survivors_lost is put
+    back and survivors_launched goes up, like launch_special); otherwise they died (a loss of the event kind, so the
+    results screen lists them). Returns how many were removed."""
+    manager = getattr(game, "survivor_manager", None)
+    if manager is None or not records:
+        return 0
+    gone = {id(record) for record in records}
+    manager.survivors = [s for s in manager.survivors if id(s) not in gone]
+    lost = getattr(game, "survivors_lost", 0)
+    game.survivors = max(0, game.survivors - len(records))
+    if escaped:
+        game.survivors_lost = lost
+        game.survivors_launched = getattr(game, "survivors_launched", 0) + len(records)
+    else:
+        losses = getattr(game, "condition_losses", None)
+        if isinstance(losses, dict):
+            losses["event"] = losses.get("event", 0) + len(records)
+    game.assign_survivors_to_vehicles()
+    if hasattr(game, "sync_conditions"):
+        game.sync_conditions()
+    return len(records)
+
+
+def launch_group(game, key, people, lift=True):
+    """The rocket carries `people` in all (rocket_manifest: Elon `key`, his engineers, then ordinary survivors).
+    lift=True: it flies. Everybody aboard leaves the convoy for good as an escapee, not a loss. Elon goes LAST (like
+    launch_special: it can end a mission's guard on him).
+    lift=False: it explodes. Everybody aboard EXCEPT Elon is lost (he was still at the fuelling rig).
+    Nothing happens when Elon is not in the convoy. Returns the notes."""
+    manager = getattr(game, "survivor_manager", None)
+    if manager is None or not any(s.get("special_key") == key for s in manager.survivors):
+        return []
+    engineers, ordinary = rocket_manifest(game, people)
+    notes = []
+    if lift:
+        for engineer in engineers:
+            note = launch_special(game, engineer)
+            if note:
+                notes.append(note)
+        pool = _ordinary_records(game)
+        taken = _take_records(game, random.sample(pool, min(ordinary, len(pool))), escaped=True)
+        if taken:
+            notes.append(toned(f"{taken} survivor{'s' if taken != 1 else ''} lifted off", "good"))
+        note = launch_special(game, key)
+        if note:
+            notes.append(note)
+        return notes
+    for engineer in engineers:
+        record = next((s for s in manager.survivors if s.get("special_key") == engineer), None)
+        if record is not None and _take_records(game, [record], escaped=False):
+            notes.append(toned(f"{special_name(engineer)} was lost", "bad"))
+    pool = _ordinary_records(game)
+    taken = _take_records(game, random.sample(pool, min(ordinary, len(pool))), escaped=False)
+    if taken:
+        notes.append(toned(f"{taken} survivor{'s' if taken != 1 else ''} lost in the explosion", "bad"))
+    return notes
+
+
 def requirements_met(game, requires):
     """True when the convoy is in the situation a "requires" dict asks for (empty / missing: always true).
     Every entry must hold. Entries:
@@ -151,7 +268,10 @@ def requirements_met(game, requires):
                              event that is only about the vehicle; a crewed gain of a type already owned simply
                              brings its people without it, so events usually do not need this)
       "vehicle_slot": True   the convoy could take another vehicle: an adult left over to drive it and a vehicle type
-                             it does not own yet (the game allows one vehicle of each type)
+                             it does not own yet (the game allows one vehicle of each type). For events that name their
+                             vehicle (vehicle_gain with "vehicle"); any type counts, locked ones included
+      "random_vehicle_slot": True   the same, but for events whose vehicle_gain names NO vehicle: an adult left over and
+                             a random-find type the convoy does not own (random_vehicle_types: standard, not military)
       "background": "Criminal" or ["Military", "Police"]   the player's background is one of these (background_data.py)
       "special_absent": "rick_grimes" or ["joel_miller", "ellie_williams"]   none of these special survivors (keys of
                              survivor_data.SPECIAL_SURVIVORS) is in the convoy right now
@@ -159,6 +279,10 @@ def requirements_met(game, requires):
     for key, value in (requires or {}).items():
         if key == "vehicle_slot":
             if bool(value) != can_take_vehicle(game):
+                return False
+            continue
+        if key == "random_vehicle_slot":
+            if bool(value) != can_take_random_vehicle(game):
                 return False
             continue
         if key == "vehicle_absent":
@@ -235,6 +359,14 @@ def unowned_vehicle_types(game):
     return [name for name in VEHICLE_SPECS if name not in owned]
 
 
+def random_vehicle_types(game):
+    """Vehicle types a vehicle_gain WITHOUT a named vehicle may bring: standard roster only (no bonus vehicle, which
+    achievements unlock) and nothing military (those are recovered at the Military Base only), and not owned yet. The
+    same pool as the Clown Car's vehicle gift (vehicle_data.random_find_types). Events that name their vehicle ignore this."""
+    owned = {v.vehicle_type for v in game.vehicles}
+    return random_find_types(owned)
+
+
 def has_spare_driver(game):
     """True when an adult is left over to drive one more vehicle (every vehicle needs its own adult driver)."""
     return game.adult_count() > len(game.vehicles)
@@ -243,6 +375,11 @@ def has_spare_driver(game):
 def can_take_vehicle(game):
     """Same rules as Game.recover_vehicle: an adult spare to drive it, and a type not owned yet."""
     return has_spare_driver(game) and bool(unowned_vehicle_types(game))
+
+
+def can_take_random_vehicle(game):
+    """Like can_take_vehicle, for a vehicle_gain that names no vehicle (random_vehicle_types)."""
+    return has_spare_driver(game) and bool(random_vehicle_types(game))
 
 
 def _add_vehicle(game, kind, health):
@@ -255,16 +392,18 @@ def _add_vehicle(game, kind, health):
 
 
 def gain_vehicle(game, kind=None, health=1.0):
-    """Add a vehicle: the named type (any capitalisation) or a random type the convoy lacks, at `health` (a share of
-    its maximum; recovered vehicles come at 0.7). Returns the new vehicle, or None when the convoy cannot take it (no
-    spare adult driver, type already owned or unknown); nothing changes then."""
+    """Add a vehicle: the named type (any capitalisation; an event may name any type, a bonus or military one included)
+    or, with no name, a random type from random_vehicle_types (standard, not military, not owned), at `health` (a share
+    of its maximum; recovered vehicles come at 0.7). Returns the new vehicle, or None when the convoy cannot take it
+    (no spare adult driver, type already owned or unknown, empty random pool); nothing changes then."""
     if not has_spare_driver(game):
         return None
-    free = unowned_vehicle_types(game)
     if kind:
+        free = unowned_vehicle_types(game)
         kind = next((name for name in free if name.lower() == str(kind).strip().lower()), None)
-    elif free:
-        kind = random.choice(free)
+    else:
+        free = random_vehicle_types(game)
+        kind = random.choice(free) if free else None
     if kind is None:
         return None
     return _add_vehicle(game, kind, health)
@@ -446,7 +585,7 @@ def _is_loss(effect):
         return effect.get("resource") in RESOURCE_FIELDS and amount < 0
     if kind in ("survivors", "horde_gap"):
         return amount < 0
-    return kind in ("injury", "vehicle_damage_pct", "vehicle_damage") and amount > 0
+    return kind in ("injury", "vehicle_damage_pct", "vehicle_damage", "delay") and amount > 0
 
 
 def ambush_scaled(game, event, effects):
@@ -473,7 +612,7 @@ def requirement_text(key, value):
     if key == "vehicle":
         names = [value] if isinstance(value, str) else list(value)
         return "needs " + " or ".join(names)
-    if key == "vehicle_slot":
+    if key in ("vehicle_slot", "random_vehicle_slot"):
         return "needs a spare driver"
     if key == "vehicle_absent":
         names = [value] if isinstance(value, str) else list(value)
@@ -637,8 +776,8 @@ def roll_choice(game, choice):
     return dict(choice, effects=choice.get("failure_effects", []), outcome=outcome, outcome_no_vehicle=None), True
 
 
-AMOUNT_EFFECTS = {"resource", "survivors", "injury", "vehicle_damage_pct", "vehicle_damage", "vehicle_repair", "horde_gap", "berths"}
-EFFECT_TYPES = AMOUNT_EFFECTS | {"vehicle_gain", "vehicle_loss", "special_survivor"}
+AMOUNT_EFFECTS = {"resource", "survivors", "injury", "vehicle_damage_pct", "vehicle_damage", "vehicle_repair", "horde_gap", "berths", "delay", "shorten"}
+EFFECT_TYPES = AMOUNT_EFFECTS | {"vehicle_gain", "vehicle_loss", "special_survivor", "set_priority", "rocket_load"}
 
 
 def _is_number(value):
@@ -657,10 +796,31 @@ def validate_effect(effect):
         amount = effect.get("amount")
         if not isinstance(amount, int) or isinstance(amount, bool):
             problems.append(f"{kind}: amount must be an integer, got {amount!r}")
+    if kind == "vehicle_repair" and isinstance(effect.get("amount"), int) and effect["amount"] < 0:
+        problems.append(f"vehicle_repair: amount must be >= 0, got {effect['amount']!r}")
+    if kind == "delay" and isinstance(effect.get("amount"), int) and effect["amount"] < 0:
+        problems.append(f"delay: amount must be >= 0 (days added to the journey), got {effect['amount']!r}")
+    if kind == "shorten" and isinstance(effect.get("amount"), int) and effect["amount"] < 0:
+        problems.append(f"shorten: amount must be >= 0 (days taken off the journey), got {effect['amount']!r}")
+    if kind == "survivors" and "children" in effect:
+        if not isinstance(effect["children"], bool):
+            problems.append(f"survivors: children must be True / False, got {effect['children']!r}")
+        elif effect["children"] and isinstance(effect.get("amount"), int) and effect["amount"] < 0:
+            problems.append("survivors: children only applies to survivors who join (amount > 0)")
     if kind == "resource" and effect.get("resource") not in RESOURCE_FIELDS:
         problems.append(f"resource: unknown resource {effect.get('resource')!r}")
+    if kind == "set_priority" and effect.get("mode") not in PRIORITY_MODES:
+        problems.append(f"set_priority: unknown mode {effect.get('mode')!r}")
     if kind == "special_survivor" and effect.get("key") not in SPECIAL_SURVIVORS:
         problems.append(f"special_survivor: unknown special survivor key {effect.get('key')!r}")
+    if kind == "rocket_load":
+        if effect.get("key") not in SPECIAL_SURVIVORS:
+            problems.append(f"rocket_load: unknown special survivor key {effect.get('key')!r}")
+        people = effect.get("people")
+        if not isinstance(people, int) or isinstance(people, bool) or people < 1:
+            problems.append(f"rocket_load: people must be a whole number >= 1, got {people!r}")
+        if effect.get("fate", "lift") not in ROCKET_FATES:
+            problems.append(f"rocket_load: fate must be one of {ROCKET_FATES}, got {effect.get('fate')!r}")
     if kind == "vehicle_gain":
         known = {name.lower() for name in VEHICLE_SPECS}
         vehicle = effect.get("vehicle")
@@ -697,9 +857,9 @@ def validate_requires(requires):
     problems = []
     known_vehicles = {name.lower() for name in VEHICLE_SPECS}
     for key, value in requires.items():
-        if key == "vehicle_slot":
+        if key in ("vehicle_slot", "random_vehicle_slot"):
             if not isinstance(value, bool):
-                problems.append(f"requires vehicle_slot must be True / False, got {value!r}")
+                problems.append(f"requires {key} must be True / False, got {value!r}")
         elif key == "vehicle":
             names = [value] if isinstance(value, str) else value
             if not isinstance(names, (list, tuple)) or not names or not all(
@@ -822,12 +982,13 @@ def apply_effects(game, effects):
 
             if amount > 0:
                 # Seats, survivor records, vehicle assignment and rescue-mission credit: Game.recruit_survivors.
-                change = game.recruit_survivors(amount)
+                change = game.recruit_survivors(amount, children_only=bool(effect.get("children")))
             else:
                 game.survivors = max(0, before + amount)
                 game.survivor_manager.sync_count(game.survivors)
                 change = game.survivors - before
                 if change != 0:
+                    game.condition_losses["event"] = game.condition_losses.get("event", 0) - change   # the results screen
                     game.assign_survivors_to_vehicles()
 
             if change != 0:
@@ -853,13 +1014,16 @@ def apply_effects(game, effects):
             if amount > 0:
                 damage = max(1, damage)
             if damage > 0:
-                wrecked = game.damage_vehicles(damage)
+                wrecked = game.damage_vehicles(damage, report=False)   # the notes below list who was hit
                 notes.append(toned(f"Convoy took {damage}% damage", "bad"))
+                hurt_list = getattr(game, "last_damage", None) or []
+                if hurt_list:
+                    notes.append(toned(", ".join(f"{kind} -{points}" for kind, points in hurt_list), "bad"))
                 notes.extend(toned(f"{_vehicle_label(vehicle)} wrecked", "bad") for vehicle in wrecked)
                 if hasattr(game, "check_defeat"):
                     game.check_defeat()
         elif kind == "vehicle_repair":
-            remaining = amount
+            remaining = max(0, amount)   # a repair never damages (validate_effect refuses a negative amount too)
             repaired = 0
             # The most damaged vehicle first (lowest share of its maximum health), not whoever is first in the list.
             for vehicle in sorted(game.vehicles,
@@ -895,6 +1059,12 @@ def apply_effects(game, effects):
             note = recruit_special(game, effect.get("key"))
             if note:
                 notes.append(note)
+        elif kind == "rocket_load":
+            # The whole party of a rocket flies (or, "fate": "lost", dies in the explosion); see launch_group.
+            notes.extend(launch_group(game, effect.get("key"), int(effect.get("people", 1)), effect.get("fate", "lift") != "lost"))
+        elif kind == "set_priority":
+            if game.survivor_manager.set_priority(effect.get("mode")):
+                notes.append(toned(f"Priority: {PRIORITY_MODES[effect['mode']].lower()}", "good"))
         elif kind == "vehicle_loss":
             vehicle = lose_vehicle(game)
             if vehicle is not None:
@@ -905,9 +1075,28 @@ def apply_effects(game, effects):
             added = game.add_berths(amount) if hasattr(game, "add_berths") else 0
             if added:
                 notes.append(toned(f"Ship berths {added:+d}", "good" if added > 0 else "bad"))
+        elif kind == "delay":
+            # Days added to the running journey (like a weather delay). Only on the road: at a stop there is no journey.
+            added = game.delay_journey(amount) if hasattr(game, "delay_journey") else 0
+            if added:
+                notes.append(toned(f"Journey delayed by {added} day{'s' if added != 1 else ''}", "bad"))
+        elif kind == "shorten":
+            # Days taken off the running journey (a short cut, the opposite of delay). Only on the road, and never below
+            # one more day on the trip (travel.shorten_journey), so a big amount just shortens it as far as it can.
+            removed = game.shorten_journey(amount) if hasattr(game, "shorten_journey") else 0
+            if removed:
+                notes.append(toned(f"Journey shortened by {removed} day{'s' if removed != 1 else ''}", "good"))
         elif kind == "horde_gap":
+            # In the evacuation a loss the gap cannot pay (it is down to 0) becomes a horde attack instead (evacuation.py).
+            shortfall = game.gap_shortfall(-amount) if amount < 0 and hasattr(game, "gap_shortfall") else 0
             game.horde = max(0, game.horde + amount)
-            notes.append(toned(f"Horde gap {amount:+d} km", "good" if amount > 0 else "bad"))   # a wider gap is good news
+            if amount + shortfall != 0:
+                notes.append(toned(f"Horde gap {amount + shortfall:+d} km", "good" if amount > 0 else "bad"))   # a wider gap is good news
+            if shortfall:
+                notes.append(toned(game.gap_shortfall_text(shortfall), "bad"))
+                game.gap_shortfall_attack(shortfall)
             if hasattr(game, "check_horde_state"):
                 game.check_horde_state()   # a new danger state is announced now, not on the next day
+            if hasattr(game, "check_shore"):
+                game.check_shore()   # an event can bring the horde to the coast (evacuation events: the ship sails)
     return notes

@@ -3,10 +3,12 @@
 
 import random
 
+from .survivor_priority import PRIORITY_MODES
 from .survivor_data import SPECIAL_SURVIVORS, SPECIAL_SERIES
 from .survivor_generator import (
     generate_survivor,
     generate_survivors,
+    generate_children,
     generate_family,
     generate_special_survivor,
     generate_special_family,
@@ -24,6 +26,7 @@ class SurvivorManager:
             )
 
         self.survivors = generate_survivors(starting_count)
+        self.priority = None   # the survivor priority mode (survivor_priority.PRIORITY_MODES); None: losses are fully random
 
     @property
     def count(self):
@@ -44,6 +47,19 @@ class SurvivorManager:
 
         return new_survivors
 
+    def add_children(self, amount):
+        """Add a group of children only (every one is a child, no adult comes with them)."""
+
+        if amount < 0:
+            raise ValueError(
+                "Amount cannot be negative."
+            )
+
+        children = generate_children(amount)
+        self.survivors.extend(children)
+
+        return children
+
     def add_family(self, size, child_chance=None):
         """Add a family group sharing one surname (child_chance: the chance each extra member is a child; None: the default)."""
 
@@ -53,18 +69,16 @@ class SurvivorManager:
         return family
 
     def _present_special_keys(self):
-        """Return keys of special survivors currently in the convoy."""
+        """Return keys of special survivors currently in the convoy.
 
-        present = {
-            (s["first_name"], s["last_name"])
-            for s in self.survivors
-            if s.get("is_special")
-        }
+        Matched by the record's special_key, never by name, so a normal
+        survivor who happens to share a special's name does not count.
+        """
 
         return {
-            key
-            for key, data in SPECIAL_SURVIVORS.items()
-            if (data["first_name"], data["last_name"]) in present
+            s["special_key"]
+            for s in self.survivors
+            if s.get("is_special") and s.get("special_key")
         }
 
     def get_available_special_keys(self):
@@ -175,8 +189,27 @@ class SurvivorManager:
 
         return family
 
+    def set_priority(self, mode):
+        """Choose who is lost last (a key of PRIORITY_MODES, or None for fully random). Returns True when it was set."""
+        if mode is not None and mode not in PRIORITY_MODES:
+            return False
+        self.priority = mode
+        return True
+
+    def _is_protected(self, survivor):
+        """True when the priority mode keeps this survivor for last. Only the chosen group is protected: in the "children"
+        and "adults" modes a special survivor is no different from a regular one."""
+        if self.priority == "special":
+            return bool(survivor.get("is_special"))
+        if self.priority == "children":
+            return bool(survivor.get("is_child"))
+        if self.priority == "adults":
+            return not survivor.get("is_child")
+        return False
+
     def remove_survivors(self, amount):
-        """Remove a random selection of survivors."""
+        """Remove survivors: the ones the priority mode does not protect go first, at random; the protected ones are lost
+        only when no one else is left (no mode: a fully random selection)."""
 
         if amount < 0:
             raise ValueError(
@@ -188,10 +221,9 @@ class SurvivorManager:
                 "Cannot remove more survivors than exist."
             )
 
-        removed = random.sample(
-            self.survivors,
-            amount
-        )
+        shuffled = random.sample(self.survivors, self.count)
+        shuffled.sort(key=self._is_protected)   # stable: unprotected first, random inside each group
+        removed = shuffled[:amount]
 
         removed_ids = {
             survivor["id"] for survivor in removed

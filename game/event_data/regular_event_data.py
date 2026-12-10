@@ -49,8 +49,8 @@ REGULAR_EVENTS = [
                 "payment": True,
                 "outcome": "The traveller joins the convoy, grateful for the help.",
                 "effects": [
-                    {"type": "resource", "resource": "food", "amount": -2},
-                    {"type": "resource", "resource": "water", "amount": -2},
+                    {"type": "resource", "resource": "food", "amount": -1},
+                    {"type": "resource", "resource": "water", "amount": -1},
                     {"type": "survivors", "amount": 1},
                     {"type": "horde_gap", "amount": -4},
                 ],
@@ -59,7 +59,7 @@ REGULAR_EVENTS = [
                 "label": "Ask them to repair a vehicle",
                 "outcome": "They trade a little scrap for a quick repair job.",
                 "effects": [
-                    {"type": "resource", "resource": "scrap", "amount": 1},
+                    {"type": "resource", "resource": "scrap", "amount": -1},
                     {"type": "vehicle_repair", "amount": 8},
                     {"type": "horde_gap", "amount": -4},
                 ],
@@ -92,14 +92,14 @@ REGULAR_EVENTS = [
                 "outcome": "The convoy pushes through the debris and several vehicles take damage. Someone may be hurt.",
                 "effects": [
                     {"type": "vehicle_damage_pct", "amount": 5, "defense": True},
-                    {"type": "injury", "amount": 1, "defense": True},
+                    {"type": "injury", "amount": 2, "defense": True},
                     {"type": "horde_gap", "amount": -4},
                 ],
             },
             {
                 "label": "Take a longer detour",
-                "outcome": "You avoid the wreckage, but the detour lets the horde close in.",
-                "effects": [{"type": "horde_gap", "amount": -8}],
+                "outcome": "You avoid the wreckage, but the detour delays the convoy by a day.",
+                "effects": [{"type": "delay", "amount": 1}],
             },
         ],
     },
@@ -171,14 +171,14 @@ REGULAR_EVENTS = [
         "description": "A few residents wave from a boarded-up shop. They have supplies, but are afraid the horde will reach the town soon.",
         "choices": [
             {
-                "label": "Bring one person aboard",
+                "label": "Bring two people aboard",
                 "requires": {"free_seats_at_least": 1},   # nobody to take aboard with every seat full
                 "payment": True,
-                "outcome": "One resident joins the convoy after a quick exchange of supplies.",
+                "outcome": "Two residents joins the convoy after a quick exchange of supplies.",
                 "effects": [
-                    {"type": "resource", "resource": "food", "amount": -1},
-                    {"type": "resource", "resource": "water", "amount": -1},
-                    {"type": "survivors", "amount": 1},
+                    {"type": "resource", "resource": "food", "amount": -2},
+                    {"type": "resource", "resource": "water", "amount": -2},
+                    {"type": "survivors", "amount": 2},
                     {"type": "horde_gap", "amount": -4},
                 ],
             },
@@ -242,14 +242,14 @@ REGULAR_EVENTS = [
                 "outcome": "The convoy breaks through the cluster, but vehicles are battered in the process. Someone may be hurt.",
                 "effects": [
                     {"type": "vehicle_damage_pct", "amount": 8, "defense": True},
-                    {"type": "injury", "amount": 1, "defense": True},
+                    {"type": "injury", "amount": 2, "defense": True},
                     {"type": "horde_gap", "amount": -4},
                 ],
             },
             {
                 "label": "Move quietly around them",
-                "outcome": "The convoy avoids the worst of the danger, losing time on a cautious route.",
-                "effects": [{"type": "horde_gap", "amount": -8}],
+                "outcome": "The convoy avoids the worst of the danger, losing a day on a cautious route.",
+                "effects": [{"type": "delay", "amount": 1}],
             },
             {
                 "label": "Use supplies to distract them",
@@ -318,10 +318,10 @@ REGULAR_EVENTS = [
             },
             {
                 "label": "Take the river road detour",
-                "outcome": "The convoy avoids the bridge, but the rough detour damages the vehicles and costs time.",
+                "outcome": "The convoy avoids the bridge, but the rough detour damages the vehicles and costs a day.",
                 "effects": [
                     {"type": "vehicle_damage_pct", "amount": 4, "defense": True},
-                    {"type": "horde_gap", "amount": -4},
+                    {"type": "delay", "amount": 1},
                 ],
             },
         ],
@@ -372,7 +372,7 @@ REGULAR_EVENTS = [
                 "label": "Keep the supplies",
                 "outcome": "The survivors consume the questionable provisions. One survivor becomes seriously ill and is unable to continue travelling, but the remaining supplies are preserved.",                
                 "effects": [
-                    {"type": "survivors", "amount": -1},
+                    {"type": "survivors", "amount": -2},
                     {"type": "resource", "resource": "water", "amount": -3},
                     {"type": "resource", "resource": "food", "amount": -5},
                     {"type": "horde_gap", "amount": -8}
@@ -391,7 +391,7 @@ REGULAR_EVENTS = [
                 "payment": True,
                 "outcome": "The improvised repair gets you moving, but supplies are depleted.",
                 "effects": [
-                    {"type": "resource", "resource": "scrap", "amount": -15},
+                    {"type": "resource", "resource": "scrap", "amount": -6},
                     {"type": "horde_gap", "amount": -12},
                     {"type": "vehicle_repair", "amount": 10}
                 ]
@@ -402,8 +402,15 @@ REGULAR_EVENTS = [
                 "effects": [
                     {"type": "vehicle_damage_pct", "amount": 25, "defense": True},
                     {"type": "resource", "resource": "fuel", "amount": -10},
-                    {"type": "injury", "amount": 1, "defense": True},
+                    {"type": "injury", "amount": 2, "defense": True},
                     {"type": "horde_gap", "amount": -10}
+                ]
+            },
+            {
+                "label": "Abandon it",
+                "outcome": "You leave the damaged vehicle behind, and the remaining convoy continues moving.",
+                "effects": [
+                    {"type": "vehicle_loss"},
                 ]
             }
         ]
@@ -412,18 +419,18 @@ REGULAR_EVENTS = [
         "id": "desperate_rescue",
         "weight": 2,
         "title": "Desperate Rescue",
-        "description": "Three survivors are trapped on a car roof surrounded by zombies.",
+        "description": "Four survivors are trapped on a car roof surrounded by zombies.",
         "choices": [
             {
                 "label": "Rescue them",
                 "requires": {"free_seats_at_least": 1},   # nobody to take aboard with every seat full
                 "payment": True,
-                "outcome": "You save three people, but the rescue drains supplies and damages the convoy. Some of the rescued are wounded.",
+                "outcome": "You save four people, but the rescue drains supplies and damages the convoy. Some of the rescued are wounded.",
                 "effects": [
-                    {"type": "survivors", "amount": 3},
-                    {"type": "resource", "resource": "food", "amount": -12},
-                    {"type": "resource", "resource": "water", "amount": -12},
-                    {"type": "resource", "resource": "fuel", "amount": -10},
+                    {"type": "survivors", "amount": 4},
+                    {"type": "resource", "resource": "food", "amount": -8},
+                    {"type": "resource", "resource": "water", "amount": -8},
+                    {"type": "resource", "resource": "fuel", "amount": -5},
                     {"type": "vehicle_damage_pct", "amount": 20, "defense": True},
                     {"type": "injury", "amount": 2},
                     {"type": "horde_gap", "amount": -15}
@@ -540,9 +547,9 @@ REGULAR_EVENTS = [
                 "outcome": "The family joins the convoy, grateful for the chance to survive. Your supplies will now need to stretch further.",
                 "effects": [
                     {"type": "survivors", "amount": 3},
-                    {"type": "resource", "resource": "food", "amount": -6},
-                    {"type": "resource", "resource": "water", "amount": -6},
-                    {"type": "horde_gap", "amount": -12}
+                    {"type": "resource", "resource": "food", "amount": -1},
+                    {"type": "resource", "resource": "water", "amount": -1},
+                    {"type": "horde_gap", "amount": -8}
                 ],
             },
             {
@@ -571,13 +578,10 @@ REGULAR_EVENTS = [
             {
                 "label": "Follow the signal",
                 "requires": {"free_seats_at_least": 1},   # nobody to take aboard with every seat full
-                "payment": True,
-                "outcome": "The convoy follows the transmission and discovers a small group of survivors hiding nearby. They agree to join you, although the detour costs valuable time and supplies.",
+                "outcome": "The convoy follows the transmission and discovers a small group of survivors hiding nearby. They agree to join you, although the detour delays the journey.",
                 "effects": [
-                    {"type": "survivors", "amount": 2},
-                    {"type": "resource", "resource": "food", "amount": -4},
-                    {"type": "resource", "resource": "water", "amount": -4},
-                    {"type": "horde_gap", "amount": -15}
+                    {"type": "survivors", "amount": 4},
+                    {"type": "delay", "amount": 1}   # the detour: one more day on the road (food, water and the horde's advance follow from the day)
                 ],
             },
             {
@@ -613,10 +617,10 @@ REGULAR_EVENTS = [
             },
             {
                 "label": "Push the convoy to maximum speed",
-                "outcome": "Engines roar as every driver pushes their vehicle to its limits. The convoy gains considerable distance, but burns through precious fuel.",
+                "outcome": "Engines roar as every driver pushes their vehicle to its limits. The convoy gains considerable distance and saves a day on the road, but burns through precious fuel.",
                 "effects": [
                     {"type": "resource", "resource": "fuel", "amount": -8},
-                    {"type": "horde_gap", "amount": 8}
+                    {"type": "shorten", "amount": 1}
                 ],
             },
             {
@@ -646,18 +650,18 @@ REGULAR_EVENTS = [
             },
             {
                 "label": "Search for a way around",
-                "outcome": "The drivers take a rough alternative route around the traffic jam. The detour takes longer than expected, allowing the horde to close in further.",
+                "outcome": "The drivers take a rough alternative route around the traffic jam. The detour takes longer than expected and costs the convoy a day.",
                 "effects": [
                     {"type": "vehicle_damage_pct", "amount": 10, "defense": True},
-                    {"type": "horde_gap", "amount": -15}
+                    {"type": "delay", "amount": 1}
                 ],
             },
             {
                 "label": "Wait for a gap and move carefully",
-                "outcome": "The convoy waits too long for a clear passage. By the time everyone gets moving, the horde has closed a frightening amount of distance.",
+                "outcome": "The convoy waits too long for a clear passage. By the time everyone gets moving, two days have been lost.",
                 "effects": [
                     {"type": "vehicle_damage_pct", "amount": 2, "defense": True},
-                    {"type": "horde_gap", "amount": -20}
+                    {"type": "delay", "amount": 2}
                 ],
             },
         ],

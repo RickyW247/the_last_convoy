@@ -60,6 +60,8 @@ Below the table:
                                       three conditions).
       convoy broke down               Total vehicle health reached zero.
       no vehicles left                Every vehicle was lost.
+      horde reached the coast first   The horde got to the Pacific Coast while the convoy was still on the road, so the
+                                      ship sailed without it.
       missed the ship                 The convoy reached the port but nobody was aboard when the ship sailed.
       timeout (stuck)                 The bot made MAX_STEPS decisions without ending the run. This is a problem of the
                                       bot (or a dead end in the game), not a normal loss: look at these runs first.
@@ -88,6 +90,7 @@ What the bot does
     water for the days left, a little scrap), but only while the horde's gap leaves room to spare (--risk km).
   * It repairs when the convoy is badly damaged and the day is free of hunger / thirst losses.
   * It recovers a vehicle now and then when scrap is plentiful (--no-recover switches that off).
+  * It always picks "Protect adults" in the first event of a run (survivor priority).
   * It answers events by scoring each choice's effects (supplies, horde gap, survivors, injuries, vehicles), takes free
     vehicles it finds, and says no to "this day will cost a survivor" warnings.
 Weather is part of the rules and is ON, as in the real game (slowdowns, damage, heatwave water use, ambush odds, blizzard
@@ -114,7 +117,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from background_data import BACKGROUND_ORDER                               # noqa: E402
-from config import (DIFFICULTY_ORDER, FUEL_BASE_COST, KM_PER_SPEED_DAY,  # noqa: E402
+from config import (DIFFICULTIES, FUEL_BASE_COST, KM_PER_SPEED_DAY,  # noqa: E402
                     MIN_TRIP_DAYS, TRAVEL_DAY_SCALE)
 from game import Game                                                      # noqa: E402
 from game.effect_handler import success_chance                              # noqa: E402
@@ -122,6 +125,8 @@ from game.null_audio import NullAudio                                       # no
 from map_data import ADJACENT, LAYOUTS, NODES, PACIFIC, SITES               # noqa: E402
 import game.state as game_state                                              # noqa: E402  (its MAP_LAYOUT picks the map)
 import game.weather as game_weather                                          # noqa: E402  (its WEATHER_ENABLED switches weather)
+
+DIFFICULTY_ORDER = list(DIFFICULTIES)   # every level, the secret Extra Hard too (config.DIFFICULTY_ORDER is only the three cards the screen shows)
 
 MAX_STEPS = 600          # bot decisions per run; a run that needs more is reported as "timeout"
 MAX_RECOVERIES = 2       # vehicles the bot recovers per run
@@ -174,10 +179,10 @@ def route_needs(game, allow_pass):
 
 
 def slack_km(game, days_left):
-    """Km of gap the convoy could still lose to the horde and reach the coast with the gap above 0: the gap at the end
-    of the route if the horde advances at its fastest rate and nothing else happens."""
+    """Km the horde's leading edge could still be from the Pacific Coast when the convoy gets there, if it advances at its
+    fastest rate and nothing else happens. Below 0 the ship sails without the convoy (a loss, see horde.check_shore)."""
     high = game.horde_daily_range()[1]
-    return (NODES[PACIFIC]["axis"] - game.horde_km) - high * days_left
+    return game.shore_distance() - high * days_left   # the horde's leading edge, not horde_km: it keeps marching while overrun
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -236,6 +241,11 @@ def answer_event(game):
     elif event_id == "evac_berths":
         # the numbers are built live: take the best-scoring offer
         pick = max(options, key=lambda i: choice_score(game, choices[i]))
+    elif event_id == "survivor_priority":
+        # the first event of a run: always protect the adults (they drive the vehicles)
+        adults = [i for i in options if any(e.get("type") == "set_priority" and e.get("mode") == "adults"
+                                            for e in choices[i].get("effects", []))]
+        pick = adults[0] if adults else options[0]
     else:
         pick = max(options, key=lambda i: choice_score(game, choices[i]))
     game.resolve_event_choice(pick)
@@ -328,7 +338,7 @@ def handle_pending(game):
             game.confirm_no()                # "this day will cost a survivor, go ahead?": no
         return True
     if game.event_manager.result:
-        game.dismiss_event_result()
+        game.dismiss_result_and_offer()      # a scavenged vehicle's VEHICLE FOUND question follows the result (taken above)
         return True
     if game.event_manager.active:
         answer_event(game)
@@ -402,6 +412,8 @@ def loss_cause(row):
     if row["status"] == "timeout":
         return "timeout (stuck)"
     reason = row["reason"].lower()
+    if "horde reached the pacific coast" in reason:
+        return "horde reached the coast first"
     if "ship sailed" in reason:
         return "missed the ship"
     if "no vehicles" in reason:

@@ -3,9 +3,10 @@
 Completed achievements live in achievements.json, in the same folder as settings.json (settings_store.USE_TEMP_FOLDER
 decides whether that is the temporary or the permanent folder). They belong to the player, not to a run: RESTART GAME,
 TITLE SCREEN, loading a save and starting a new run never touch them. The file also keeps the few lifetime counters
-some achievements need (runs won, vehicle types ever seen, screens ever shown).
+some achievements need (runs won, vehicles recovered, vehicle types ever seen, screens ever shown).
 
-Game.achievements is one AchievementTracker. The rules call its hooks (on_arrival, on_victory, on_defeat, on_event, check) through
+Game.achievements is one AchievementTracker. The rules call its hooks (on_arrival, on_victory, on_defeat, on_event, on_mission, on_screen,
+on_vehicle_recovered, check) through
 StateMixin._achieve; a tracker made with path=None keeps everything in memory (what tests and Game(music=NullAudio())
 get, so no file is read or written).
 
@@ -22,7 +23,7 @@ import time
 
 from achievement_data import ACHIEVEMENTS, BY_ID
 from config import ACHIEVEMENTS_IN_SANDBOX
-from game.history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
+from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from platform_web import IS_WEB, storage_read, storage_write
 
 FILE_VERSION = 1
@@ -170,11 +171,19 @@ class AchievementTracker:
     def completed_count(self):
         return sum(1 for a in ACHIEVEMENTS if a["id"] in self.completed)
 
+    @staticmethod
+    def target_for(cond, game=None):
+        """The number a counting condition has to reach. "count": "all" means every stop on the map (Game.stops_total())."""
+        count = cond.get("count", 1)
+        if count == "all":
+            return max(1, game.stops_total()) if game is not None else 1
+        return count
+
     def progress(self, achievement, game=None):
         """(current, target) for the achievement, for a progress display: a count where the condition counts something,
         else (1, 1) when complete and (0, 1) when not."""
         if achievement["id"] in self.completed:
-            target = achievement["condition"].get("count", 1)
+            target = self.target_for(achievement["condition"], game)
             return target, target
         cond = achievement["condition"]
         kind = cond["kind"]
@@ -188,7 +197,8 @@ class AchievementTracker:
         if kind == "lifetime_counter":
             return min(self.counters.get(cond["counter"], 0), cond["count"]), cond["count"]
         if kind in ("run_stat", "win_with_stat"):   # win_with_stat only completes at victory, but shows its progress
-            return min(getattr(game, cond["stat"], 0) if game is not None else 0, cond["count"]), cond["count"]
+            target = self.target_for(cond, game)
+            return min(getattr(game, cond["stat"], 0) if game is not None else 0, target), target
         return 0, 1
 
     def unlocked_vehicles(self):
@@ -269,12 +279,14 @@ class AchievementTracker:
             elif cond["kind"] == "win_within_days" and game.day - 1 <= cond["days"]:
                 # Game.day starts at 1, so the days that have passed are day - 1. The evacuation adds none.
                 self.unlock(game, achievement["id"])
-            elif cond["kind"] == "win_on_difficulty" and game.difficulty == cond["difficulty"]:
+            elif cond["kind"] == "win_on_difficulty" and game.difficulty in (
+                    (cond["difficulty"],) if isinstance(cond["difficulty"], str) else cond["difficulty"]):
                 self.unlock(game, achievement["id"])
             elif cond["kind"] == "win_with_convoy":
                 owned = self._owned(game)
                 if (set(cond["vehicles"]) <= owned and game.vehicles
-                        and all(v.has_upgrade(cond["upgrade"]) for v in game.vehicles)):
+                        and all(v.has_upgrade(cond["upgrade"]) or v.vehicle_type in cond.get("exempt", ())
+                                for v in game.vehicles)):
                     self.unlock(game, achievement["id"])
         self.counters["wins"] += 1
         self.save()
@@ -312,7 +324,8 @@ class AchievementTracker:
                     self.unlock(game, achievement["id"])
 
     def on_vehicle_recovered(self, game):
-        """A vehicle was recovered with RECOVER VEHICLE: count it towards the lifetime total ("Salvage Legend")."""
+        """A vehicle was recovered with RECOVER VEHICLE (convoy.recover_vehicle only; found or gifted vehicles do not call
+        this): count it towards the lifetime total ("Salvage Legend")."""
         if self._blocked(game):
             return
         self.counters["vehicles_recovered"] = self.counters.get("vehicles_recovered", 0) + 1

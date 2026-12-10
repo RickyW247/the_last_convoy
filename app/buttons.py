@@ -18,37 +18,37 @@ from background_data import BACKGROUND_ORDER
 from config import HARD_UNLOCK_CLICKS, SECRET_DIFFICULTY, SECRET_REPLACES, difficulty_names
 from credits_items import credits_items, credits_page_count, credits_page_index, turn_credits_page
 from instructions_data import PAGE_COUNT
-from ui.history import history_max_scroll, history_page_rows
-from ui.convoy import convoy_scroll_state, game_scenery, scene_rect, scroll_arrow_rects, scroll_convoy
+from ui.history_screen import history_max_scroll, history_page_rows
+from ui.convoy_ui import convoy_scroll_state, game_scenery, scene_rect, scroll_arrow_rects, scroll_convoy
 from layout import (
-    END_STAT_ROWS, WIDTH, HEIGHT, calculate_layout, confirm_popup_layout, credits_layout, difficulty_layout, fit_ratio,
+    END_STAT_ROWS, WIDTH, HEIGHT, calculate_layout, confirm_popup_layout, credits_layout, difficulty_layout,
     history_layout, instructions_layout,
     lore_layout, map_layout, menu_layout, missions_layout, page_count, popup_layout, settings_layout,
     site_popup_layout, survivors_layout, title_layout, vehicles_layout,
 )
-from layout.popups import abandon_popup_layout, confirm_body_lines
-from layout.backgrounds import background_info_layout, background_layout   # the background screen (after the lore screen) and its read-only version in a run
-from layout.hud import hud_layout   # where the HUD's background icon button goes (imported from its module: layout/__init__.py is not edited for it)
-from ui.hud import BACKGROUND_BUTTON_LABEL   # its label
-from layout.vehicles import vehicles_buttons   # the vehicles screen's button row, with room for RECOVER ALL
-from layout.upgrade import upgrade_layout   # the upgrade screen's layout lives in its own module too   # imported from its module: layout/__init__.py is not edited for it
-from layout.menus import saves_layout   # the SAVE / LOAD page of the pause menu (savegame.py)
+from layout.popups_layout import abandon_popup_layout, confirm_body_lines
+from layout.backgrounds_layout import background_info_layout, background_layout   # the background screen (after the lore screen) and its read-only version in a run (also re-exported by layout/__init__.py)
+from layout.hud_layout import hud_layout   # where the HUD's background icon button goes (also re-exported by layout/__init__.py)
+from ui.hud_ui import BACKGROUND_BUTTON_LABEL   # its label
+from layout.vehicles_layout import vehicles_buttons   # the vehicles screen's button row, with room for RECOVER ALL
+from layout.upgrade_layout import upgrade_layout   # the upgrade screen's layout lives in its own module too   # imported from its module: layout/__init__.py is not edited for it
+from layout.menus_layout import saves_layout   # the SAVE / LOAD page of the pause menu (savegame.py)
 from map_data import SITES
-from textscale import cycle_text_level, text_level, tpx
-from layout.achievements import achievements_layout
+from textscale import cycle_text_level, text_level
+from layout.achievements_layout import achievements_layout
 from paging import filtered_achievements, filtered_missions, survivor_total, turn_upgrade_page, upgrade_page
 from ui.vehicles_screen import vehicle_table_order   # the rows the vehicles table lists (owned vehicles + the standard ones)
-from widgets import Button, pick_font, text_ladder
+from widgets import Button, element_font
 
 
-WIDE_ACTION_ROWS = (("TRAVEL", "SCAVENGE", "REPAIR"), ("VEHICLES", "SURVIVORS", "MISSIONS"))   # wide convoy screen, left to right
+WIDE_ACTION_ROWS = (("TRAVEL", "SCAVENGE", "REPAIR"), ("VEHICLES", "SURVIVORS", "MISSIONS"))   # the two groups: rows (wide) or columns (compact)
 
 
 def _big_font(size, rect, labels, base=21):
-    """The font for the big title-screen buttons: the largest of the text ladder (up to `base` px at the default
-    window and text size) in which every label fits the button's width and height."""
-    room = rect[2] - 16
-    return pick_font(text_ladder(size, base), labels, room, int(rect[3] * 0.62))
+    """The font for the big title-screen buttons (PLAY, LOAD GAME): the element "title.button" of layout_sizes.py, which
+    follows the text-size setting. `size`, `rect`, `labels` and `base` are not used any more (the size no longer depends on
+    the window or the labels); they stay so that the caller does not have to change."""
+    return element_font("title.button")   # the size is set in layout_sizes.py
 
 
 def open_link(url):
@@ -174,18 +174,18 @@ def _open_difficulty(game):
     game.show_menu_screen("difficulty")
 
 
-def open_saves(game):
-    """The pause menu's SAVE / LOAD button (and the title screen's LOAD GAME): show the three save slots."""
+def open_saves(game, direct=False):
+    """The pause menu's SAVE / LOAD button (and the title screen's LOAD GAME): show the three save slots. `direct` is
+    True for LOAD GAME on the title screen: BACK then returns to the title screen, not to the pause menu."""
+    game.saves_direct = direct
     game.menu_page = "saves"
     game.save_pending = None
     game.save_message = ""
 
 
 def close_saves(game):
-    """Back from the save slots to the pause menu's own buttons."""
-    game.menu_page = "main"
-    game.save_pending = None
-    game.save_message = ""
+    """Back from the save slots to the pause menu's own buttons (to the title screen when LOAD GAME opened them)."""
+    game.close_saves()
 
 
 def _slot_action(game, kind, slot):
@@ -259,7 +259,7 @@ MENU_BUTTON_SCREENS = ("map", "vehicles", "upgrade", "missions", "survivors", "h
 
 
 class HudButton(Button):
-    """A button the HUD draws itself (ui/hud.py), so the screens that draw their whole button list (the convoy screen's
+    """A button the HUD draws itself (ui/hud_ui.py), so the screens that draw their whole button list (the convoy screen's
     lower part, for one) must not draw it again on top of the HUD's picture."""
 
     def draw(self, surface, selected=False):
@@ -317,7 +317,7 @@ def _screen_buttons(game, layout):
         big = _big_font(size, g["load"], ("PLAY", "LOAD GAME"))   # one font for both, so they match
         return [
             Button(g["play"], "PLAY", game.show_lore, font=big),
-            Button(g["load"], "LOAD GAME", lambda: (open_saves(game), game.open_menu()), font=big),
+            Button(g["load"], "LOAD GAME", lambda: (open_saves(game, direct=True), game.open_menu()), font=big),
             Button(g["menu"], "MENU", game.open_menu),
         ]
 
@@ -385,8 +385,8 @@ def _screen_buttons(game, layout):
         row = vehicles_buttons(size[0], size[1], True) if game.sandbox else g   # SANDBOX: room for RECOVER ALL
         if selected_owned:
             # An owned vehicle cannot be recovered, so its button opens the upgrade screen instead (UPGRADE VEHICLE).
-            # Upgrades are installed at the same stops vehicles are recovered at.
-            can_upgrade = playing and game.can_upgrade_here() and bool(game.available_upgrades(selected))
+            # Upgrades can be installed at any stop (a day, unless it is a repair stop: Game.upgrade_takes_day).
+            can_upgrade = playing and bool(game.available_upgrades(selected))
             second = Button(row["recover"], "UPGRADE VEHICLE", game.open_upgrade_screen, can_upgrade)
         else:
             second = Button(row["recover"], "RECOVER VEHICLE",
@@ -475,7 +475,7 @@ def _screen_buttons(game, layout):
             for i, name in enumerate(difficulty_names(game))
         ]
         sandbox_label = "SANDBOX: ON" if game.sandbox else "SANDBOX: OFF"
-        if game.setup_difficulty:   # the new-game step (see layout.menus.difficulty_layout)
+        if game.setup_difficulty:   # the new-game step (see layout.menus_layout.difficulty_layout)
             buttons.append(Button(g["sandbox"], sandbox_label, game.toggle_sandbox))   # top right, above the last card
             buttons.append(Button(g["start"], "START GAME", game.begin_game))   # same rectangle as the lore / background CONTINUE
             buttons.append(Button(g["back"], "BACK", game.show_background))   # where the pause-menu page has it
@@ -509,7 +509,7 @@ def _screen_buttons(game, layout):
     if game.screen == "credits":
         g = credits_layout(*size)
         buttons = _credits_page_buttons(g, size)   # first, so their focus index stays the same on every page
-        for line in credits_items(*size):   # each link is a button over its text (ui/credits.py draws the text)
+        for line in credits_items(*size):   # each link is a button over its text (ui/credits_screen.py draws the text)
             if line.url:
                 link = Button(line.rect, line.text, lambda url=line.url: open_link(url))
                 link.url = line.url
@@ -530,7 +530,7 @@ def _screen_buttons(game, layout):
                 game.mission_filter = name
                 game.mission_page = 0
 
-        buttons = [   # both tabs stay enabled: the open one is drawn highlighted (ui/lists.py), not greyed out
+        buttons = [   # both tabs stay enabled: the open one is drawn highlighted (ui/list_screens.py), not greyed out
             Button(g["active"], "OPEN", lambda: set_filter("Active")),
             Button(g["completed"], "COMPLETED", lambda: set_filter("Completed")),
         ]
@@ -609,42 +609,17 @@ def _screen_buttons(game, layout):
 
     buttons = []
 
-    if layout["mode"] == "wide":
-        # Two rows under the events bar: a header (ACTIONS / MANAGEMENT, drawn by ui.convoy.draw_lower: it is not a
-        # button) followed by three buttons. The list is in reading order, which is also the keyboard's Left / Right order.
-        by_label = {label: (action, enabled) for label, action, enabled in actions}
-        for row_rects, labels in zip(layout["action_grid"], WIDE_ACTION_ROWS):
-            for rect, label in zip(row_rects[1:], labels):
-                action, enabled = by_label[label]
-                buttons.append(Button(tuple(rect), label, action, enabled))
+    # Two groups, each a header (ACTIONS / MANAGEMENT, drawn by ui.convoy_ui.draw_lower: it is not a button) followed by
+    # three buttons. The wide layout lays the groups out as two rows, the compact layout as two columns; either way
+    # layout["action_grid"] holds one tuple of rects per group (header first). The list is in group order, which is also
+    # the keyboard's Left / Right order.
+    by_label = {label: (action, enabled) for label, action, enabled in actions}
+    for group_rects, labels in zip(layout["action_grid"], WIDE_ACTION_ROWS):
+        for rect, label in zip(group_rects[1:], labels):
+            action, enabled = by_label[label]
+            buttons.append(Button(tuple(rect), label, action, enabled))
 
-    else:
-        # Compact layout: two columns in the bottom-left panel.
-        px, py, pw, ph = layout["actions"]
-
-        k = layout["k"]
-        pad = 8
-        gap = 6
-        cols = 2
-        rows = 3
-
-        cell_w = max(1, (pw - pad * 2 - gap) // cols)
-        cell_h = max(
-            1, (ph - pad * 2 - gap * (rows - 1) - tpx(24, k)) // rows
-        )
-
-        for index, (label, action, enabled) in enumerate(actions):
-            col = index % cols
-            row = index // cols
-
-            x = px + pad + col * (cell_w + gap)
-            y = py + pad + tpx(20, k) + row * (cell_h + gap)
-
-            buttons.append(
-                Button((x, y, cell_w, cell_h), label, action, enabled)
-            )
-
-    # Convoy scroll arrows: only when the convoy is too long for the scene (ui/convoy.py decides, with the same
+    # Convoy scroll arrows: only when the convoy is too long for the scene (ui/convoy_ui.py decides, with the same
     # geometry the scene is drawn with). They page through the vehicles that do not fit.
     scene = scene_rect(layout["scene"])
     scrolling, can_left, can_right = convoy_scroll_state(game, scene)

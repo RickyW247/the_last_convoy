@@ -1,5 +1,5 @@
 """The remaining screens of THE LAST CONVOY: pause menu, difficulty, settings, map, title, lore and the victory /
-game over popup. Drawing only. (The credits screen is ui/credits.py, the "are you sure?" popup ui/confirm.py.)"""
+game over popup. Drawing only. (The credits screen is ui/credits_screen.py, the "are you sure?" popup ui/confirm_popup.py.)"""
 import pygame
 
 from widgets import PIX, draw_frame, draw_panel
@@ -7,25 +7,23 @@ from widgets import PIX, draw_frame, draw_panel
 import savegame
 import settings_store
 import story_data as story
-from layout.menus import saves_layout
+from layout.menus_layout import saves_layout
 from .common import CARD_BG, draw_paragraph, SCREEN_BG
-from .convoy import draw_scene_art
-from .credits import draw_credits_screen   # noqa: F401  (it used to live here; kept for old imports)
-from config import (DIFFICULTIES, DIFFICULTY_LINE_GAP, DIFFICULTY_LINE_GAP_MAX, DIFFICULTY_ORDER, END_LINE_GAP, LORE_CURSOR_BLINK_MS,
-                    LORE_LINE_GAP, SECRET_DIFFICULTY, difficulty_names)
+from .convoy_ui import draw_scene_art
+from .credits_screen import draw_credits_screen   # noqa: F401  (it used to live here; kept for old imports)
+from config import DIFFICULTIES, DIFFICULTY_ORDER, LORE_CURSOR_BLINK_MS, SECRET_DIFFICULTY, difficulty_names
+from layout_sizes import line_gap
 from layout import (
     END_STAT_ROWS, LINE_H, difficulty_layout, lore_layout, map_layout, menu_card_layout, menu_layout,
     popup_layout, settings_layout, title_layout,
 )
 from .map_system import draw_map, draw_map_info
-from theme import (
-    ACCESS, BIG, BLUE, DARK, FONT, GREEN, HEAD_FONTS, MEDIUM, MUTED, PANEL, RED, SMALL, TINY, TITLE, WHITE, YELLOW,
-)
+from theme import ACCESS, BLUE, DARK, GREEN, MUTED, PANEL, RED, WHITE, YELLOW
 from theme import ANTIALIAS
 from textscale import text_k, tpx
 from widgets import (
-    draw_bar, draw_heading, draw_lines, draw_text, fit_paragraph, fit_text, fit_variants, pick_font, scaled_font,
-    screen_fonts, text_in_rect, text_ladder, wrap_pixels,
+    element_font, draw_bar, draw_heading, draw_lines, draw_text, fit_paragraph, fit_text, fit_variants, pick_font,
+    text_in_rect, wrap_pixels,
 )
 
 
@@ -33,14 +31,14 @@ def draw_menu_screen(surface, game, buttons):
     """The pause menu: SETTINGS, INSTRUCTIONS, DIFFICULTY and MUTE MUSIC (plus RESTART GAME and TITLE SCREEN during a
     run) and QUIT GAME in a column, plus BACK. The heading says PAUSED during a run, MENU before one. The buttons (with their rectangles from menu_layout) are given;
     MUTE MUSIC is shown pressed while muted. RESTART / TITLE SCREEN / QUIT GAME ask first in the "are you sure?"
-    popup (ui/confirm.py)."""
+    popup (ui/confirm_popup.py)."""
     if game.menu_page == "saves":
         draw_saves_page(surface, game, buttons)
         return
     g = menu_layout(*surface.get_size(), game.started)
     surface.fill(SCREEN_BG)
     draw_panel(surface, g["panel"], PANEL, 1)
-    draw_heading(surface, "PAUSED" if game.started else "MENU", g["header"])
+    draw_heading(surface, "PAUSED" if game.started else "MENU", g["header"], element="menu.heading")
     for button in buttons:
         button.draw(surface, selected=button.label == "UNMUTE MUSIC" and game.music_muted)   # shown pressed while muted
 
@@ -56,7 +54,8 @@ def _slot_lines(number, summary, pending):
     else:
         title, colour = f"SLOT {number}: DAY {summary['day']} - {summary['location']}", WHITE
         extra = ", sandbox" if summary["sandbox"] else ""
-        detail = (f"{summary['survivors']} survivors, {summary['vehicles']} vehicles, "
+        background = f"{summary['background']}: " if summary.get("background") else ""
+        detail = (f"{background}{summary['survivors']} survivors, {summary['vehicles']} vehicles, "
                   f"{summary['difficulty']}{extra}. Saved {summary['saved_at']}")
         detail_colour = MUTED
     if pending and pending[1] == number - 1:
@@ -71,22 +70,21 @@ def _slot_lines(number, summary, pending):
 def draw_saves_page(surface, game, buttons):
     """The SAVE / LOAD page of the pause menu: a card per slot (what is saved there), a note line and the buttons."""
     g = saves_layout(*surface.get_size())
-    _medium, _body, small, tiny = screen_fonts(surface.get_size())
     surface.fill(SCREEN_BG)
     draw_panel(surface, g["panel"], PANEL, 1)
-    draw_heading(surface, "SAVE / LOAD", g["header"])
+    draw_heading(surface, "SAVE / LOAD", g["header"], element="saves.heading")
     summaries = savegame.slot_summaries()
     for i, slot in enumerate(g["slots"]):
         draw_panel(surface, slot["card"], CARD_BG, -1)
         title, colour, detail, detail_colour = _slot_lines(i + 1, summaries[i], game.save_pending)
         x, y, w, h = slot["info"]
-        font = pick_font((small, tiny), [title, detail], w - 8, h // 2)
+        font = element_font("saves.slot")
         text_in_rect(surface, title, (x, y + h // 2 - font.get_linesize(), w, font.get_linesize()), colour, font)
         text_in_rect(surface, detail, (x, y + h // 2, w, font.get_linesize()), detail_colour, font)
     note, note_colour = game.save_message, YELLOW
     if not note:
         note, note_colour = savegame.save_problem(game) or "Pick a slot to save to or load from.", MUTED
-    font = pick_font((small, tiny), [note], g["note"][2], g["note"][3])
+    font = element_font("saves.note")
     text_in_rect(surface, note, g["note"], note_colour, font)
     for button in buttons:
         button.draw(surface)
@@ -94,13 +92,8 @@ def draw_saves_page(surface, game, buttons):
 
 def _paragraph_font(texts, fonts, width, height, gap):
     """The first of `fonts` (largest first) in which every text of `texts`, wrapped to `width`, fits `height` pixels
-    (a few pixels between the texts); the last font if none does. The 16 px pixel font is tried before the 8 px one."""
-    for font in fonts:
-        step = font.get_linesize() + gap
-        used = sum(len(wrap_pixels(text, font, width)) * step + 4 for text in texts)
-        if used - 4 <= height:
-            return font
-    return fonts[-1]
+    (a few pixels between the texts). Now always the first of `fonts`: the size does not change to fit (text is cut with "...")."""
+    return fonts[0]
 
 
 def _setting_row(surface, row, label, texts, fonts):
@@ -162,12 +155,12 @@ def draw_settings_screen(surface, game, buttons):
       labelled row with its button (the button shows the current setting).
     - GAMEPLAY & CONTROLS: difficulty (the button shows the current level).
     - ACCESSIBILITY: the toggles.
-    Hovering the TEXT SIZE or DIFFICULTY button shows a small "Click to change: ..." popup above it.
+    Hovering the TEXT SIZE or DIFFICULTY label would show a small "Click to change" popup above it, but the hover popups are
+    switched off while SHOW_SETTINGS_HOVER_HINTS is False.
     """
 
     g = settings_layout(*surface.get_size())
-    medium, _body, small, tiny = screen_fonts(surface.get_size())
-    row_fonts = (medium, small, tiny)   # 13 and 15 logical are both 8 px; the label takes 16 px (17) where it fits
+    row_fonts = (element_font("settings.label"),)
 
     surface.fill(SCREEN_BG)
 
@@ -180,7 +173,7 @@ def draw_settings_screen(surface, game, buttons):
     # DISPLAY & SOUNDS
     # -------------------------
 
-    _section_heading(surface, g["display_head"], "DISPLAY & SOUNDS", (medium, tiny))
+    _section_heading(surface, g["display_head"], "DISPLAY & SOUNDS", (element_font("settings.section"),))
 
     # -------------------------
     # MUSIC VOLUME
@@ -224,7 +217,7 @@ def draw_settings_screen(surface, game, buttons):
         f"Music volume: {round(volume * 100)}%   |   Sound effects volume: {round(sfx_volume * 100)}%",
         f"Music: {round(volume * 100)}% | Sound effects: {round(sfx_volume * 100)}%",
         f"Music {round(volume * 100)}% | Effects {round(sfx_volume * 100)}%")
-    note_font = pick_font((medium, tiny), [note_variants[-1]], nw - 16, nh)
+    note_font = element_font("settings.note")
     text_in_rect(
         surface,
         fit_variants(note_font, nw - 16, note_variants),
@@ -247,7 +240,7 @@ def draw_settings_screen(surface, game, buttons):
     # GAMEPLAY & CONTROLS
     # -------------------------
 
-    _section_heading(surface, g["gameplay_head"], "GAMEPLAY & CONTROLS", (medium, tiny))
+    _section_heading(surface, g["gameplay_head"], "GAMEPLAY & CONTROLS", (element_font("settings.section"),))
     _setting_row(surface, g["difficulty_row"], g["difficulty_label"], ("Difficulty",), row_fonts)
     _setting_row(surface, g["keyfocus_row"], g["keyfocus_label"], (
         "Keyboard moves button focus (Tab / arrows)",
@@ -259,7 +252,7 @@ def draw_settings_screen(surface, game, buttons):
     # ACCESSIBILITY SETTINGS
     # -------------------------
 
-    _section_heading(surface, g["access"], "ACCESSIBILITY", (medium, tiny))
+    _section_heading(surface, g["access"], "ACCESSIBILITY", (element_font("settings.section"),))
 
     # The compact (short window) layout puts the three toggles side by side: just the names, no descriptions.
     compact = g.get("compact", False)
@@ -321,9 +314,7 @@ def draw_difficulty_screen(surface, game, buttons):
     """
     g = difficulty_layout(*surface.get_size(), game.setup_difficulty)
     names = difficulty_names(game)   # three cards: the third is Hard, or Extra Hard once it is unlocked
-    medium, _body, small, tiny = screen_fonts(surface.get_size())
-    lh = tpx(LINE_H, g["k"])
-    gap = tpx(DIFFICULTY_LINE_GAP, g["k"])   # config.DIFFICULTY_LINE_GAP: the minimum line gap (the maximum is DIFFICULTY_LINE_GAP_MAX)
+    gap = tpx(line_gap("difficulty.text"), g["k"])   # layout_sizes.GAPS["difficulty.text"]: the minimum line gap (the maximum is "difficulty.text_max")
     surface.fill(SCREEN_BG)
     draw_panel(surface, g["panel"], PANEL, 1)
     draw_heading(surface, "DIFFICULTY", g["header"])
@@ -331,7 +322,7 @@ def draw_difficulty_screen(surface, game, buttons):
     subtitle_variants = (
         "Difficulty changes supply use, horde speed, scavenging, how likely bad weather and ambushes are, and how hard ambushes hit.",
         "Difficulty: supplies, horde, scavenging, weather and ambushes.")
-    sub_font = pick_font((medium, tiny), [subtitle_variants[-1]], sw, sh)
+    sub_font = element_font("difficulty.subtitle")
     text_in_rect(surface, fit_variants(sub_font, sw, subtitle_variants), g["subtitle"], MUTED, sub_font)
 
     def stat_lines(level):
@@ -344,15 +335,14 @@ def draw_difficulty_screen(surface, game, buttons):
                 f"Ambush harm       x{level['ambush_harm']:g}"]
     # One font for the stat lines of every card (the widest line of any difficulty must fit), so no card is set smaller than the others.
     all_stats = [line for name in DIFFICULTIES for line in stat_lines(DIFFICULTIES[name])]   # every level, so the font never changes when the card swaps
-    stat_font = pick_font((medium, small, tiny), all_stats,
-                          min(menu_card_layout(card, g["k"])["body"][2] for card in g["cards"]))
+    stat_font = element_font("difficulty.stats")
 
     def lines_visible(count, font, y, limit, line_gap):
         """How many of `count` lines of `font`, starting at y with line_gap between them, end above `limit`."""
         step = font.get_linesize() + line_gap
         return sum(1 for n in range(count) if y + n * step + font.get_linesize() <= limit)
 
-    def place_card(i, name, line_gap, draw, text_font=None):
+    def place_card(i, name, line_gap, draw, text_font=None, section=4):
         """Lay out (and with `draw` paint) card i with `line_gap` between its lines. Returns (what is visible, text font):
         the visible stat lines, blurb lines and whether CURRENT shows. The blurb's font is chosen once, at the minimum gap
         (`text_font` passes it on), so a larger gap never makes the text smaller; it only spreads the lines out."""
@@ -361,11 +351,11 @@ def draw_difficulty_screen(surface, game, buttons):
         is_current = name == game.difficulty
         bx, by, bw, bh = parts["body"]
         font = stat_font
-        y, shown = by, 0
+        y, shown = by + section - 4, 0   # `section` (4 = the old tight spacing) is the space between name, stats and description
         for number, line in enumerate(stat_lines(level)):
             if y + font.get_linesize() > by + bh:
                 break
-            if number >= 3 and by + bh - (y + font.get_linesize() + line_gap) < 2 * font.get_linesize() + 4:
+            if number >= 3 and by + bh - (y + font.get_linesize() + line_gap) < 2 * font.get_linesize() + section:
                 break   # the road lines yield to the blurb when the card is short: it keeps room for two lines
             if draw:
                 draw_text(surface, fit_text(line, font, bw), bx, y,
@@ -374,29 +364,41 @@ def draw_difficulty_screen(surface, game, buttons):
             shown += 1
         if text_font is None:
             # The blurb and CURRENT use the 16 px font when they fit what is left of the card (CURRENT's line reserved).
-            left = by + bh - (y + 4)
+            left = by + bh - (y + section)
             # CURRENT's line is reserved on every card (not only the current one), so picking another difficulty
             # never changes the font or the line spacing.
-            text_font = _paragraph_font([level["blurb"], "CURRENT"], (medium, tiny), bw, left, lo_gap)
+            text_font = element_font("difficulty.blurb")
         blurb_lines = len(wrap_pixels(level["blurb"], text_font, bw))
-        blurb_visible = lines_visible(blurb_lines, text_font, y + 4, by + bh, line_gap)
+        blurb_visible = lines_visible(blurb_lines, text_font, y + section, by + bh, line_gap)
         if draw:
-            y = draw_paragraph(surface, level["blurb"], bx, y + 4, bw, MUTED, text_font, limit=by + bh, line_gap=line_gap)
+            y = draw_paragraph(surface, level["blurb"], bx, y + section, bw, MUTED, text_font, limit=by + bh, line_gap=line_gap)
         else:
-            y = y + 4 + blurb_lines * (text_font.get_linesize() + line_gap)
+            y = y + section + blurb_lines * (text_font.get_linesize() + line_gap)
         current_visible = y + text_font.get_linesize() <= by + bh   # room for the CURRENT line, on every card
         if draw and is_current and current_visible:
             draw_text(surface, "CURRENT", bx, y + 2, YELLOW, text_font)
         return (shown, blurb_visible, current_visible), text_font
 
-    # The line gap is a minimum (config.DIFFICULTY_LINE_GAP) that grows up to config.DIFFICULTY_LINE_GAP_MAX when the window
+    # The line gap is a minimum (GAPS["difficulty.text"]) that grows up to GAPS["difficulty.text_max"] when the window
     # has room: the largest gap, the same on every card, that shows everything the minimum gap shows.
-    lo_gap, hi_gap = gap, max(gap, tpx(DIFFICULTY_LINE_GAP_MAX, g["k"]))
-    at_minimum = [place_card(i, name, lo_gap, False) for i, name in enumerate(names)]
+    lo_gap, hi_gap = gap, max(gap, tpx(line_gap("difficulty.text_max"), g["k"]))
+    sec_floor = 4   # the old tight spacing: the section space never goes below it, but gives way to it before any line is lost
+    sec_hi = max(sec_floor, tpx(line_gap("difficulty.section"), g["k"]))   # the most the section space may grow to
+    at_minimum = [place_card(i, name, lo_gap, False, None, sec_floor) for i, name in enumerate(names)]
+
+    def same_as_minimum(line_gap_, section):
+        return all(place_card(i, name, line_gap_, False, at_minimum[i][1], section)[0] == at_minimum[i][0]
+                   for i, name in enumerate(names))
+    # The section space grows first (name / stats / description), as far as everything the tight layout shows still shows.
+    card_section = sec_floor
+    for candidate in range(sec_hi, sec_floor, -1):
+        if same_as_minimum(lo_gap, candidate):
+            card_section = candidate
+            break
+    # Then the line gap may grow a little too, the same way.
     card_gap = lo_gap
     for candidate in range(hi_gap, lo_gap, -1):
-        if all(place_card(i, name, candidate, False, at_minimum[i][1])[0] == at_minimum[i][0]
-               for i, name in enumerate(names)):
+        if same_as_minimum(candidate, card_section):
             card_gap = candidate
             break
     for i, name in enumerate(names):
@@ -405,12 +407,13 @@ def draw_difficulty_screen(surface, game, buttons):
         if name == SECRET_DIFFICULTY:   # the secret level looks dangerous: blood-red panel, thick red frame, red name
             draw_panel(surface, card, (88, 30, 30) if is_current else (62, 24, 24), 0)
             draw_frame(surface, card, RED, (3 if is_current else 2) * PIX)
-            draw_heading(surface, name.upper(), menu_card_layout(card, g["k"])["name"], RED)
+            draw_heading(surface, name.upper(), menu_card_layout(card, g["k"])["name"], RED, element="difficulty.card_name")
         else:
             draw_panel(surface, card, (46, 68, 74) if is_current else CARD_BG, 0)
             draw_frame(surface, card, BLUE if is_current else (70, 82, 86), (2 if is_current else 1) * PIX)
-            draw_heading(surface, name.upper(), menu_card_layout(card, g["k"])["name"], GREEN if is_current else WHITE)
-        place_card(i, name, card_gap, True, at_minimum[i][1])
+            draw_heading(surface, name.upper(), menu_card_layout(card, g["k"])["name"], GREEN if is_current else WHITE,
+                         element="difficulty.card_name")
+        place_card(i, name, card_gap, True, at_minimum[i][1], card_section)
 
     if g["notes"]:
         nx, ny, nw, nh = g["notes"]
@@ -419,7 +422,7 @@ def draw_difficulty_screen(surface, game, buttons):
             note_two = "You can change the difficulty later in the settings, which restarts the run."
         else:
             note_two = "Changing the difficulty during a run restarts the game (you are asked first). It is not saved when you close the game."
-        notes_font = _paragraph_font([note_one, note_two], (medium, tiny), nw, nh, lo_gap)
+        notes_font = element_font("difficulty.notes")
 
         def notes_visible(line_gap):
             first = len(wrap_pixels(note_one, notes_font, nw))
@@ -435,7 +438,7 @@ def draw_difficulty_screen(surface, game, buttons):
         y = draw_paragraph(surface, note_one, nx, ny, nw, MUTED, notes_font, limit=ny + nh, line_gap=notes_gap)
         draw_paragraph(surface, note_two, nx, y + 2, nw, MUTED, notes_font, limit=ny + nh, line_gap=notes_gap)
     if g["hint"]:   # the new-game step: a key hint at the bottom, like the lore screen
-        hint_font = screen_fonts(surface.get_size())[3]
+        hint_font = element_font("difficulty.hint")
         text_in_rect(surface, fit_variants(hint_font, g["hint"][2], ("Arrows or Tab: choose   |   ENTER: select   |   ESC: back",
                                                                      "Tab: choose | ENTER: select | ESC: back",
                                                                      "ENTER: select")),
@@ -448,10 +451,9 @@ def draw_difficulty_screen(surface, game, buttons):
 def draw_map_screen(surface, game, buttons):
     """The map screen: heading, the map with its stops, the info panel and TRAVEL / BACK, all from map_layout."""
     g = map_layout(*surface.get_size())
-    medium, _body, _small, tiny = screen_fonts(surface.get_size())
     surface.fill(SCREEN_BG)
     draw_panel(surface, g["panel"], PANEL, 1)
-    draw_heading(surface, "HIGHWAY MAP", g["header"])
+    draw_heading(surface, "HIGHWAY MAP", g["header"], element="map.heading")
     if g["subtitle"]:
         variants = (
             "Travel west across the country. Click a stop to inspect it. Costs are measured from where you are now.",
@@ -460,7 +462,7 @@ def draw_map_screen(surface, game, buttons):
             "Click a stop to inspect it.")
         # The 16 px font (logical 17; 13 and 15 are both 8 px), with the longest wording that fits it; the 8 px font
         # keeps the full text only when even the shortest wording does not fit in 16 px.
-        sub_font = pick_font((medium, tiny), [variants[-1]], g["subtitle"][2], g["subtitle"][3])
+        sub_font = element_font("map.subtitle")
         text_in_rect(surface, fit_variants(sub_font, g["subtitle"][2], variants), g["subtitle"], MUTED, sub_font)
     draw_map(surface, game, g)
     draw_map_info(surface, game, g)
@@ -479,17 +481,13 @@ def draw_logo(surface, cx, cy, r):
         pygame.draw.circle(surface, WHITE, (cx - int(r * 0.32) + int(i * r * 0.32), cy + int(r * 0.52)), max(2, r // 14))
 
 
-def draw_brand(surface, head):
+def draw_brand(surface, head, element="title.game_title"):
     """The logo and the game's name side by side, centred in the rectangle `head` (the title screen's head, and the
     empty HUD strip of the pause-menu screens while no run has started)."""
     head = pygame.Rect(head)
     radius = max(14, head.h // 2 - 2)
     room = head.w - 2 * radius - 16
-    size = surface.get_size()
-    # The title keeps its pixel fonts at the default text size and grows with the ladder above it (larger window or
-    # larger text-size setting).
-    title_fonts = (BIG, TITLE, FONT) if text_k(*size) <= 1.0 else text_ladder(size, 34)
-    font = pick_font(title_fonts, [story.GAME_TITLE], room, head.h)
+    font = element_font(element)   # the size is set in layout_sizes.py (a caller may pass its own element, e.g. "brand.text")
     title = font.render(fit_text(story.GAME_TITLE, font, room), ANTIALIAS, WHITE)
     x0 = head.x + (head.w - (2 * radius + 16 + title.get_width())) // 2
     draw_logo(surface, x0 + radius, head.centery, radius)
@@ -500,16 +498,17 @@ def draw_title_screen(surface, game, buttons):
     """Title screen: logo and name above the convoy scene, with PLAY and MENU, all placed by title_layout."""
     g = title_layout(*surface.get_size())
     surface.fill(SCREEN_BG)
-    size = surface.get_size()
-    hint_font = scaled_font(size, 13)   # the tagline and hint follow the text-size setting, smaller ones included
+    hint_font = element_font("title.hint")
     draw_brand(surface, g["head"])
 
     draw_scene_art(surface, game, pygame.Rect(g["scene"]), zombie_limit=8, labels=False)
 
     tag = g["tagline"]
-    tag_font = pick_font(text_ladder(size, 19), [story.TAGLINE], tag[2], tag[3])
+    tag_font = element_font("title.tagline")
     text_in_rect(surface, story.TAGLINE, tag, YELLOW, tag_font, "center")
     for button in buttons:
+        if button.font is None and button.label in ("PLAY", "LOAD GAME"):
+            button.font = element_font("title.button")   # the big buttons; MENU keeps the "button" size
         button.draw(surface)
     if getattr(game, "quit_armed", False):   # the first ESC on the title screen: ask before quitting
         text_in_rect(surface, fit_variants(hint_font, g["hint"][2], ("Press ESC again to quit   |   any other key: cancel",
@@ -524,34 +523,30 @@ def draw_title_screen(surface, game, buttons):
 def draw_lore_screen(surface, game, buttons):
     """The story: why the convoy must reach the Pacific Coast, placed by lore_layout."""
     g = lore_layout(*surface.get_size())
-    size = surface.get_size()
-    _medium, body, small, tiny = screen_fonts(size)
-    k = text_k(*size)
+    k = text_k(*surface.get_size())
     surface.fill(SCREEN_BG)
     draw_panel(surface, g["panel"], PANEL, 1)
-    draw_heading(surface, story.LORE_TITLE, g["heading"], YELLOW, None, "center")
+    draw_heading(surface, story.LORE_TITLE, g["heading"], YELLOW, None, "center", element="lore.heading")
     rect = pygame.Rect(g["text"])
-    # The story may use the 24 px font (and a wider, airier column) when the window has room for it.
-    big = scaled_font(size, 26)
-    width = min(rect.w, tpx(1300 if big is not body else 820, k))
+    font = element_font("lore.text")   # one size, set in layout_sizes.py: the story never shrinks to fit
+    # A story font bigger than the button / body size gets a wider column.
+    width = min(rect.w, tpx(1300 if font.get_height() > element_font("button").get_height() else 820, k))
     x = rect.x + (rect.w - width) // 2
     paragraphs = [" ".join(p.split()) for p in story.LORE]   # whitespace-normalised, as Game.lore_revealed counts them
-    font, gap = tiny, tpx(10, k)
-    fonts = [(body, tpx(18, k)), (small, tpx(14, k)), (tiny, tpx(10, k))]
-    if big is not body:
-        fonts.insert(0, (big, tpx(22, k)))
-    spacing = tpx(LORE_LINE_GAP, k)   # extra pixels between the lines (config.LORE_LINE_GAP)
-    for font, gap in fonts:   # the largest font in which the story fits
-        step = font.get_linesize() + spacing
-        bottom = rect.y + sum(len(wrap_pixels(p, font, width)) * step + gap for p in paragraphs)
-        if bottom - gap <= rect.bottom:
-            break
+    gap = tpx(18, k)   # between paragraphs
+    spacing = tpx(line_gap("lore.text"), k)   # extra pixels between the lines (layout_sizes.GAPS)
 
     # The text is wrapped as a whole (so a word never jumps to the next line while it is typed) and only the first
     # `typed` characters of each paragraph are drawn. The cursor sits after the last typed character.
+    # (With reduce motion on, `typed` jumps to the whole paragraph, see below.)
     step = font.get_linesize() + spacing
     typing = not game.lore_typing_done()
     counts = game.lore_revealed()
+    if ACCESS["reduce_motion"]:
+        # Reduce motion: no letter-by-letter typing. A paragraph appears whole the moment its first character
+        # would have been typed, so the paragraphs show one at a time. The typing sound and the pauses are
+        # unchanged (they come from Game.update_lore), and SPACE still skips ahead.
+        counts = [len(p) if typed > 0 else 0 for p, typed in zip(paragraphs, counts)]
     y = rect.y
     cursor = (x, rect.y)
     for paragraph, typed in zip(paragraphs, counts):
@@ -567,24 +562,25 @@ def draw_lore_screen(surface, game, buttons):
             used += len(line) + 1
             y += step
         y += gap
-    if typing or (pygame.time.get_ticks() // LORE_CURSOR_BLINK_MS) % 2 == 0:   # solid while typing, then it blinks
+    if (typing and not ACCESS["reduce_motion"]) or (pygame.time.get_ticks() // LORE_CURSOR_BLINK_MS) % 2 == 0:   # solid while typing (blinks throughout with reduce motion)
         cw = max(2, font.size("M")[0] // 2)
         pygame.draw.rect(surface, YELLOW, (cursor[0] + 2, cursor[1] + 2, cw, max(2, font.get_linesize() - 4)))
 
     for button in buttons:
         button.draw(surface)
-    text_in_rect(surface, "Press SPACE to skip" if typing else "Press ENTER to continue", g["hint"], MUTED, tiny,
+    text_in_rect(surface, "Press SPACE to skip" if typing else "Press ENTER to continue", g["hint"], MUTED, element_font("lore.hint"),
                  "center")
 
 
 def end_stats(game):
     """The (label, value, colour) rows summarising the finished run."""
     lost = game.vehicles_lost()
-    losses = getattr(game, "condition_losses", {})   # survivors lost, by cause (conditions.py)
-    survivors_lost = sum(losses.get(cause, 0) for cause in ("hunger", "thirst", "injury", "horde", "event", "seats"))   # every way of losing one
+    survivors_lost = getattr(game, "survivors_lost", 0)   # every drop of game.survivors, whatever the cause (state._survivor_count)
+    escaped = game.survivors if game.status == "won" else 0   # a lost run with survivors left (no vehicles, broken down) escaped with nobody
+    escaped += getattr(game, "survivors_launched", 0)   # lifted off by rocket (Elon Musk): escaped whatever happens to the convoy
     return [
         ("Days survived", game.day, WHITE),
-        ("Survivors escaped", game.survivors, WHITE if game.survivors else RED),
+        ("Survivors escaped", escaped, WHITE if escaped else RED),
         ("Survivors lost", survivors_lost, RED if survivors_lost else WHITE),
         ("Stops visited", f"{game.stops_visited()} of {game.stops_total()}", WHITE),
         ("Vehicles lost", lost, RED if lost else WHITE),
@@ -618,21 +614,21 @@ def draw_end_overlay(surface, game, buttons):
     won = game.status == "won"
     color = GREEN if won else RED
     size = surface.get_size()
-    medium, font_b, small, tiny = screen_fonts(size)
     base = popup_layout(*size, "end", END_STAT_ROWS)   # same width and buttons whatever the achievement lines
     note_row = tpx(LINE_H, base["k"]) + 2
-    note_font = small if small.get_linesize() <= note_row else tiny
-    note_lines = _achievement_lines(game, note_font, base["inner"][2])
+    note_font = element_font("end.achievement_note")
+    max_lines = min(2, base["max_notes"])   # what the layout can spare without squeezing the reason box
+    note_lines = _achievement_lines(game, note_font, base["inner"][2], max_lines) if max_lines else []
     g = popup_layout(*size, "end", END_STAT_ROWS, len(note_lines))
     draw_panel(surface, g["panel"], PANEL, 1)
     draw_frame(surface, g["panel"], color, 2 * PIX)
 
-    draw_heading(surface, "YOU ESCAPED!" if won else "CONVOY LOST", g["title"], color, HEAD_FONTS, "center")
+    draw_heading(surface, "YOU ESCAPED!" if won else "CONVOY LOST", g["title"], color, None, "center", element="end.title")
 
     reason = game.end_reason or game.log[0]
     rx, ry, rw, rh = g["reason"]
-    gap = tpx(END_LINE_GAP, g["k"])   # config.END_LINE_GAP
-    font, lines = fit_paragraph(reason, (font_b, medium, small, tiny), rw, rh, line_gap=gap)
+    gap = tpx(line_gap("end.reason"), g["k"])   # layout_sizes.GAPS
+    font, lines = fit_paragraph(reason, (element_font("end.reason"),), rw, rh, line_gap=gap)
     block = len(lines) * (font.get_linesize() + gap)
     draw_lines(surface, lines, (rx, ry + max(0, (rh - block) // 2), rw, rh), font, WHITE, "center", gap)
 
@@ -641,12 +637,12 @@ def draw_end_overlay(surface, game, buttons):
         for i, line in enumerate(note_lines):
             text_in_rect(surface, line, (ax, ay + i * note_row, aw, note_row), YELLOW, note_font, "center")
 
-    head_font = pick_font((medium, small, tiny), ["YOUR JOURNEY"], g["journey"][2], g["journey"][3])   # the largest that fits its row (it was always the tiny font)
+    head_font = element_font("end.journey_heading")
     text_in_rect(surface, "YOUR JOURNEY", g["journey"], MUTED, head_font)
     sx, sy, sw, _sh = g["stats"]
     row_h = g["row_h"]
     stats = end_stats(game)[:END_STAT_ROWS]
-    font = pick_font((medium, small, tiny), [f"{name}  {value}" for name, value, _c in stats], sw - 8, row_h)
+    font = element_font("end.stats")
     for i, (name, value, value_color) in enumerate(stats):
         y = sy + i * row_h
         pygame.draw.line(surface, (70, 82, 86), (sx, y), (sx + sw, y), 1)
@@ -659,8 +655,9 @@ def draw_end_overlay(surface, game, buttons):
 
     for button in buttons:
         button.draw(surface)
-    text_in_rect(surface, fit_variants(tiny, g["hint"][2], ("Arrows or Tab: move   |   ENTER: select   |   H: history   |   A: achievements   |   ESC: title screen",
+    end_hint_font = element_font("end.hint")
+    text_in_rect(surface, fit_variants(end_hint_font, g["hint"][2], ("Arrows or Tab: move   |   ENTER: select   |   H: history   |   A: achievements   |   ESC: title screen",
                                                                "Tab: move | ENTER: select | H: history | A: achievements | ESC: title",
                                                                "Tab: move | ENTER: select | H / A: more",
                                                                "ENTER: select")),
-                  g["hint"], MUTED, tiny, "center")
+                  g["hint"], MUTED, end_hint_font, "center")

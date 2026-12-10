@@ -1,18 +1,23 @@
 """Weighted random event selection and event lifecycle management."""
 import math
 import random
-from .history_log import with_notes
+from history_log import with_notes
 from config import SPECIAL_EVENTS_GROUP, scraps
 from .event_data import BERTH_PRICES, EVENTS
-from .effect_handler import (affordable_flags, ambush_scaled, apply_effects, command_adjusted, discounted_scrap, event_available,
-                             fitted_effects, obstacle_adjusted, roll_choice, vehicle_fallback)
+from .effect_handler import (affordable_flags, ambush_scaled, apply_effects, command_adjusted, defended_loss, discounted_scrap,
+                             event_available, fitted_effects, obstacle_adjusted, requirements_met, rocket_crew_aboard, roll_choice,
+                             vehicle_fallback)
+from .survivor_priority import PRIORITY_MODES
 
 
 def snapshot(game):
     """The numbers an event choice can change, taken before and after it is applied."""
     return {"fuel": game.fuel, "food": game.food, "water": game.water, "scrap": game.scrap,
             "survivors": game.survivors, "injured": game.injured_count(), "vehicles": len(game.vehicles),
-            "health": game.convoy_health_pct(), "horde": game.horde, "day": game.day, "berths": getattr(game, "berths", lambda: 0)()}
+            "health": game.convoy_health_pct(), "horde": game.horde, "day": game.day, "berths": getattr(game, "berths", lambda: 0)(),
+            "journey_days": (getattr(game, "journey", None) or {}).get("days", 0),
+            "priority": getattr(game.survivor_manager, "priority", None),
+            "launched": getattr(game, "survivors_launched", 0)}
 
 
 def changes(before, game):
@@ -24,11 +29,21 @@ def changes(before, game):
                              ("vehicles", "Vehicles", ""), ("health", "Convoy health", "%"),
                              ("horde", "Horde gap", " km"), ("berths", "Ship berths", "")):
         delta = now[key] - before[key]
+        if key == "survivors":
+            delta += now["launched"] - before["launched"]   # someone who lifted off by rocket escaped: not a "-1" loss
         if delta:
             good = delta < 0 if key == "injured" else delta > 0   # more injured survivors is bad news
             lines.append((f"{label} {delta:+d}{unit}", good))
+    if now["launched"] > before["launched"]:   # people who lifted off by rocket (the survivors line above hides them)
+        lines.append((f"Escaped by rocket {now['launched'] - before['launched']:+d}", True))
     if now["day"] != before["day"]:
         lines.append((f"{now['day'] - before['day']} day(s) pass", False))
+    if now["journey_days"] > before["journey_days"] and before["journey_days"]:   # a detour / delay lengthened the trip
+        lines.append((f"Journey +{now['journey_days'] - before['journey_days']} day(s)", False))
+    if now["journey_days"] < before["journey_days"] and now["journey_days"]:   # a short cut shortened the trip
+        lines.append((f"Journey -{before['journey_days'] - now['journey_days']} day(s)", True))
+    if now["priority"] != before["priority"] and now["priority"] in PRIORITY_MODES:   # the survivor priority mode was set
+        lines.append((f"Survivor priority: {PRIORITY_MODES[now['priority']]}", True))
     return lines
 
 
@@ -66,14 +81,40 @@ def berth_cost(method, units):
     return {"vehicles": units, "gap": price["horde"] * units}
 
 
-def berth_requires(method, units):
-    """The "requires" that locks a purchase the convoy cannot pay (the popup then says what is missing)."""
+def berth_damage(game, damage):
+    """The vehicle damage % a health purchase of `damage` % really costs: the same number the vehicle_damage_pct effect
+    applies (the convoy's defense cuts it, never below 1%). Without a game the raw number is returned."""
+    if game is None or damage <= 0:
+        return damage
+    return max(1, defended_loss(game, damage, {"defense": True}))
+
+
+def berth_requires(method, units, game=None):
+    """The "requires" that locks a purchase the convoy cannot pay (the popup then says what is missing). Scrap is
+    checked after the High Roller discount, the same discount the purchase is charged with."""
     cost = berth_cost(method, units)
     if method == "resource":
-        return {"food_at_least": cost["food"], "water_at_least": cost["water"], "scrap_at_least": cost["scrap"]}
+        cut = game.high_roller_discount() if game is not None and hasattr(game, "high_roller_discount") else 0
+        return {"food_at_least": cost["food"], "water_at_least": cost["water"],
+                "scrap_at_least": max(0, cost["scrap"] - cut)}
     if method == "health":
-        return {"health_at_least": cost["damage"] + BERTH_PRICES["health"]["keep_health"]}
+        # The damage is paid after the convoy's defense, so that (not the raw price) must leave `keep_health` % standing.
+        return {"health_at_least": berth_damage(game, cost["damage"]) + BERTH_PRICES["health"]["keep_health"]}
     return {"vehicles_at_least": units + 1}   # the last vehicle is never given up
+
+
+def max_berths(game, method):
+    """The most berths the convoy can buy with `method` right now: the biggest purchase (never more than it takes to seat
+    everybody) whose lock, berth_requires, is open. 0 when even the smallest one is locked. A vehicle purchase counts
+    the berths of the vehicles handed over, so it can be more than the survivors still left on the quay."""
+    _, short = berth_numbers(game)
+    per_unit = BERTH_PRICES["vehicle"]["berths_each"] if method == "vehicle" else 1
+    best = 0
+    for units in range(1, math.ceil(short / per_unit) + 1):
+        if not requirements_met(game, berth_requires(method, units, game)):
+            break   # every bigger purchase costs more, so it is locked too
+        best = units
+    return best * per_unit
 
 
 def _price_text(method):
@@ -114,7 +155,7 @@ def berth_offers(game, method):
                        {"type": "resource", "resource": "water", "amount": -cost["water"]},
                        {"type": "resource", "resource": "scrap", "amount": -cost["scrap"]}]
         elif method == "health":
-            label = f"Buy {berths} {noun}: {cost['damage']}% vehicle damage, {cost['injuries']} injured"
+            label = f"Buy {berths} {noun}: {berth_damage(game, cost['damage'])}% vehicle damage, {cost['injuries']} injured"
             outcome = (f"Your crews clear the lower deck and the ramp of the infected, taking knocks as they go. "
                        f"The harbour master grudgingly finds room for {berths} more.")
             effects = [{"type": "vehicle_damage_pct", "amount": cost["damage"], "defense": True},
@@ -126,17 +167,212 @@ def berth_offers(game, method):
             effects = [{"type": "vehicle_loss"} for _ in range(units)]
         offer = {"label": ("All aboard! " if everyone else "") + label, "outcome": outcome,
                  "effects": effects + [{"type": "berths", "amount": berths}, {"type": "horde_gap", "amount": -cost["gap"]}],
-                 "requires": berth_requires(method, units)}
+                 "requires": berth_requires(method, units, game)}
         if method == "resource":
             offer["payment"] = True
         offers.append(offer)
     return offers
 
 
+# ---------------------------------------------------------------------------
+# Rocket Man (mission_data.py "rocket_man"): the two events of the coast stage that depend on WHO FLIES.
+#
+# rocket_loading     the player chooses the load: Elon alone (1 person), Elon and his engineers (4), or Elon, his engineers and
+#                    more survivors (8). The engineers are special survivors (survivor_data "rocket_crew") and only fill their
+#                    seats when they are in the convoy; otherwise ordinary survivors take them, so a load is always the same
+#                    number of people (effect_handler.rocket_manifest). Each choice carries a "mission_flag" (ROCKET_LOADS),
+#                    which the mission manager remembers.
+# rocket_launch_pad  reads that flag. The heavier the load, the lower the chance that the launch works (ROCKET_ODDS), and a
+#                    failed launch costs everybody aboard. When it flies, everybody aboard escapes (effect "rocket_load", see
+#                    effect_handler.launch_group): they leave the convoy for good and count as escaped, not lost.
+#
+# Both events are templates in mission_event_data.py (they carry "dynamic": ROCKET_LOADING / ROCKET_LAUNCH); prepared_event
+# passes them to ROCKET_EVENTS below, which returns a COPY with the live labels, odds and effects. The data in EVENTS is never
+# changed. Without a remembered load (an old save, a mission restarted halfway) the launch is Elon alone.
+# ---------------------------------------------------------------------------
+ROCKET_LOADING = "rocket_loading"
+ROCKET_LAUNCH = "rocket_launch"
+ROCKET_MISSION_ID = "rocket_man"
+ROCKET_ELON = "elon_musk"
+
+# "mission_flag" of a loading choice -> how many people fly, Elon included.
+ROCKET_LOADS = {"rocket_load_1": 1, "rocket_load_4": 4, "rocket_load_8": 8}
+
+# People aboard -> the chance each way of launching works.
+#   "careful": "Do the checks properly" (None: it always works, as it did before the passengers existed)
+#   "risky":   base chance of "Skip the tests and trust Elon" (the event's chance_bonus still adds to it)
+ROCKET_ODDS = {
+    1: {"careful": None, "risky": 0.55},
+    4: {"careful": 0.90, "risky": 0.45},
+    8: {"careful": 0.75, "risky": 0.30},
+}
+
+
+def rocket_people(game):
+    """How many people the player put on the rocket (the biggest load whose flag is set), 1 when none was chosen."""
+    manager = getattr(game, "mission_manager", None)
+    if manager is None:
+        return 1
+    return max([people for flag, people in ROCKET_LOADS.items() if manager.has_flag(ROCKET_MISSION_ID, flag)] or [1])
+
+
+def _join_phrases(items):
+    """["a", "b", "c"] -> "a, b and c"."""
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _count_noun(number, noun):
+    return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def _rocket_parts(engineers, ordinary):
+    """The passengers besides Elon, as phrases: ["his 3 engineers", "4 survivors"]."""
+    parts = []
+    if engineers:
+        parts.append(f"his {_count_noun(engineers, 'engineer')}")
+    if ordinary:
+        parts.append(_count_noun(ordinary, "survivor"))
+    return parts
+
+
+def _rocket_others(engineers, ordinary):
+    """The passengers besides Elon: "his 3 engineers and 4 survivors" (empty when Elon flies alone)."""
+    parts = _rocket_parts(engineers, ordinary)
+    return _join_phrases(parts) if parts else ""
+
+
+def rocket_party_text(engineers, ordinary):
+    """Everybody aboard, Elon first: "Elon, his 3 engineers and 4 survivors"."""
+    return _join_phrases(["Elon"] + _rocket_parts(engineers, ordinary))
+
+
+def _rocket_nominal(game, people):
+    """(engineers, ordinary survivors) a load of `people` is made of right now, whether or not the convoy has the
+    survivors for it (the loading event locks a load it cannot fill, but still shows what it would take)."""
+    others = max(0, people - 1)
+    engineers = min(len(rocket_crew_aboard(game)), others)
+    return engineers, others - engineers
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# rocket_loading: who flies?
+# ---------------------------------------------------------------------------------------------------------------------
+def rocket_crew_status(game):
+    """One sentence under the event text: are Elon's engineers in the convoy?"""
+    aboard = len(rocket_crew_aboard(game))
+    if aboard >= 3:
+        return "Elon's three engineers are in your convoy and want a seat."
+    if aboard:
+        return f"Only {_count_noun(aboard, 'engineer')} of Elon's crew {'is' if aboard == 1 else 'are'} still with you: ordinary survivors would take the other seats."
+    return "Elon's engineers are not with you: ordinary survivors would take their seats."
+
+
+def rocket_loading_event(game, event):
+    """rocket_loading with the live label of each load, and the survivors each one needs (at least one person stays behind)."""
+    choices = []
+    for choice in event["choices"]:
+        people = ROCKET_LOADS.get(choice.get("mission_flag"))
+        if people is None:
+            choices.append(choice)   # "Not yet"
+            continue
+        engineers, ordinary = _rocket_nominal(game, people)
+        party = rocket_party_text(engineers, ordinary)
+        if people == 1:
+            label = "Elon alone (1 person)"
+            outcome = ("Elon straps in alone and says something about 'just me and the rocket'. Everybody else stays in "
+                       "the convoy. It is the lightest load, and the safest.")
+        else:
+            label = f"{party} ({people} people)"
+            outcome = (f"{party} will fly. They leave the convoy for good when the engines light: they escape, they are not "
+                       "lost, but every extra passenger makes the launch harder.")
+        choices.append(dict(choice, label=label, outcome=outcome, requires={"survivors_at_least": people + 1}))
+    return dict(event, description=f"{event['description']} {rocket_crew_status(game)}", choices=choices)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# rocket_launch_pad: the launch itself
+# ---------------------------------------------------------------------------------------------------------------------
+def _rocket_blast_effects(people):
+    """What a failed launch does besides the people it kills: the convoy is knocked flat."""
+    if people == 1:
+        lost = [{"type": "survivors", "amount": -1, "defense": True}]   # nobody is aboard: someone is hit on the ground
+    else:
+        lost = [{"type": "rocket_load", "key": ROCKET_ELON, "people": people, "fate": "lost"}]   # everybody aboard but Elon
+    return lost + [
+        {"type": "injury", "amount": 3, "defense": True},
+        {"type": "vehicle_damage_pct", "amount": 10, "defense": True},
+        {"type": "horde_gap", "amount": -14},
+    ]
+
+
+def _rocket_careful(choice, people, engineers, ordinary, odds):
+    others = _rocket_others(engineers, ordinary)
+    cost = [{"type": "resource", "resource": "scrap", "amount": -12},
+            {"type": "resource", "resource": "fuel", "amount": -8}]
+    lift = {"type": "rocket_load", "key": ROCKET_ELON, "people": people}   # last: Elon leaves the convoy as an escapee
+    effects = cost + [{"type": "horde_gap", "amount": -10}, lift]
+    if people == 1:
+        return dict(choice, effects=effects)   # certain, with the text of the data
+    outcome = ("The checklist is run twice, then a third time because so many people are sitting on top of it. It eats "
+               f"scrap and fuel, but the Starship looks ready. {others[0].upper() + others[1:]} strap in, Elon climbs the "
+               "scaffolding last, waves once and the engines light. The Starship is a bright dot in the sky before the "
+               "horde even hears it. Everybody it carried has escaped.")
+    failure = ("A weld nobody found lets go while the tanks fill, and the whole pad lights up. "
+               f"{others[0].upper() + others[1:]} were already strapped in. The Starship is gone in a ball of fire and the "
+               "convoy is knocked flat. Elon, still at the fuelling rig, watches the cloud and says something that "
+               "cannot be repeated.")
+    return dict(choice, success_chance=odds["careful"], outcome=outcome, effects=effects,
+                failure_outcome=failure, failure_effects=cost + _rocket_blast_effects(people))
+
+
+def _rocket_risky(choice, people, engineers, ordinary, odds):
+    others = _rocket_others(engineers, ordinary)
+    lift = {"type": "rocket_load", "key": ROCKET_ELON, "people": people}
+    effects = [{"type": "resource", "resource": "scrap", "amount": 6}, {"type": "horde_gap", "amount": -14}, lift]
+    new = dict(choice, success_chance=odds["risky"], effects=effects, failure_effects=_rocket_blast_effects(people))
+    if people > 1:
+        new["outcome"] = ("He presses the button on the fuelling rig and everything holds. The Starship hums, vents white "
+                          f"smoke and does not explode. Elon calls it 'a rapid unscheduled success', climbs aboard after "
+                          f"{others} and lifts off into the grey sky. Everybody it carried has escaped.")
+        new["failure_outcome"] = ("The fuelling rig coughs, then the whole pad lights up. "
+                                  f"{others[0].upper() + others[1:]} had strapped in only minutes ago. The Starship is gone "
+                                  "in a ball of fire and the convoy is knocked flat. Elon watches the cloud and says "
+                                  "something that cannot be repeated.")
+    return new
+
+
+def rocket_launch_event(game, event):
+    """rocket_launch_pad for the load the player chose: the chances (ROCKET_ODDS), the passengers who fly or die, and the texts."""
+    people = rocket_people(game)
+    odds = ROCKET_ODDS[people]
+    engineers, ordinary = _rocket_nominal(game, people)
+    choices = []
+    for choice in event["choices"]:
+        route = choice.get("rocket_route")
+        if route == "careful":
+            choice = _rocket_careful(choice, people, engineers, ordinary, odds)
+        elif route == "risky":
+            choice = _rocket_risky(choice, people, engineers, ordinary, odds)
+        choices.append(choice)
+    text = event["description"]
+    if people > 1:
+        text += (f" Aboard: {rocket_party_text(engineers, ordinary)}. With {people} people strapped in, even the careful way is no "
+                 "longer certain.")
+    return dict(event, description=text, choices=choices)
+
+
+# "dynamic" value of an event template -> builder(game, event) -> the event as the player sees it.
+ROCKET_EVENTS = {ROCKET_LOADING: rocket_loading_event, ROCKET_LAUNCH: rocket_launch_event}
+
+
 def prepared_event(game, event, method=None):
     """The event as the player sees it. Stage events of the quota get live berth numbers (and, in stage 1, the price of
     each method; a method the convoy cannot pay even one berth with is locked); every other event is returned as is.
-    The data in EVENTS is never changed: this is a copy."""
+    The data in EVENTS is never changed: this is a copy. The Rocket Man events that depend on who flies (event "dynamic",
+    see the Rocket Man section above) are built here too."""
+    build = ROCKET_EVENTS.get(event.get("dynamic"))
+    if build is not None:
+        return build(game, event)
     stage = event.get("stage")
     if stage == "berth_method":
         _, short = berth_numbers(game)
@@ -150,8 +386,10 @@ def prepared_event(game, event, method=None):
             if "next_event" in choice:
                 method_key = choice["method"]
                 unit = 1
-                choice = dict(choice, label=f"{choice['label']} ({_price_text(method_key)})",
-                              requires=berth_requires(method_key, unit))
+                most = max_berths(game, method_key)
+                limit = f"; max. {most} berth{'' if most == 1 else 's'}" if most else ""
+                choice = dict(choice, label=f"{choice['label']} ({_price_text(method_key)}{limit})",
+                              requires=berth_requires(method_key, unit, game))
             choices.append(choice)
         shown["choices"] = choices
         return shown
@@ -171,6 +409,7 @@ class EventManager:
         self.result = None
         self.last_failed = False   # True when the last risky choice failed its roll (see effect_handler.roll_choice)
         self.berth_method = None   # how the player chose to pay in the first stage of the harbour master's quota
+        self.stage_root = None     # id of the first event of a staged event (evac_quota while evac_berths is open), else None
 
     @property
     def active(self):
@@ -195,6 +434,7 @@ class EventManager:
                    for event in pool]
         selected = random.choices(pool, weights=weights, k=1)[0]
         self.current_event = selected
+        self.stage_root = None
         self.last_event_ids.append(selected.get("id"))
         self.last_event_ids = self.last_event_ids[-2:]
         game.say(f"Road ambush: {selected['title']}." if trigger == "ambush"
@@ -202,27 +442,38 @@ class EventManager:
         return selected
 
     def start_event(self, game, event_id, announce="Evacuation"):
-        """Open one particular event by its id (the scripted events of the Pacific evacuation, evacuation.py). Returns
-        the event, or None when one is open already, the run is over or the id is unknown."""
+        """Open one particular event by its id: the scripted events of the Pacific evacuation (evacuation.py), the events
+        of the missions (MissionManager.open_stage_event) and the first-journey priority event (start_priority_event).
+        `announce` is the word that starts the log line. Returns the event, or None when one is open already, the run is
+        over or the id is unknown."""
         if self.active or game.status != "playing":
             return None
         event = next((e for e in EVENTS if e.get("id") == event_id), None)
         if event is None:
             return None
         self.berth_method = None
+        self.stage_root = None
         self.current_event = prepared_event(game, event)   # the quota shows the live berth numbers
         game.say(f"{announce}: {event['title']}.")
         return self.current_event
 
+    def start_priority_event(self, game):
+        """The first event of every run: the player picks the survivor priority mode (event_data/priority_event_data.py).
+        Returns the event, or None when one is open already or the run is over."""
+        return self.start_event(game, "survivor_priority", announce="Decision")
+
     def advance_stage(self, game, choice):
         """A choice with "next_event" does not end the event: it opens that event as its next stage (the harbour master's
         quota, first how to pay, then how many berths). Nothing is applied and no result screen opens in between, so
-        current_event is never empty and the popup simply shows the next stage. Returns a short line, or None when the
-        next event does not exist (the choice is then resolved like any other)."""
+        current_event is never empty and the popup simply shows the next stage. stage_root keeps the id of the first
+        stage until the event is really resolved (resolve_choice), so the hooks in travel.py report it once, under that
+        id. Returns a short line, or None when the next event does not exist (the choice is then resolved like any other)."""
         following = next((e for e in EVENTS if e.get("id") == choice.get("next_event")), None)
         if following is None:
             return None
         self.berth_method = choice.get("method")
+        if self.stage_root is None:
+            self.stage_root = (self.current_event or {}).get("id")   # achievements / missions see the event under its first id
         self.current_event = prepared_event(game, following, self.berth_method)
         return f"{self.current_event['title']}: choose how many."
 
@@ -272,6 +523,7 @@ class EventManager:
             outcome = with_notes(outcome, notes)   # the event log keeps the short notes, with which of them are good / bad
         self.current_event = None
         self.berth_method = None
+        self.stage_root = None
         return outcome
 
     def show_result(self, title, choice, outcome, change_lines):

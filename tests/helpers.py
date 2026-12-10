@@ -5,6 +5,7 @@ Everything here imports without pygame (the rule tests run headless); pygame is 
 import importlib
 import os
 import unittest
+from unittest import mock
 
 import game as game_rules  # aliased: tests use `game` as a local name
 import map_data
@@ -25,7 +26,7 @@ needs_vehicle_assets = unittest.skipUnless(HAVE_VEHICLE_ASSETS, "assets/vehicles
 needs_all_assets = unittest.skipUnless(HAVE_ALL_ASSETS, "assets folder not found or incomplete")
 
 # Tests that name stops or distances of the map ("City 3", "100 km to City 1") run on this layout (1-based, as in
-# map_data.choose_layout). Change it here if your default map is a different one.
+# map_data.choose_layout). LayoutTestCase also makes every Game() and Game.reset() inside its tests use this layout.
 PINNED_LAYOUT = 1
 
 _IGNORED_FOLDERS = {"__pycache__", "venv", "env", "build", "dist", "site-packages", "a_documents"}
@@ -150,6 +151,11 @@ class LayoutTestCase(unittest.TestCase):
         super().setUp()
         saved = map_data.CURRENT_LAYOUT
         self.addCleanup(map_data.load_layout, saved)
+        # Game() and Game.reset() choose a layout themselves (game.state does `from config import MAP_LAYOUT`, and the
+        # config value is None: random). Without this patch a game made in a test would undo the pin below.
+        patcher = mock.patch("game.state.MAP_LAYOUT", self.pinned_layout)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         map_data.choose_layout(self.pinned_layout)
 
     def for_each_layout(self, check):

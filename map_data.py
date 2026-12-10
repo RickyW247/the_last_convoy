@@ -1,6 +1,6 @@
 """Map data and pathfinding for THE LAST CONVOY.
 
-Pure data and logic: this module must not import pygame or any drawing code. map_system.py draws it.
+Pure data and logic: this module must not import pygame or any drawing code. ui/map_system.py draws it.
 """
 import heapq
 import math
@@ -10,35 +10,37 @@ __all__ = ["SURVIVOR_FINDS", "SITE_VEHICLES", "RARE_FUEL", "FUEL_SITES", "SITES"
            "MILITARY_SITE_KEYS", "ROAD_EDGES", "ADJACENT", "shortest_path", "is_military_base",
            "LAYOUTS", "choose_layout", "load_layout", "layout_name", "scenery_for", "MAP_AREA", "MAP_BOUNDS", "STOP_MARGIN"]
 
-# Survivor groups found while scavenging: (chance per scavenge, smallest group, largest group).
+# Survivor groups found while scavenging: (chance per scavenge, smallest group, largest group[, child factor]).
+# The optional child factor (default 1.0) multiplies the chance that each extra member of a group found here is a
+# child (config.CHILD_JOIN_CHANCE; see Game.child_join_chance), so a school is likelier to have children join.
 # Not affected by difficulty. Keyed by the site key (see SITES).
 SURVIVOR_FINDS = {
-    "start": (0.20, 1, 3),    # the open starting highway: survivors only
-    "fuel": (0.08, 1, 2),     # Gas Station
-    "food": (0.15, 2, 4),     # Supermarket
-    "mixed": (0.22, 2, 5),    # Truck Stop
-    "repair": (0.10, 1, 3),   # Repair Depot
-    "farm": (0.10, 1, 2),     # Farm
-    "hospital": (0.30, 2, 5),  # Hospital
-    "town": (0.25, 2, 5),     # Small Town
-    "diner": (0.10, 1, 3),    # Diner
-    "pharmacy": (0.12, 1, 3),  # Pharmacy
-    "warehouse": (0.05, 1, 2),  # Warehouse
-    "water": (0.05, 1, 2),    # Water Tower
-    "garage": (0.08, 1, 2),   # Auto Garage
-    "shelter": (0.45, 1, 4),  # Survivor Shelter
-    "police": (0.12, 1, 3),   # Police Station
-    "scrapyard": (0.05, 1, 2),  # Scrapyard
-    "school": (0.20, 1, 4),   # School
-    "church": (0.35, 1, 4),   # Church
-    "orchard": (0.10, 1, 2),  # Orchard
-    "convenience": (0.15, 1, 3),  # Convenience Store
-    "marina": (0.10, 1, 2),   # Marina
-    "airfield": (0.08, 1, 2),  # Airfield
-    "motel": (0.20, 1, 3),    # Motel
-    "lumber": (0.05, 1, 2),   # Lumber Yard
-    "barracks": (0.25, 1, 3),  # Barracks (Military Base)
-    "motor_pool": (0.05, 1, 2),  # Motor Pool (Military Base)
+    "start": (0.20, 1, 9),    # the open starting highway: survivors only
+    "fuel": (0.08, 2, 6),     # Gas Station
+    "food": (0.15, 5, 12),    # Supermarket
+    "mixed": (0.22, 5, 15, 0.9),   # Truck Stop
+    "repair": (0.10, 2, 9),   # Repair Depot
+    "farm": (0.10, 4, 6),     # Farm
+    "hospital": (0.30, 6, 14),  # Hospital
+    "town": (0.25, 6, 14),    # Small Town
+    "diner": (0.10, 3, 8),    # Diner
+    "pharmacy": (0.12, 3, 9),  # Pharmacy
+    "warehouse": (0.05, 2, 6, 0.9),  # Warehouse
+    "water": (0.05, 2, 4),    # Water Tower
+    "garage": (0.08, 2, 6),   # Auto Garage
+    "shelter": (0.45, 1, 12, 1.2),  # Survivor Shelter
+    "police": (0.12, 4, 9, 0.8),   # Police Station
+    "scrapyard": (0.05, 1, 5, 0.5),  # Scrapyard
+    "school": (0.20, 3, 10, 1.8),   # School: children are likelier to join
+    "church": (0.35, 3, 10, 1.2),   # Church
+    "orchard": (0.10, 3, 6),  # Orchard
+    "convenience": (0.15, 3, 9),  # Convenience Store
+    "marina": (0.10, 2, 6),   # Marina
+    "airfield": (0.08, 1, 5, 0.5),  # Airfield
+    "motel": (0.20, 2, 9),    # Motel
+    "lumber": (0.05, 3, 6, 0.6),   # Lumber Yard
+    "barracks": (0.25, 3, 9, 0.1),  # Barracks (Military Base)
+    "motor_pool": (0.05, 3, 6, 0.1),  # Motor Pool (Military Base)
 }
 
 # ---------------------------------------------------------------------------
@@ -351,8 +353,8 @@ LAYOUTS = [
             _stop("City 8", 430, (290, 480), "8"),
             _node("Mountain Pass", "pass", 310, (450, 270), "P", ["pass"], ambush=0.40),
         ] + _extras((90, (800, 490)), (200, (610, 445)), (430, (200, 260))),
-        "edges": [(0, 1, 110, "main"), (1, 2, 140, "main"), (2, 3, 160, "main"), (3, 4, 170, "main"),
-                  (4, 5, 150, "main"),
+        "edges": [(0, 1, 105, "main"), (1, 2, 130, "main"), (2, 3, 150, "main"), (3, 4, 160, "main"),
+                  (4, 5, 135, "main"),
                   (1, 6, 40, "spur"), (2, 7, 40, "spur"), (3, 8, 40, "spur"), (4, 9, 40, "spur"),
                   (1, 11, 40, "spur"), (2, 12, 40, "spur"), (4, 13, 40, "spur"),
                   (6, 7, 130, "alt"), (8, 9, 140, "alt"),
@@ -390,9 +392,11 @@ def _validate_sites():
             chance, low, high = site["rare_fuel"]
             if not 0 < chance <= 1 or not 1 <= low <= high:
                 raise ValueError(f"site {key}: bad rare_fuel {site['rare_fuel']!r}")
-    for key in SURVIVOR_FINDS:
+    for key, find in SURVIVOR_FINDS.items():
         if key not in SITES:
             raise ValueError(f"SURVIVOR_FINDS has unknown site key {key!r}")
+        if len(find) not in (3, 4) or not 0 < find[0] <= 1 or not 1 <= find[1] <= find[2] or (len(find) == 4 and find[3] < 0):
+            raise ValueError(f"SURVIVOR_FINDS {key!r}: bad find {find!r}")
     for key in MILITARY_SITE_KEYS:
         if key not in SITES:
             raise ValueError(f"MILITARY_SITE_KEYS has unknown site key {key!r}")

@@ -15,6 +15,113 @@ Two kinds, all drawn like ordinary travel events ("trigger" None):
 
 VEHICLE_EVENTS = [
     {
+        "id": "family_minivan",
+        "weight": 0.8,
+        "title": "A Family and Their Minivan",
+        "description": "A minivan with a cracked windscreen idles on the shoulder, stickers still on the rear window. A father waves the convoy down; his wife and two kids watch from the back seats. They have a full tank of fumes and a map with no safe road marked on it, and they would rather travel with company.",
+        "choices": [
+            {
+                "label": "Welcome the family aboard",
+                "payment": True,
+                "outcome_no_vehicle": "The family squeezes into the convoy and the father hands over his keys. Their minivan is the same as one you already have, so it stays behind. Four more mouths to feed.",
+                "outcome": "The family pulls in behind the column. The minivan adds seats and room for luggage, and four more mouths to feed.",
+                "effects": [
+                    {"type": "resource", "resource": "food", "amount": 2},
+                    {"type": "resource", "resource": "water", "amount": 2},
+                    {"type": "vehicle_gain", "vehicle": "Minivan", "health": 0.8, "crew": 4},
+                    {"type": "horde_gap", "amount": -8},
+                ],
+            },
+            {
+                "label": "Trade spare fuel for their supplies",
+                "payment": True,
+                "outcome": "You hand over some jerry cans to their minivan. The father thanks you and turns the family south.",
+                "effects": [
+                    {"type": "resource", "resource": "food", "amount": 1},
+                    {"type": "resource", "resource": "water", "amount": 1},
+                    {"type": "resource", "resource": "fuel", "amount": -5},
+                    {"type": "horde_gap", "amount": -4},
+                ],
+            },
+            {
+                "label": "Drive on",
+                "outcome": "The minivan's headlights shrink in the mirror.",
+                "effects": [],
+            },
+        ],
+    },
+    {
+        "id": "retired_couple_motorhome",
+        "weight": 0.5,
+        "title": "The Retirees' Motorhome",
+        "description": "A motorhome with a faded 'Grand Tour 2019' decal sits across two lanes. A retired couple sit on folding chairs beside it, a kettle on a camping stove. They have the stove, a freezer full of old stock and no plans except 'west'.",
+        "choices": [
+            {
+                "label": "Let them join the convoy",
+                "payment": True,
+                "outcome_no_vehicle": "The couple leave their motorhome with its twin in the convoy and climb aboard with their kettle and a freezer bag of food. There is no room for the freezer itself.",
+                "outcome": "They lock up the motorhome and pull in at the back. It is slow and a bit roomy, but it has beds and a working freezer.",
+                "effects": [
+                    {"type": "resource", "resource": "food", "amount": 4},
+                    {"type": "resource", "resource": "water", "amount": 2},
+                    {"type": "resource", "resource": "fuel", "amount": 2},
+                    {"type": "vehicle_gain", "vehicle": "Motorhome", "health": 0.7, "crew": 2},
+                    {"type": "horde_gap", "amount": -10},
+                ],
+            },
+            {
+                "label": "Raid their freezer and move on",
+                "outcome": "They hand over what they can spare, grumbling about the rudeness of the young.",
+                "effects": [
+                    {"type": "resource", "resource": "food", "amount": 3},
+                    {"type": "horde_gap", "amount": -4},
+                ],
+            },
+            {
+                "label": "Wave and keep driving",
+                "outcome": "The kettle was still whistling when the road bent out of sight.",
+                "effects": [],
+            },
+        ],
+    },
+    {
+        "id": "church_group_bus",
+        "weight": 0.4,
+        "title": "A Bus Full of Hymns",
+        "description": "A city bus is parked in a church lot, painted over in prayer slogans. A deacon steps out and says his congregation has driven for nine days on faith and one tank of diesel. They would like to travel with the convoy, if the convoy will have them.",
+        "choices": [
+            {
+                "label": "Take the whole congregation aboard",
+                "payment": True,
+                "outcome_no_vehicle": "The congregation leaves its bus by the church and files into your column, singing. It is a lot of people, but also a lot of hands.",
+                "outcome": "They file back onto the bus singing. It is a lot of people, but it is also a lot of hands, and the deacon knows how to fix an engine.",
+                "effects": [
+                    {"type": "resource", "resource": "food", "amount": 2},
+                    {"type": "resource", "resource": "water", "amount": 2},
+                    {"type": "vehicle_repair", "amount": 6},
+                    {"type": "vehicle_gain", "vehicle": "City Bus", "health": 0.7, "crew": 10},
+                    {"type": "horde_gap", "amount": -15},
+                ],
+            },
+            {
+                "label": "Share some provisions and send them on",
+                "payment": True,
+                "outcome": "The deacon blesses the convoy, and the bus rolls off in another direction.",
+                "effects": [
+                    {"type": "resource", "resource": "food", "amount": -3},
+                    {"type": "resource", "resource": "water", "amount": -3},
+                    {"type": "vehicle_repair", "amount": 3},
+                    {"type": "horde_gap", "amount": -4},
+                ],
+            },
+            {
+                "label": "Decline politely",
+                "outcome": "You tell the deacon there is not enough to go round. He says he understands.",
+                "effects": [],
+            },
+        ],
+    },
+    {
         "id": "ambulance_callout",
         "weight": 5,
         "requires": {"vehicle": "Ambulance"},
@@ -30,6 +137,7 @@ VEHICLE_EVENTS = [
                     {"type": "resource", "resource": "water", "amount": -3},
                     {"type": "resource", "resource": "food", "amount": -2},
                     {"type": "survivors", "amount": 2},
+                    {"type": "injury", "amount": 2, "defense": False},
                     {"type": "horde_gap", "amount": -12},
                 ],
             },
@@ -41,6 +149,7 @@ VEHICLE_EVENTS = [
                 "effects": [
                     {"type": "resource", "resource": "water", "amount": -2},
                     {"type": "survivors", "amount": 1},
+                    {"type": "injury", "amount": 1, "defense": False},
                     {"type": "horde_gap", "amount": -8},
                 ],
             },
@@ -71,16 +180,17 @@ VEHICLE_EVENTS = [
             },
             {
                 "label": "Show the red cross and drive through",
-                "outcome": "The barrier is lifted and the convoy passes without a word.",
+                "outcome": "The barrier is lifted and the convoy passes without a word. The guards even wave it onto a cleared road that saves a day.",
                 "effects": [
-                    {"type": "horde_gap", "amount": 2},
+                    {"type": "horde_gap", "amount": -2},
+                    {"type": "shorten", "amount": 1},
                 ],
             },
             {
                 "label": "Turn around and take another road",
-                "outcome": "You avoid the checkpoint, but the detour costs time.",
+                "outcome": "You avoid the checkpoint, but the detour costs a day.",
                 "effects": [
-                    {"type": "horde_gap", "amount": -12},
+                    {"type": "delay", "amount": 1},
                 ],
             },
         ],
@@ -112,112 +222,9 @@ VEHICLE_EVENTS = [
         ],
     },
     {
-        "id": "family_minivan",
-        "weight": 0.8,
-        "title": "A Family and Their Minivan",
-        "description": "A minivan with a cracked windscreen idles on the shoulder, stickers still on the rear window. A father waves the convoy down; his wife and two kids watch from the back seats. They have a full tank of fumes and a map with no safe road marked on it, and they would rather travel with company.",
-        "choices": [
-            {
-                "label": "Welcome the family aboard",
-                "payment": True,
-                "outcome_no_vehicle": "The family squeezes into the convoy and the father hands over his keys. Their minivan is the same as one you already have, so it stays behind. Four more mouths to feed.",
-                "outcome": "The family pulls in behind the column. The minivan adds seats and room for luggage, and four more mouths to feed.",
-                "effects": [
-                    {"type": "resource", "resource": "food", "amount": -4},
-                    {"type": "resource", "resource": "water", "amount": -4},
-                    {"type": "vehicle_gain", "vehicle": "Minivan", "health": 0.8, "crew": 4},
-                    {"type": "horde_gap", "amount": -8},
-                ],
-            },
-            {
-                "label": "Trade supplies for their spare fuel",
-                "payment": True,
-                "outcome": "They hand over two jerry cans and keep the minivan. The father thanks you and turns the family south.",
-                "effects": [
-                    {"type": "resource", "resource": "food", "amount": -2},
-                    {"type": "resource", "resource": "fuel", "amount": 5},
-                    {"type": "horde_gap", "amount": -4},
-                ],
-            },
-            {
-                "label": "Drive on",
-                "outcome": "The minivan's headlights shrink in the mirror.",
-                "effects": [],
-            },
-        ],
-    },
-    {
-        "id": "retired_couple_motorhome",
-        "weight": 0.5,
-        "title": "The Retirees' Motorhome",
-        "description": "A motorhome with a faded 'Grand Tour 2019' decal sits across two lanes. A retired couple sit on folding chairs beside it, a kettle on a camping stove. They have the stove, a freezer full of old stock and no plans except 'west'.",
-        "choices": [
-            {
-                "label": "Let them join the convoy",
-                "payment": True,
-                "outcome_no_vehicle": "The couple leave their motorhome with its twin in the convoy and climb aboard with their kettle and a freezer bag of food. There is no room for the freezer itself.",
-                "outcome": "They lock up the motorhome and pull in at the back. It is slow and a bit roomy, but it has beds and a working freezer.",
-                "effects": [
-                    {"type": "resource", "resource": "water", "amount": -3},
-                    {"type": "vehicle_gain", "vehicle": "Motorhome", "health": 0.7, "crew": 2},
-                    {"type": "resource", "resource": "food", "amount": 3},
-                    {"type": "horde_gap", "amount": -10},
-                ],
-            },
-            {
-                "label": "Raid their freezer and move on",
-                "outcome": "They hand over what they can spare, grumbling about the rudeness of the young.",
-                "effects": [
-                    {"type": "resource", "resource": "food", "amount": 4},
-                    {"type": "horde_gap", "amount": -4},
-                ],
-            },
-            {
-                "label": "Wave and keep driving",
-                "outcome": "The kettle was still whistling when the road bent out of sight.",
-                "effects": [],
-            },
-        ],
-    },
-    {
-        "id": "church_group_bus",
-        "weight": 0.4,
-        "title": "A Bus Full of Hymns",
-        "description": "A city bus is parked in a church lot, painted over in prayer slogans. A deacon steps out and says his congregation has driven for nine days on faith and one tank of diesel. They would like to travel with the convoy, if the convoy will have them.",
-        "choices": [
-            {
-                "label": "Take the whole congregation aboard",
-                "payment": True,
-                "outcome_no_vehicle": "The congregation leaves its bus by the church and files into your column, singing. It is a lot of people, but also a lot of hands.",
-                "outcome": "They file back onto the bus singing. It is a lot of people, but it is also a lot of hands, and the deacon knows how to fix an engine.",
-                "effects": [
-                    {"type": "resource", "resource": "food", "amount": -8},
-                    {"type": "resource", "resource": "water", "amount": -8},
-                    {"type": "vehicle_gain", "vehicle": "City Bus", "health": 0.7, "crew": 10},
-                    {"type": "horde_gap", "amount": -15},
-                ],
-            },
-            {
-                "label": "Share some provisions and send them on",
-                "payment": True,
-                "outcome": "The deacon blesses the convoy, and the bus rolls off in another direction.",
-                "effects": [
-                    {"type": "resource", "resource": "food", "amount": -3},
-                    {"type": "resource", "resource": "water", "amount": -3},
-                    {"type": "horde_gap", "amount": -4},
-                ],
-            },
-            {
-                "label": "Decline politely",
-                "outcome": "You tell the deacon there is not enough to go round. He says he understands.",
-                "effects": [],
-            },
-        ],
-    },
-    {
         "id": "rare_intact_vehicle",
         "weight": 0.3,
-        "requires": {"vehicle_slot": True},
+        "requires": {"random_vehicle_slot": True},
         "title": "A Vehicle Left Behind",
         "description": "Beside a collapsed roadblock sits a vehicle that looks almost untouched, keys still in the ignition. Somebody left in a hurry, and a few scrap parts might be all it needs to run.",
         "choices": [
@@ -249,7 +256,7 @@ VEHICLE_EVENTS = [
     {
         "id": "rare_stranded_driver",
         "weight": 0.3,
-        "requires": {"vehicle_slot": True},
+        "requires": {"random_vehicle_slot": True},
         "title": "A Driver's Last Gift",
         "description": "A weak, dehydrated driver flags down the convoy beside a vehicle that still runs fine. They cannot go on, and they offer you the keys if somebody will share food and water with them.",
         "choices": [
@@ -258,8 +265,8 @@ VEHICLE_EVENTS = [
                 "payment": True,
                 "outcome": "The driver rests, presses the keys into your hand and wishes the convoy luck. You have a new vehicle.",
                 "effects": [
-                    {"type": "resource", "resource": "food", "amount": -3},
-                    {"type": "resource", "resource": "water", "amount": -3},
+                    {"type": "resource", "resource": "food", "amount": -2},
+                    {"type": "resource", "resource": "water", "amount": -2},
                     {"type": "vehicle_gain"},
                     {"type": "horde_gap", "amount": -8},
                 ],
@@ -334,7 +341,7 @@ VEHICLE_EVENTS = [
                 "outcome": "Gunfire rakes the column as it speeds past. Every vehicle takes damage, but none are lost. Some survivors may be hurt.",
                 "effects": [
                     {"type": "vehicle_damage_pct", "amount": 12, "defense": True},
-                    {"type": "injury", "amount": 2, "defense": True},
+                    {"type": "injury", "amount": 4, "defense": True},
                     {"type": "horde_gap", "amount": -12},
                 ],
             },

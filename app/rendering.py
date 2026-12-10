@@ -19,8 +19,8 @@ from ui import (
     draw_scene,
     draw_lower,
 )
-from ui.hud import draw_hud_tooltip   # imported from its module: ui/__init__.py is not edited for it
-from ui.backgrounds import draw_background_info_screen   # imported from its module: ui/__init__.py is not edited for it
+from ui.hud_ui import draw_hud_tooltip   # imported from its module: ui/__init__.py is not edited for it
+from ui.background_screen import draw_background_info_screen   # imported from its module: ui/__init__.py is not edited for it
 from ui.achievements_screen import draw_achievements_screen   # imported from its module: ui/__init__.py is not edited for it
 from ui.upgrade_screen import draw_upgrade_screen   # imported from its module: ui/__init__.py is not edited for it
 

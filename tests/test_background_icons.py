@@ -1,6 +1,6 @@
 """Headless tests for the icons on the background screen: the files are there (six 512 x 512 PNGs in assets/icons), and at every
 window size and text-size level the icon is a square inside the details box, on the right, never overlapping the text column or the
-note row, and never squeezing the text below TEXT_MIN (the icon is dropped first). Run: python test_background_icons.py"""
+note row, and never squeezing the text below TEXT_MIN (the icon is dropped first). Run: python -m tests.test_background_icons (from the game folder)"""
 import struct
 import unittest
 
