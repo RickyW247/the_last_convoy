@@ -17,19 +17,20 @@ waiting for the event (set_flag / has_flag) and a "deliver" objective can ask fo
 """
 
 from history_log import Marked, compose   # a message that knows its good / bad parts (history_log.Marked)
-from map_data import NODES
+from data.map_data import NODES, show_launch_pad
 from .effect_handler import apply_effects, free_seats, owned_vehicle_names, special_keys_absent, special_name
 from .event_data import EVENTS
 from .mission_data import MISSIONS
 from .mission_handler import apply_rewards
 from .survivor_data import SPECIAL_SURVIVORS
-from vehicle_data import VEHICLE_SPECS
+from data.vehicle_data import VEHICLE_SPECS
 
 # Objective types that are a LEVEL (what the convoy holds right now) instead of a running total.
 LEVEL_TYPES = ("stockpile", "vehicle")
 # Objective types that are only decided when the run ends (the Pacific evacuation): escort and deliver.
 END_OF_RUN_TYPES = ("escort", "deliver")
 FAILURE_TYPES = ("vehicle_lost", "event_failed")
+REVEALS = ("launch_pad",)   # what a stage's "reveals" may name (secret map stops, see _set_stage)
 FLAG_PREFIX = "flag:"   # mission flags are saved with the "not now" answers (see set_flag), which savegame.py already keeps
 
 
@@ -83,6 +84,12 @@ def validate_mission(mission):
         if objective.get("guards") not in (None, *SPECIAL_SURVIVORS):
             problems.append(f"mission {name}: objective \"guards\" needs a special survivor key, "
                             f"got {objective.get('guards')!r}")
+    for stage in mission.get("stages") or []:
+        if stage.get("reveals") not in (None, *REVEALS):
+            problems.append(f"mission {name}: stage \"reveals\" must be one of {REVEALS}, got {stage.get('reveals')!r}")
+    for objective in _all_objectives(mission):
+        if "at_node_flag" in objective and (objective.get("type") != "event" or not isinstance(objective["at_node_flag"], str)):
+            problems.append(f"mission {name}: \"at_node_flag\" is a node flag name and only goes on an event objective")
     stage_count = len(mission["stages"]) if mission.get("stages") else 1
     for condition in mission.get("failure_conditions") or []:
         kind = condition.get("type") if isinstance(condition, dict) else None
@@ -238,6 +245,9 @@ class MissionManager:
         state["stage"] = index
         state["data"] = _stage_view(state["mission"], index)
         state["progress"] = [0 for _ in state["data"].get("objectives", [])]
+        stages = state["mission"].get("stages")
+        if stages and stages[index].get("reveals") == "launch_pad":
+            show_launch_pad()   # the secret Launch Pad appears on the map (also when loading a save that is at this stage)
 
     def _refresh_availability(self):
         """Unlock missions whose prerequisites have been completed."""
@@ -577,9 +587,31 @@ class MissionManager:
                        if o.get("type") == "event" and progress[i] < o.get("target", 1)]
             others_met = all(progress[i] >= o.get("target", 1)
                              for i, o in enumerate(objectives) if o.get("type") not in ("event", *END_OF_RUN_TYPES))
-            if waiting and others_met:
+            if waiting and others_met and self._is_here(game, objectives[waiting[0]]):
                 ready.append(objectives[waiting[0]]["event_id"])
         return ready
+
+    @staticmethod
+    def _is_here(game, objective):
+        """False while an event objective with "at_node_flag" waits for a stop that the convoy is not at (game.position)."""
+        flag = objective.get("at_node_flag")
+        position = getattr(game, "position", None)
+        if not flag or position is None:
+            return True
+        try:
+            return bool(NODES[position].get(flag))
+        except (IndexError, KeyError, TypeError):
+            return False
+
+    @staticmethod
+    def show_saved_stops(saved_missions):
+        """Loading a save: put back the secret stops that the saved stages have revealed (saved_missions: id -> {"stage": n}),
+        BEFORE the saved position is checked against the map. (_set_stage does the same later, for the running game.)"""
+        for mission in MISSIONS:
+            stages = mission.get("stages") or []
+            stage = (saved_missions.get(mission["id"]) or {}).get("stage", 0)
+            if 0 <= stage < len(stages) and stages[stage].get("reveals") == "launch_pad":
+                show_launch_pad()
 
     def open_stage_event(self, game):
         """Open the dedicated event of a stage that is ready. Only at a stop on the convoy screen with nothing else

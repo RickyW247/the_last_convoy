@@ -5,7 +5,7 @@ separate pictures (assets/vehicles/wheels/): every frame the painted wheel is co
 of the tyre, so nothing of the old wheel shows) and the loose tyre is drawn on top, turned a little further. The body is
 untouched, so the vehicles screen, the upgrade screen and the trailers keep using the plain PNG.
 
-The turning follows ui.convoy_ui.animation_time(): it stops in the pause menu and runs faster while SPACE is held. Speed and
+The turning follows ui.convoy_scene.animation_time(): it stops in the pause menu and runs faster while SPACE is held. Speed and
 an on / off switch are in config.py (WHEEL_SPIN_REVS_PER_SECOND, WHEEL_STEPS_PER_REV, WHEELS_ANIMATED; for the tracks TREAD_LINKS_PER_SECOND,
 TREAD_STEPS, TREAD_PHASE, TREAD_SHADE, TREAD_GLINT).
 
@@ -34,7 +34,7 @@ import pygame
 
 from config import (WHEELS_ANIMATED, WHEEL_SPIN_REVS_PER_SECOND, WHEEL_STEPS_PER_REV,
                     TREAD_LINKS_PER_SECOND, TREAD_STEPS, TREAD_PHASE, TREAD_SHADE, TREAD_GLINT)
-from vehicle_data import SPRITE_PLACEHOLDERS
+from data.vehicle_data import SPRITE_PLACEHOLDERS
 from .vehicle_rendering import block_size, get_rig_source, get_vehicle_source, rig_overlap
 
 _WHEEL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "vehicles", "wheels")
@@ -777,7 +777,7 @@ def draw_wheels(surface, look, trailer, sprite_size, topleft, now, number=0):
     """Draw the turning wheels of the vehicle `look` (its sprite name) over its already drawn picture.
 
     `sprite_size` and `topleft` are the size and position of that picture on `surface` (a vehicle towing a `trailer` is
-    one picture with the trailer, which is why the trailer is needed); `now` is ui.convoy_ui.animation_time() and `number`
+    one picture with the trailer, which is why the trailer is needed); `now` is ui.convoy_scene.animation_time() and `number`
     the vehicle's place in the convoy (so the wheels of different vehicles are not in step). Does nothing for a vehicle
     without VEHICLE_WHEELS, or when the pictures cannot be loaded."""
     wheels = VEHICLE_WHEELS.get(look)

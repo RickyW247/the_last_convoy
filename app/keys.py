@@ -20,7 +20,7 @@ How it works
   * Convoy order (convoy screen, stopped): the VEHICLE SELECT layer sits between the HUD buttons (MENU / BACKGROUND) and the
     HISTORY bar: Down from MENU / BACKGROUND (or Up from HISTORY) enters it. In it Left / Right move a highlight along the
     vehicles; ENTER / SPACE select the highlighted vehicle (its arrows and info icon appear; again: deselect); while it is
-    selected Left / Right move that vehicle one place left / right instead; I opens its entry in the vehicles screen. Up / Down
+    selected Left / Right move that vehicle one place left / right instead; I opens its entry in the vehicles screen, U its upgrade screen. Up / Down
     leave the layer (de-selecting the vehicle) and put the button focus on the layer above / below. ESC steps back (selected,
     highlighted, nothing, then the pause menu); Tab clears the highlight and moves the button focus as usual.
   * Letter keys on the convoy screen: S scavenge (opens the site popup), R repair, M map, V vehicles, P survivors,
@@ -29,7 +29,7 @@ How it works
     O opens / closes the pause menu anywhere; ESC goes back one level (the convoy screen opens the pause menu,
     the title screen quits).
   * The SCAVENGE popup: the focus starts on its SCAVENGE button; Up / Down pick a site, ENTER searches it, 1-9 pick a
-    site, Tab / Left / Right switch between SCAVENGE and CANCEL, ESC cancels. S at a single-site stop searches at once. A search ends in the
+    site, Tab / Left / Right switch between SCAVENGE and CANCEL, ESC cancels. S opens it at a single-site stop too. A search ends in the
     result popup (ENTER / SPACE / ESC dismiss it), like an event.
   * The "which vehicles to abandon?" popup (more vehicles than adult drivers; every vehicle to go is chosen in this one
     popup): 1-9 tick / untick a vehicle (it starts with the suggested ones ticked), Tab / arrows move the focus over the
@@ -60,8 +60,10 @@ from config import DIFFICULTY_ORDER, difficulty_names
 from credits_items import turn_credits_page
 from layout import LINE_H, instructions_layout, vehicles_layout
 from layout.upgrade_layout import upgrade_layout
-from map_data import NODES
+from data.map_data import NODES
 from ui import SCROLL_STEP, history_page_rows, scroll_instructions
+from ui.background_screen import scroll_details
+from ui.screens import scroll_lore
 from ui.vehicles_screen import vehicle_table_order
 
 ENTER_KEYS = (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE)
@@ -102,11 +104,21 @@ def open_vehicle_info(game, vehicle_type):
     play_click(game, "VEHICLES")
 
 
+def open_vehicle_upgrade(game, vehicle_type):
+    """The + button: the upgrade screen for this vehicle. BACK / ESC return to the convoy screen."""
+    game.abandon_confirm = None
+    game.open_upgrade_screen(vehicle_type, return_to="convoy")
+    if game.screen == "upgrade":
+        play_click(game, "UPGRADE VEHICLE")
+
+
 def press_convoy_control(game, kind, vehicle_type):
     """A click on the selected vehicle's control on the convoy scene: "left" / "right" move it one place in the line (free, not on
-    the road), "info" opens its entry in the vehicles screen."""
+    the road), "info" opens its entry in the vehicles screen, "upgrade" (the + button) opens its upgrade screen."""
     if kind == "info":
         open_vehicle_info(game, vehicle_type)
+    elif kind == "upgrade":
+        open_vehicle_upgrade(game, vehicle_type)
     elif game.move_vehicle(vehicle_type, -1 if kind == "left" else 1):
         play_click(game, ROW_CLICK_LABEL)
 
@@ -251,7 +263,7 @@ class KeyNav:
                 and not self._focus_locked()   # keyboard focus off: no outline
                 and not self.vehicle_focus     # the vehicle-select layer has the focus: the highlighted vehicle shows it instead
                 and not (self.context and self.context[1] == "sites" and i < len(buttons) - 2)
-                and not (self.context and self.context[1] == "abandon" and not button.enabled)   # no outline on a greyed ABANDON
+                and not (self.context and self.context[1] in ("abandon", "sites") and not button.enabled)   # no outline on a greyed ABANDON / SCAVENGE
             )
 
         if self.context and 0 <= self.index < len(buttons):
@@ -267,6 +279,10 @@ class KeyNav:
         enabled = [i for i, b in enumerate(buttons) if b.enabled and b.label not in UNFOCUSABLE_LABELS]
         if not enabled:
             return
+        beside = self._history_beside(buttons)
+        if beside in enabled:   # the ultrawide convoy screen: the events box is the LEFT end of the lower row, so Tab starts there
+            enabled.remove(beside)
+            enabled.insert(0, beside)
         if self.index in enabled:
             position = (enabled.index(self.index) + step) % len(enabled)
         else:
@@ -322,6 +338,10 @@ class KeyNav:
             self.move(buttons, -1 if event.mod & pygame.KMOD_SHIFT else 1)
         elif key in ENTER_KEYS:
             self.press(game, buttons)
+        elif game.screen == "lore" and kind is None and self._lore_scroll_key(game, key):
+            pass   # a long story scrolled; when it fits (or for the other keys) the chain goes on and the keys do their usual job
+        elif game.screen in ("background", "background_info") and kind is None and self._details_scroll_key(game, key):
+            pass   # the details text scrolled; when it fits (or for the other keys) the chain goes on and the keys do their usual job
         elif key in ARROW_KEYS:
             self._arrow(game, key, buttons, size)
         elif key in PAGE_KEYS and kind is None and (game.status == "playing" or game.screen == "history"):
@@ -355,7 +375,7 @@ class KeyNav:
         """The convoy scene's vehicle keys (convoy screen, stopped, no popup). While the VEHICLE SELECT layer has the focus (a
         vehicle is highlighted): Left / Right move the highlight along the convoy (or, with a vehicle selected, move that vehicle
         one place); Up / Down leave the layer for the one above / below (_leave_vehicle_layer). ENTER / SPACE on the highlighted
-        vehicle select it (again: deselect); I opens the vehicle's info. Tab clears the highlight (and the selection) and then
+        vehicle select it (again: deselect); I opens the vehicle's info, U its upgrade screen. Tab clears the highlight (and the selection) and then
         works as usual. Outside the layer the arrows are the normal button focus keys (_convoy_vertical enters the layer).
         Returns True when the key was used."""
         if kind is not None or game.screen != "convoy" or not game.started or game.status != "playing" or game.journey:
@@ -387,6 +407,12 @@ class KeyNav:
             if target is not None:
                 open_vehicle_info(game, target)
                 return True
+        if key == pygame.K_u:   # the + button's key: the upgrade screen (only when an upgrade fits, like the greyed-out + button)
+            target = game.convoy_selected or game.convoy_cursor
+            if target is not None:
+                if game.available_upgrades(target):
+                    open_vehicle_upgrade(game, target)
+                return True
         return False
 
     def _enter_vehicle_layer(self, game):
@@ -411,6 +437,44 @@ class KeyNav:
         step = -1 if key == pygame.K_UP else 1
         cx = buttons[self.index].rect.centerx if 0 <= self.index < len(buttons) else 0
         self._land_on_layer(buttons, layers[(here + step) % len(layers)], actions, step, cx)
+
+    @staticmethod
+    def _lore_scroll_key(game, key):
+        """Up / Down / PgUp / PgDn / Home / End scroll the lore text. False when the key is not one of them or the whole
+        story fits its box (nothing to scroll), so Up / Down keep moving the focus then."""
+        if key == pygame.K_UP:
+            return scroll_lore(game, lines=-1)
+        if key == pygame.K_DOWN:
+            return scroll_lore(game, lines=1)
+        if key == pygame.K_PAGEUP:
+            return scroll_lore(game, pages=-1)
+        if key == pygame.K_PAGEDOWN:
+            return scroll_lore(game, pages=1)
+        if key == pygame.K_HOME:
+            return scroll_lore(game, home=True)
+        if key == pygame.K_END:
+            return scroll_lore(game, end=True)
+        return False
+
+    @staticmethod
+    def _details_scroll_key(game, key):
+        """PgUp / PgDn / Home / End scroll the background details text; on the read-only YOUR BACKGROUND screen Up / Down do too.
+        (On the choosing screen the arrows pick a card, so they are not used there.) False when the key is not one of them or
+        the text fits its box, so the key then does its usual job."""
+        if key == pygame.K_PAGEUP:
+            return scroll_details(pages=-1)
+        if key == pygame.K_PAGEDOWN:
+            return scroll_details(pages=1)
+        if key == pygame.K_HOME:
+            return scroll_details(to="top")
+        if key == pygame.K_END:
+            return scroll_details(to="bottom")
+        if game.screen == "background_info":
+            if key == pygame.K_UP:
+                return scroll_details(lines=-1)
+            if key == pygame.K_DOWN:
+                return scroll_details(lines=1)
+        return False
 
     def _page_key(self, game, key, size):
         """PageUp / PageDown / Home / End: scroll the instructions, or turn the credits pages (other screens ignore them)."""
@@ -479,11 +543,11 @@ class KeyNav:
             self.press(game, buttons)
 
         elif key == pygame.K_UP and site_count:
-            game.selected_site = (game.selected_site - 1) % site_count
+            game.selected_site = (game.selected_site - 1) % site_count if game.selected_site >= 0 else site_count - 1   # none yet: the last
             play_click(game)   # picking a site, like clicking its button
 
         elif key == pygame.K_DOWN and site_count:
-            game.selected_site = (game.selected_site + 1) % site_count
+            game.selected_site = (game.selected_site + 1) % site_count   # none yet (-1): the first
             play_click(game)
 
         elif key in (pygame.K_LEFT, pygame.K_RIGHT):
@@ -740,15 +804,30 @@ class KeyNav:
             return [background, menu]
         return found
 
+    def _history_beside(self, buttons):
+        """The index of the HISTORY button when it sits LEFT of the action buttons on their own row (the ultrawide convoy
+        layout: events box | actions | minimap), else None (the events bar is above the actions in the other layouts)."""
+        history, travel = self._find(buttons, "HISTORY"), self._find(buttons, "TRAVEL")
+        if history is None or travel is None or not buttons[history].enabled:
+            return None
+        h, t = buttons[history].rect, buttons[travel].rect
+        return history if h.right <= t.left and h.top < t.bottom and h.bottom > t.top else None
+
     def _convoy_horizontal(self, buttons, step):
         """Left / Right on the convoy screen walk one ring: the action buttons in reading order, the HISTORY bar, the HUD
         buttons in reading order (BACKGROUND then MENU when the icon is left of MENU; MENU then BACKGROUND when it is under
         MENU; either is missing when the window has no room), and back to the first action. The scroll arrows "<" ">"
         are not in the ring. Disabled buttons are skipped."""
         ring = [i for i, b in enumerate(buttons) if b.enabled and b.label not in self.CONVOY_SPECIAL]
+        # Reading order by position, not list order: the wide layout lays the groups out as rows and the compact layout as
+        # columns, so the list order is only reading order in the wide one.
+        ring.sort(key=lambda i: (buttons[i].rect.top, buttons[i].rect.left))
         history = self._find(buttons, "HISTORY")
         if history is not None and buttons[history].enabled:
-            ring.append(history)
+            if self._history_beside(buttons) is not None:
+                ring.insert(0, history)   # ultrawide: the events box is the left end of the lower row, before the actions
+            else:
+                ring.append(history)
         ring += self._convoy_hud_order(buttons)   # the scroll arrows "<" ">" are not in the ring: the vehicle select scrolls the scene
         if not ring:
             return
@@ -805,7 +884,12 @@ class KeyNav:
                 hud_layers.append([i])
         vehicles = [self.VEHICLE_LAYER] if (game.status == "playing" and not game.journey and game.vehicles
                                             and not self._focus_locked()) else []   # keyboard focus off: no vehicle select layer
-        layers = [l for l in hud_layers + vehicles + [enabled("HISTORY"), actions] if l]   # the scroll arrows are not a layer: the vehicle select scrolls the scene itself
+        beside = self._history_beside(buttons)
+        if beside is not None:   # ultrawide: the events box and the actions are side by side, so they are one layer (Left / Right go between them)
+            lower = [[beside] + actions]
+        else:
+            lower = [enabled("HISTORY"), actions]
+        layers = [l for l in hud_layers + vehicles + lower if l]   # the scroll arrows are not a layer: the vehicle select scrolls the scene itself
         return layers, actions
 
     def _land_on_layer(self, buttons, target, actions, step, cx):
@@ -815,13 +899,20 @@ class KeyNav:
         (VEHICLES / SURVIVORS / MISSIONS) and Up from the VEHICLE SELECT layer both land on MENU."""
         menu = self._find(buttons, "MENU")
         if (menu is not None and buttons[menu].enabled and target is not actions
-                and any(buttons[i].label in ("MENU", "BACKGROUND") for i in target)):
+                and menu in target):   # a layer holding only BACKGROUND (stacked under MENU) is entered on BACKGROUND itself
             self.index = menu
             return
-        if target is actions:
+        beside = self._history_beside(buttons)
+        with_history = beside is not None and beside in target   # ultrawide: the layer is the events box + the actions
+        if target is actions or with_history:
             rows = [buttons[i].rect.centery for i in actions]
-            row = min(rows) if step > 0 else max(rows)
-            target = [i for i in actions if abs(buttons[i].rect.centery - row) <= 4]
+            if rows:
+                row = min(rows) if step > 0 else max(rows)
+                target = [i for i in actions if abs(buttons[i].rect.centery - row) <= 4]
+            else:
+                target = []
+            if with_history:
+                target = target + [beside]   # the events box is as tall as the whole row: a candidate whichever row is entered
         self.index = min(target, key=lambda i: abs(buttons[i].rect.centerx - cx))
 
     def _convoy_vertical(self, game, buttons, key):

@@ -1,6 +1,7 @@
 """Screen and shared UI drawing for THE LAST CONVOY (package).
 
-The drawing code lives in this package: common (shared helpers), convoy_ui (convoy screen), hud_ui (the HUD
+The drawing code lives in this package: common (shared helpers), convoy_scene (the scene's clock, background, dust and
+zombies), convoy_ui (convoy screen), hud_ui (the HUD
 on every run screen), map_system (the map and minimap), vehicles_screen, list_screens
 (survivors, missions), instructions_screen, loading_screen, event_ui (event / result popups), sites_popup (SCAVENGE popup) and screens (menu, map,
 title, lore, ending popup), background_screen (background choice and the read-only background info screen), achievements_screen
@@ -13,11 +14,11 @@ New code should import from the specific module.
 from .common import (
     _SCALED_CACHE, _SCALED_CACHE_LIMIT, CARD_BG, draw_paragraph, scaled_image, SCREEN_BG, whole_scale, wrap_items,
 )
-from .convoy_ui import (
-    _get_zombie_sprite, _ZOMBIE_SPRITE, _ZOMBIE_SPRITE_PATH, BACKGROUND_PATH,
-    draw_background_zombies, draw_convoy_vehicles, draw_events, draw_info_panel, draw_lower, draw_scene,
-    draw_scene_art, draw_zombie, get_background_image,
+from .convoy_scene import (
+    _get_zombie_sprite, _ZOMBIE_SPRITE, _ZOMBIE_SPRITE_PATH, BACKGROUND_PATH, draw_background_zombies, draw_zombie,
+    get_background_image,
 )
+from .convoy_ui import draw_convoy_vehicles, draw_events, draw_info_panel, draw_lower, draw_scene, draw_scene_art
 from .hud_ui import draw_hud, health_color
 from .vehicles_screen import (
     _draw_vehicle_table, _TABLE_HEADERS, _TABLE_HEADERS_COMPACT, _vehicle_table_rows,

@@ -373,6 +373,26 @@ License terms: The sound is used under the Creative Commons Attribution 4.0 Inte
 
 ========================================
 
+Title: Toolbox Wrench Drawer Rummage 2
+
+Author: j_soundeffects
+
+Source: https://freesound.org/people/j_soundeffects/sounds/847738/
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+
+License URL: https://creativecommons.org/licenses/by/4.0/
+
+Usage: Rummaging through a drawer of wrenches, played during repair and garage events in this Pygame project.
+
+Changes: Converted to OGG.
+
+Attribution: "Toolbox Wrench Drawer Rummage 2" by j_soundeffects of Freesound.org. No ownership of the original sound is claimed by the developer of this game.
+
+License terms: The sound is used under the Creative Commons Attribution 4.0 International license. Appropriate credit must be provided, a link to the license must be included, and any changes must be indicated.
+
+========================================
+
 Title: AMB Rain Loop 2
 
 Author: Kresiek The Furry
@@ -548,6 +568,26 @@ Usage: Night-time cricket ambience played during quiet roadside events in this P
 Changes: Converted to OGG and the volume was raised.
 
 Attribution: Created by clif_creates and obtained from Freesound.org.
+
+License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
+
+========================================
+
+Title: Zipper
+
+Author: AntumDeluge
+
+Source: https://opengameart.org/content/zipper
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Usage: A jacket zipper played at the end of the scavenge sound (after the wrench) in this Pygame project.
+
+Changes: No changes were made to the original sound effect.
+
+Attribution: Created by AntumDeluge and obtained from OpenGameArt.org.
 
 License terms: The audio is released under CC0 1.0. It may be copied, modified, distributed, and used commercially without requesting permission or providing attribution, to the extent permitted by law. Attribution is included here as a courtesy.
 

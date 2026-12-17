@@ -26,7 +26,7 @@ sys.path.insert(0, str(here))
 sys.path.insert(0, str(here.parent))
 
 import pygame
-from sound_data import EVENT_CHOICE_SOUNDS, has_own_sound
+from data.sound_data import EVENT_CHOICE_SOUNDS, has_own_sound
 from sound_manager import DEFAULT_EVENT_SOUND, EVENT_LOOP_SECONDS, EVENT_SOUND_DURATIONS, EVENT_SOUND_SECONDS, EVENT_SOUNDS, HORDE_SECTIONS, SoundManager, cue_list
 
 try:

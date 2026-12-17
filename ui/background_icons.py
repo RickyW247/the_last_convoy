@@ -4,8 +4,9 @@ from collections import OrderedDict
 from pathlib import Path
 
 import pygame
+import os
 
-ICON_DIR = Path(__file__).resolve().parent / "assets" / "icons"
+ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
 
 _MAX_SCALED = 8   # a few sizes per background (details box + HUD button); old sizes from window resizing fall out
 

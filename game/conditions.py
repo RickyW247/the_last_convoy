@@ -25,7 +25,7 @@ import random
 from config import (AMBUSH_INJURY_FRACTION, HORDE_ATTACK_INJURY_FRACTION, INJURY_DEATH_RATE, INJURY_RECOVER_RATE, INJURY_WORSEN_RATE,
                     MEDICAL_RECOVER_RATE, NEED_RECOVER_RATES, SHORTAGE_RATES, WATER_TANK_THIRST_RECOVER_RATE, people)
 from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
-from vehicle_data import VEHICLE_ABILITIES
+from data.vehicle_data import VEHICLE_ABILITIES
 
 STAGES = {"hunger": ("hungry", "starving"), "thirst": ("thirsty", "dehydrated"), "injury": ("injured", "critical")}
 CONDITION_KEYS = tuple(key for stages in STAGES.values() for key in stages)

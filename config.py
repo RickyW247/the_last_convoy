@@ -14,7 +14,7 @@ TYPING_SOUND_INTERVAL_MS = 55      # at most one typing sound per this many ms
 MAP_LAYOUT = None   # None: every run uses a random layout from map_data.LAYOUTS; 1-5 forces that layout (testing)
 
 # ---- Convoy screen ----
-# Size of the vehicles against the scrolling background (ui/convoy_ui.vehicle_target_height). The TALLEST vehicle type is drawn
+# Size of the vehicles against the scrolling background (ui/convoy_scene.vehicle_target_height). The TALLEST vehicle type is drawn
 # this share of the background picture's height, so every vehicle keeps its size next to the vehicles and buildings painted
 # in the background at any window size, text size and scenery. The other vehicle types keep their size relative to it
 # (vehicle_data.VEHICLE_SCENE_SIZE still sizes each type individually). 0.40 matched the old fixed size; smaller = smaller vehicles.
@@ -161,7 +161,7 @@ WEATHER = {
 # Reaching the coast starts three scripted events (the port gate, the harbour master's quota, boarding under fire); then
 # min(survivors, berths) survivors escape. Choices can add berths. False: reaching the coast wins at once (old behaviour, for tests).
 EVACUATION_ENABLED = True
-EVAC_BASE_BERTHS = 24   # places on the last ship before any choice changes them
+EVAC_BASE_BERTHS = 16   # places on the last ship before any choice changes them
 # The ships sail once the horde reaches the shore (story_data.LORE): if the horde's leading edge gets to the Pacific Coast
 # before the convoy has boarded, the run is lost (horde.check_shore). The log warns once when it is this close (km).
 SHORE_WARNING_KM = 60
@@ -288,6 +288,10 @@ DEFENSE_KILLS_CUT_FACTOR = 0.25
 DEFENSE_ZOMBIES_PER_SURVIVOR = 10
 #   Fuel Reserve (Fuel Tanker): extra fuel from every search that finds fuel
 FUEL_RESERVE_BONUS = 3
+#   Solar Charge (Moon Rover): weather -> fuel the convoy gets on every travel day with that weather (up to its tank
+#   capacity). Weathers not listed give nothing. Travel days only: rest days at a stop have no weather. Several rovers do
+#   not stack. A Heatwave gives double: the most sun, though it still slows and damages the convoy.
+SOLAR_CHARGE_FUEL = {"Clear": 1, "Heatwave": 2}
 #   Scout (Motorcycle, Dirt Bike, Scooter): chance per road ambush that the scout spots it and the convoy avoids it
 #   (the three bikes do not stack)
 SCOUT_AMBUSH_AVOID_CHANCE = 0.25
@@ -304,6 +308,15 @@ FUNERAL_PROCESSION_HORDE_SLOWDOWN_KM = 1
 PACE_CAR_SPEED_FACTOR = 1.25
 #   Sightseers (Tourist Bus): special survivor events (event group SPECIAL_EVENTS_GROUP) are this many times as likely to be drawn
 SIGHTSEERS_SPECIAL_EVENT_FACTOR = 3
+#   Special survivors while scavenging (scavenge._find_special_event, game/event_data/special_event_data.SPECIAL_SITE_EVENTS):
+#   a search of a site that has a special event of its own (a Hospital, a Shopping Mall, a Diner...) has this chance of opening
+#   that event once the result popup is dismissed (the same moment a found vehicle is offered, and never both on one search).
+#   It is a rare encounter, not a yield: crew size and difficulty do not change it. Local Knowledge (LOCAL_KNOWLEDGE_FIND_FACTOR)
+#   and Sightseers (SIGHTSEERS_SPECIAL_EVENT_FACTOR) multiply it (both together: 3% -> 11.25%). Only events the convoy could
+#   act on are rolled (seats, special_absent, unlocked by "The Long Road Again"; sandbox unlocks them), so a site with none
+#   available never rolls. False: scavenging never opens a special event (the road still does).
+SPECIAL_SCAVENGE_ENABLED = True
+SPECIAL_SCAVENGE_CHANCE = 0.03
 #   Presidential Authority (Presidential Limo): a person who might refuse to join (Untrusted Reputation) is this much
 #   more willing (added to their chance, capped at 1.0); a settlement refuses this much as often (0.5 = half as often);
 #   a choice that takes survivors aboard costs this share less of each resource (never below 1; every background but
@@ -312,7 +325,7 @@ SIGHTSEERS_SPECIAL_EVENT_FACTOR = 3
 PRESIDENTIAL_WILLING_BONUS = 0.2
 PRESIDENTIAL_SETTLEMENT_REFUSAL_FACTOR = 0.5
 PRESIDENTIAL_JOIN_COST_CUT = 0.25
-PRESIDENTIAL_EVAC_BERTHS = 10
+PRESIDENTIAL_EVAC_BERTHS = 9
 #   Child chance: each extra member of a group of two or more who join is a child with this chance (survivor_generator.generate_family).
 CHILD_JOIN_CHANCE = 0.4
 #   Curfew Patrol (Vintage Police Car): the child chance is multiplied by this, so children are less likely to join
@@ -349,12 +362,12 @@ CONSTRUCTION_ABILITY_EFFECTS = {
 #                   (supplies, survivors, injuries, vehicle damage, horde gap; gains and "vehicle_loss" are left alone).
 DIFFICULTIES = {
     "Easy":   {"consumption": 0.5, "horde": 0.5,  "scavenge": 1.5,  "horde_start_km": 200,
-               "bad_weather": 0.6, "severe_weather": 0.4, "ambush": 0.6, "ambush_harm": 0.7,
+               "bad_weather": 0.5, "severe_weather": 0.5, "ambush": 0.5, "ambush_harm": 0.5,
                "blurb": "Supplies last; the horde is slow; calm roads."},
     "Normal": {"consumption": 1.0, "horde": 1.0,  "scavenge": 1.0,  "horde_start_km": 150,
                "bad_weather": 1.0, "severe_weather": 1.0, "ambush": 1.0, "ambush_harm": 1.0,
                "blurb": "The standard experience."},
-    "Hard":   {"consumption": 1.5, "horde": 1.2,  "scavenge": 0.76, "horde_start_km": 100,
+    "Hard":   {"consumption": 1.5, "horde": 1.2,  "scavenge": 0.75, "horde_start_km": 100,
                "bad_weather": 1.5, "severe_weather": 1.5, "ambush": 1.25, "ambush_harm": 1.5,
                "blurb": "Scarce supplies, faster horde, deadly roads."},
     "Extra Hard":   {"consumption": 1.5, "horde": 1.4,  "scavenge": 0.5, "horde_start_km": 70,

@@ -1,9 +1,9 @@
 """Where every line of the credits screen goes (shared by the drawing, ui/credits_screen.py, and by the buttons that make
 the links clickable, buttons.py). Needs the fonts (theme) but never draws anything.
 
-The text is laid out in two columns, and nothing is ever left out: the lines flow down the first column, then the
-second, then on to the next PAGE. A section that fits in a column is kept whole (it moves to the next column / page
-instead of being split); a section that is taller than a column is split between ENTRIES (a title, its author and its
+The text is laid out in two columns (one full-width column in a portrait window or one too narrow for two, MIN_COLUMN_CHARS),
+and nothing is ever left out: the lines flow down the first column, then the second, then on to the next PAGE. A
+section that fits in a column is kept whole (it moves to the next column / page instead of being split); a section that is taller than a column is split between ENTRIES (a title, its author and its
 links stay together), only an entry taller than a column is split between lines, and a heading never ends a column
 on its own. When there is more than one page the bottom strip of the text area is reserved for the page
 indicator (credits_footer).
@@ -15,15 +15,18 @@ on screen. Turn pages with turn_credits_page; reset_credits_page puts the credit
 from functools import lru_cache
 from typing import NamedTuple
 
-import credits_data
+import data.credits_data
 import textscale
 from layout import credits_layout
+from layout_sizes import line_gap
 from textscale import tpx
 from widgets import element_font, wrap_pixels
 
 HEADING_SPACE, LINE_SPACE, ENTRY_SPACE, COLUMN_GAP = 22, 8, 22, 30   # pixels (default text size) above a heading / a line / a new entry, between the two columns
 LINK_GAP = 3   # pixels above a link that follows a line or another link: it hugs the text it belongs to, while ENTRY_SPACE separates entries
+               # (the gap between a link and its underline, GAPS["credits.link_underline"], is added to it: the underline hangs below the link)
 FOOTER_PAD = 12                                      # pixels between the last credits line and the page indicator
+MIN_COLUMN_CHARS = 24                                # below this many characters per column the credits use one column instead of two
 WRAP_GAP = 4                                         # pixels above the next wrapped part of one line, and above a "by Author" line under its title
 
 
@@ -67,7 +70,7 @@ def _sections(col_w, fonts, k=1.0):
     line after a link starts a new one (the heading, a section-wide licence link and the first entry are entry 0), and
     an entry is never split between two columns or pages."""
     sections = []
-    for heading, lines in credits_data.CREDITS:
+    for heading, lines in data.credits_data.CREDITS:
         section = [(heading, "heading", tpx(HEADING_SPACE, k), None, 0, None)]
         entry, seen_text = 0, False
         for line in lines:
@@ -81,7 +84,7 @@ def _sections(col_w, fonts, k=1.0):
             for i, (part, muted_from, tight) in enumerate(_line_parts(line, kind, fonts[kind], col_w)):
                 if i == 0 and not tight:
                     if kind == "link":
-                        gap = LINK_GAP if section[-1][1] != "heading" else LINE_SPACE   # a link hugs the line above it
+                        gap = LINK_GAP + line_gap("credits.link_underline") if section[-1][1] != "heading" else LINE_SPACE   # a link hugs the line above it, with room for the previous link's underline
                     elif after_link:
                         gap = ENTRY_SPACE   # a new entry after the previous one's links: clearly further than LINK_GAP
                     else:
@@ -96,11 +99,15 @@ def _sections(col_w, fonts, k=1.0):
 def _paginate(tx, ty, tw, th, size, k):
     """All pages (a tuple of tuples of CreditsLine) for a text area of this size, in the fonts of credits.section and credits.text
     (layout_sizes.py; they follow the text-size setting, not the window size)."""
-    col_w = (tw - tpx(COLUMN_GAP, k)) // 2
     fonts = _fonts()
+    two_w = (tw - tpx(COLUMN_GAP, k)) // 2
+    # A narrow window (portrait, or two columns would be under MIN_COLUMN_CHARS characters wide) gets ONE column at the full width.
+    portrait = size[0] <= size[1]    # a window taller than it is wide is narrow whatever its pixel width
+    cols = 2 if not portrait and two_w >= fonts["text"].size("0" * MIN_COLUMN_CHARS)[0] else 1
+    col_w = two_w if cols == 2 else tw
     heights = {kind: font.get_linesize() for kind, font in fonts.items()}   # a heading and a plain line may differ in height
 
-    pages = [[[], []]]               # pages -> two columns -> items
+    pages = [[[] for _ in range(cols)]]   # pages -> columns (one or two) -> items
     pos = {"col": 0, "used": 0}      # where the next item goes: column of the last page, pixels used in it
 
     top = tpx(HEADING_SPACE, k)      # the space above the first item of every column, so the columns start level
@@ -109,10 +116,10 @@ def _paginate(tx, ty, tw, th, size, k):
         return heights[item[1]] + item[2]
 
     def advance():
-        if pos["col"] == 0:
-            pos["col"] = 1
+        if pos["col"] < cols - 1:
+            pos["col"] += 1
         else:
-            pages.append([[], []])
+            pages.append([[] for _ in range(cols)])
             pos["col"] = 0
         pos["used"] = 0
 

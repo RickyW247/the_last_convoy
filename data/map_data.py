@@ -8,6 +8,7 @@ import random
 
 __all__ = ["SURVIVOR_FINDS", "SITE_VEHICLES", "RARE_FUEL", "FUEL_SITES", "SITES", "NODES", "START", "PACIFIC", "MILITARY_BASE",
            "MILITARY_SITE_KEYS", "ROAD_EDGES", "ADJACENT", "shortest_path", "is_military_base",
+           "LAUNCH_PAD", "launch_pad_open", "is_launch_pad", "show_launch_pad", "hide_launch_pad",
            "LAYOUTS", "choose_layout", "load_layout", "layout_name", "scenery_for", "MAP_AREA", "MAP_BOUNDS", "STOP_MARGIN"]
 
 # Survivor groups found while scavenging: (chance per scavenge, smallest group, largest group[, child factor]).
@@ -16,7 +17,7 @@ __all__ = ["SURVIVOR_FINDS", "SITE_VEHICLES", "RARE_FUEL", "FUEL_SITES", "SITES"
 # Not affected by difficulty. Keyed by the site key (see SITES).
 SURVIVOR_FINDS = {
     "start": (0.20, 1, 9),    # the open starting highway: survivors only
-    "fuel": (0.08, 2, 6),     # Gas Station
+    "fuel": (0.10, 2, 6),     # Gas Station
     "food": (0.15, 5, 12),    # Supermarket
     "mixed": (0.22, 5, 15, 0.9),   # Truck Stop
     "repair": (0.10, 2, 9),   # Repair Depot
@@ -27,7 +28,7 @@ SURVIVOR_FINDS = {
     "pharmacy": (0.12, 3, 9),  # Pharmacy
     "warehouse": (0.05, 2, 6, 0.9),  # Warehouse
     "water": (0.05, 2, 4),    # Water Tower
-    "garage": (0.08, 2, 6),   # Auto Garage
+    "garage": (0.08, 2, 6),   # Auto Shop
     "shelter": (0.45, 1, 12, 1.2),  # Survivor Shelter
     "police": (0.12, 4, 9, 0.8),   # Police Station
     "scrapyard": (0.05, 1, 5, 0.5),  # Scrapyard
@@ -35,10 +36,14 @@ SURVIVOR_FINDS = {
     "church": (0.35, 3, 10, 1.2),   # Church
     "orchard": (0.10, 3, 6),  # Orchard
     "convenience": (0.15, 3, 9),  # Convenience Store
-    "marina": (0.10, 2, 6),   # Marina
+    "marina": (0.08, 2, 6),   # Marina
     "airfield": (0.08, 1, 5, 0.5),  # Airfield
     "motel": (0.20, 2, 9),    # Motel
     "lumber": (0.05, 3, 6, 0.6),   # Lumber Yard
+    "mall": (0.22, 5, 14),    # Shopping Mall
+    "parking": (0.03, 1, 3),  # Parking Garage: survivors are very rare
+    "pool": (0.05, 2, 5),     # Swimming Pool
+    "fire_station": (0.15, 3, 8),   # Fire Station
     "barracks": (0.25, 3, 9, 0.1),  # Barracks (Military Base)
     "motor_pool": (0.05, 3, 6, 0.1),  # Motor Pool (Military Base)
 }
@@ -55,13 +60,22 @@ SURVIVOR_FINDS = {
 #       stop can leave the convoy stuck without fuel (checked by _validate).
 #   "no_survivors" (optional) is said when the site can hold survivors (SURVIVOR_FINDS) and none were found.
 # The three military sites ("military", "barracks", "motor_pool") exist ONLY at the Military Base (checked by _validate).
+# 
+# Survivor probability wording (based on existing site descriptions):
+# ...are rare = 5%
+# ...sometimes found = 8%
+# ...occasionally = 10%
+# ...may be found = 12-15%
+# ...are likely here = 20-25%
+# ...often shelter here = 30-35%
+# ...are very likely here = 45%
 # ---------------------------------------------------------------------------
 SITES = {
     "start": {"name": "Open Highway", "short": "Open Highway",
-              "detail": "Starting highway: almost no supplies (rarely a little fuel), but stranded survivors may be found.",
+              "detail": "Almost no supplies (rarely a little fuel), but stranded survivors are likely here.",
               "finds": {}, "rare_fuel": (0.15, 2, 4), "no_survivors": "No one was found along the highway."},
     "fuel": {"name": "Gas Station", "short": "Gas Station",
-             "detail": "Potential supplies: fuel and basic provisions. Survivors sometimes found.",
+             "detail": "Potential supplies: fuel and basic provisions. Survivors occasionally.",
              "finds": {"fuel": (5, 12), "food": (0, 3), "water": (1, 4)},
              "message": "Scavenged fuel and a few supplies from the gas station."},
     "food": {"name": "Supermarket", "short": "Supermarket",
@@ -69,11 +83,11 @@ SITES = {
              "finds": {"food": (6, 12), "water": (3, 9)},
              "message": "Found canned food and bottled water in the supermarket."},
     "mixed": {"name": "Truck Stop", "short": "Truck Stop",
-              "detail": "Potential supplies: mixed supplies. Survivors are most likely here.",
+              "detail": "Potential supplies: mixed supplies. Survivors are likely here.",
               "finds": {"food": (2, 6), "water": (3, 7), "scrap": (1, 4)},
               "message": "Scavenging party returned with mixed supplies."},
     "repair": {"name": "Repair Depot", "short": "Repair Depot",
-               "detail": "Potential supplies: scrap and spare parts. Survivors are rare.",
+               "detail": "Potential supplies: scrap and spare parts. Survivors occasionally.",
                "finds": {"scrap": (3, 7), "fuel": (0, 4)},
                "message": "Searched the repair depot for scrap and spare parts."},
     "farm": {"name": "Farm", "short": "Farm",
@@ -81,15 +95,15 @@ SITES = {
              "finds": {"food": (10, 18), "water": (6, 12)}, "rare_fuel": (0.15, 2, 5),
              "message": "Gathered plenty of food and fresh water at the farm."},
     "hospital": {"name": "Hospital", "short": "Hospital",
-                 "detail": "Some water, rarely some fuel. Survivors are likely here.",
+                 "detail": "Some water, rarely some fuel. Survivors often shelter here.",
                  "finds": {"water": (3, 6), "food": (0, 2)}, "rare_fuel": (0.10, 2, 4),
                  "message": "Searched the hospital for supplies."},
-    "military": {"name": "Military Installation", "short": "Military Inst.",
-                 "detail": "Armoury and stores: scrap and fuel. Military vehicles can be recovered at this base. Dangerous!",
+    "military": {"name": "Armory", "short": "Armoury",
+                 "detail": "Storage for scrap and fuel. Military vehicles can be found here. Dangerous!",
                  "finds": {"scrap": (5, 10), "fuel": (3, 8)},
                  "message": "Salvaged scrap and fuel from the military installation."},
     "barracks": {"name": "Barracks", "short": "Barracks",
-                 "detail": "Rations and water from the mess hall. Some soldiers may still be found.",
+                 "detail": "Rations and water from the mess hall. Some soldiers are likely here.",
                  "finds": {"food": (5, 10), "water": (3, 7)},
                  "message": "Raided the barracks mess hall for rations and water."},
     "motor_pool": {"name": "Motor Pool", "short": "Motor Pool",
@@ -101,7 +115,7 @@ SITES = {
              "finds": {"food": (2, 6), "water": (5, 8), "scrap": (1, 4)},
              "message": "Scavenging party returned with mixed supplies."},
     "diner": {"name": "Diner", "short": "Diner",
-              "detail": "Meals and drinks left in the kitchen. Survivors sometimes found.",
+              "detail": "Meals and drinks left in the kitchen. Survivors occasionally.",
               "finds": {"food": (4, 9), "water": (4, 7)},
               "message": "Found meals and drinks in the diner's kitchen."},
     "hardware": {"name": "Hardware Store", "short": "Hardware",
@@ -120,10 +134,10 @@ SITES = {
               "detail": "A lot of clean water. Survivors are rare.",
               "finds": {"water": (10, 14)},
               "message": "Filled up on clean water at the water tower."},
-    "garage": {"name": "Auto Garage", "short": "Auto Garage",
+    "garage": {"name": "Auto Shop", "short": "Auto Shop",
                "detail": "Fuel and scrap. Survivors sometimes found.",
                "finds": {"fuel": (3, 8), "scrap": (2, 5)},
-               "message": "Drained fuel and stripped scrap at the auto garage."},
+               "message": "Drained fuel and stripped scrap at the auto shop."},
     "scrapyard": {"name": "Scrapyard", "short": "Scrapyard",
                   "detail": "Heaps of scrap and some fuel left in wrecked cars. Survivors are rare.",
                   "finds": {"scrap": (5, 10), "fuel": (2, 6)},
@@ -161,18 +175,91 @@ SITES = {
                  "finds": {"fuel": (4, 9), "scrap": (1, 3)},
                  "message": "Pumped fuel and picked up scrap at the airfield."},
     "motel": {"name": "Motel", "short": "Motel",
-              "detail": "A little of everything left in the rooms. Survivors may be found.",
+              "detail": "A little of everything left in the rooms. Survivors are likely here.",
               "finds": {"food": (1, 3), "water": (1, 3), "scrap": (0, 2)},
               "message": "Went through the motel rooms."},
     "lumber": {"name": "Lumber Yard", "short": "Lumber Yard",
                "detail": "Plenty of scrap, rarely some fuel. Survivors are rare.",
                "finds": {"scrap": (4, 8)}, "rare_fuel": (0.10, 2, 3),
                "message": "Hauled scrap and cut timber at the lumber yard."},
+    "mall": {"name": "Shopping Mall", "short": "Mall",
+             "detail": "Food, water and scrap in the empty stores. Survivors are likely here.",
+             "finds": {"food": (3, 8), "water": (2, 5), "scrap": (3, 7)},
+             "message": "Searched the shopping mall's stores and food court."},
+    "parking": {"name": "Parking Garage", "short": "Parking Garage",
+                "detail": "Plenty of abandoned cars, but almost nothing else. Survivors are very rare.",
+                "finds": {"fuel": (0, 2), "scrap": (0, 2)},
+                "message": "Searched the parking garage level by level."},
+    "pool": {"name": "Swimming Pool", "short": "Pool",
+             "detail": "A lot of water, little else. Survivors are rare.",
+             "finds": {"water": (6, 10)},
+             "message": "Filled containers at the swimming pool."},
+    "fire_station": {"name": "Fire Station", "short": "Fire Station",
+                     "detail": "Fuel, water and scrap in the engine bay. Survivors may be found.",
+                     "finds": {"fuel": (2, 5), "water": (2, 4), "scrap": (2, 4)},
+                     "message": "Searched the fire station's engine bay and storerooms."},
+    "launch_pad": {"name": "Launch Complex", "short": "Launch Pad",
+                   "detail": "Fuel and scrap left around the Starship. Survivors are not expected here.",
+                   "finds": {"fuel": (2, 6), "scrap": (2, 5)},
+                   "message": "Siphoned fuel and stripped scrap around the launch complex."},
     "pass": {"name": "Mountain Pass", "short": "Mountain Pass",
              "detail": "Alternative route: shorter, but little to find (rarely some fuel) and ambushes are likely.",
              "finds": {"scrap": (1, 3)}, "rare_fuel": (0.15, 2, 4),
              "message": "Searched the roadside at the pass for scrap."},
 }
+
+# The looks that have a sprite of their own on the minimap (ui/site_map.py registers one drawing function for each with @register_look,
+# and raises at start-up if this list and its registry differ), and the plain looks that site_map draws without a sprite.
+SPRITE_LOOKS = ("marina", "hospital", "police", "airfield", "church", "school", "motel", "suburb", "water_tower", "barracks", "supermarket", "pool", "diner", "pharmacy", "mall", "parking", "shelter", "warehouse", "convenience", "hardware", "fire_station", "lumber", "scrapyard", "motor_pool", "auto_shop", "repair", "gas_station", "truck_stop", "military", "orchard", "highway", "launch_pad")
+_PLAIN_LOOKS = ("field", "wheat", "building", "commercial", "industrial", "residential", "lot", "yard")
+
+# How a site looks on the minimap of the SCAVENGE popup (ui/site_map.py): site key -> (zone of the city, look of its block).
+# Zones: "center" (middle of the city), "mid" (the ring around it), "outer" (the edges).
+# Looks: "field", "wheat", "marina", "hospital", "police", "airfield", "church", "school", "motel", "suburb", "water_tower", "barracks", "supermarket", "pool", "diner", "pharmacy", "mall", "parking", "shelter", "warehouse", "convenience", "hardware", "fire_station", "lumber", "scrapyard", "motor_pool", "auto_shop", "repair", "gas_station", "truck_stop", "military", "orchard" and "launch_pad" (these thirty-two have their own sprites),
+# "building" (commercial, blue),
+# "residential" (the same block in green; the industrial "lot" is orange), "yard".
+# Every site needs an entry (checked by _validate_sites).
+SITE_STYLE = {
+    "start": ("center", "highway"), "fuel": ("outer", "gas_station"), "food": ("center", "supermarket"), "mixed": ("mid", "truck_stop"),
+    "repair": ("mid", "repair"), "farm": ("outer", "wheat"), "hospital": ("center", "hospital"),
+    "military": ("outer", "military"), "barracks": ("outer", "barracks"), "motor_pool": ("outer", "motor_pool"),
+    "town": ("center", "suburb"), "diner": ("mid", "diner"), "hardware": ("mid", "hardware"),
+    "pharmacy": ("center", "pharmacy"), "warehouse": ("outer", "warehouse"), "water": ("outer", "water_tower"),
+    "garage": ("mid", "auto_shop"), "scrapyard": ("outer", "scrapyard"), "shelter": ("mid", "shelter"),
+    "police": ("center", "police"), "school": ("mid", "school"), "church": ("center", "church"),
+    "orchard": ("outer", "orchard"), "convenience": ("mid", "convenience"), "marina": ("outer", "marina"),
+    "airfield": ("outer", "airfield"), "motel": ("mid", "motel"), "lumber": ("outer", "lumber"), "pass": ("outer", "highway"),
+    "launch_pad": ("outer", "launch_pad"),
+    "mall": ("center", "mall"), "parking": ("mid", "parking"), "pool": ("mid", "pool"), "fire_station": ("center", "fire_station"),
+}
+
+# The fallback look of every site: the plain block drawn for it when its own look cannot be drawn, or its block is too small for a custom sprite (ui/site_map.py).
+# Four plain looks: "residential" (green building block), "commercial" (blue building block), "industrial" (the same building block in
+# orange) and "field" (the green field). Every site needs an entry (checked by _validate_sites).
+SITE_FALLBACK = {
+    "start": "industrial", "fuel": "industrial", "food": "commercial", "mixed": "industrial", "repair": "industrial",
+    "farm": "field", "hospital": "commercial", "military": "industrial", "barracks": "residential", "motor_pool": "industrial",
+    "town": "residential", "diner": "commercial", "hardware": "commercial", "pharmacy": "commercial", "warehouse": "industrial",
+    "water": "industrial", "garage": "industrial", "scrapyard": "industrial", "shelter": "residential", "police": "commercial",
+    "school": "commercial", "church": "residential", "orchard": "field", "convenience": "commercial", "marina": "commercial",
+    "airfield": "industrial", "motel": "commercial", "lumber": "industrial", "pass": "field", "launch_pad": "industrial",
+    "mall": "commercial", "parking": "industrial", "pool": "commercial", "fire_station": "industrial",
+}
+
+# Sites that are drawn bigger on that minimap: 2 = two neighbouring blocks merged into one, "row" = a whole row of the city
+# (the highway); every other site is 1 block.
+# A site that goes right next to another one on the minimap when both are in the same stop: site -> the site it sits beside.
+SITE_NEXT_TO = {"parking": "mall"}
+# A span can also be (w, h): a rectangle of w x h blocks (the launch pad is 4x4), shrunk to the biggest rectangle that fits when the grid is smaller.
+SITE_SPAN = {"start": "row", "pass": "row", "airfield": 2, "town": 2, "military": 2, "farm": 2, "launch_pad": (4, 4)}
+
+# Scenery of a stop on that minimap, besides its sites: stop name -> {"lake": the number of blocks the lake covers (a compact
+# cluster of blocks at the edge of the city, joined into one body of water; fewer on a small map); or "river": 1 (a winding
+# river across the whole city from left to right, which the sites keep out of); or "base": 1 (a military
+# compound: fence, guard towers, gate, helipad, barracks, tanks, tents and hangars instead of city blocks); or
+# "mountain": 1 (no city streets: a barren rocky mountainside with a few pines, the pass road along the bottom)}.
+STOP_SCENERY = {"Lakeside": {"lake": 12}, "Riverside": {"river": 1}, "Military Base": {"base": 1},
+                 "Mountain Pass": {"mountain": 1}}
 
 # Derived from SITES (kept as names of their own for the modules that use them).
 RARE_FUEL = {key: site["rare_fuel"] for key, site in SITES.items() if "rare_fuel" in site}
@@ -194,7 +281,7 @@ SITE_VEHICLES = {
                      "Pickup Truck"]),   # Truck Stop
     "repair": (0.10, ["Tow/Recovery Truck", "Utility Service Truck", "Road Maintenance Truck", "Flatbed Truck",
                       "Utility SUV", "Pickup Truck"]),   # Repair Depot
-    "garage": (0.12, ["Pickup Truck", "Sedan", "Utility SUV", "Taxi", "Sports Car", "Tow/Recovery Truck"]),   # Auto Garage
+    "garage": (0.12, ["Pickup Truck", "Sedan", "Utility SUV", "Taxi", "Sports Car", "Tow/Recovery Truck"]),   # Auto Shop
     "scrapyard": (0.10, ["Sedan", "Hatchback", "Taxi", "Garbage Truck", "Dump Truck", "Tow/Recovery Truck"]),
     "farm": (0.08, ["Pickup Truck", "Utility SUV", "Flatbed Truck", "Landscaping Truck"]),
     "orchard": (0.06, ["Pickup Truck", "Utility SUV", "Landscaping Truck"]),
@@ -215,6 +302,10 @@ SITE_VEHICLES = {
     "airfield": (0.06, ["Fuel Tanker", "Utility SUV", "Pickup Truck", "Fire Engine"]),
     "motel": (0.08, ["Sedan", "Station Wagon", "Civilian SUV", "Motorhome", "Sports Car"]),
     "water": (0.04, ["Utility Service Truck", "Pickup Truck"]),   # Water Tower
+    "mall": (0.06, ["Delivery Van", "Sedan", "Minivan", "Civilian SUV"]),   # Shopping Mall
+    "parking": (0.45, ["Sedan", "Hatchback", "Civilian SUV", "Station Wagon", "Minivan", "Pickup Truck", "Taxi", "Sports Car",
+                       "Passenger Van"]),   # Parking Garage: by far the likeliest place to find a vehicle
+    "fire_station": (0.10, ["Fire Engine", "Ambulance", "Pickup Truck"]),
     # The Military Base (the only place military vehicles can be found, as with recovery).
     "military": (0.12, ["Military Humvee", "Military Cargo Truck"]),   # Military Installation
     "barracks": (0.08, ["Military Humvee", "Military Cargo Truck", "Armored Personnel Carrier"]),
@@ -239,19 +330,28 @@ SITE_VEHICLES = {
 # ---------------------------------------------------------------------------
 START, PACIFIC, MILITARY_BASE = 0, 5, 11
 
+# The Launch Pad (Rocket Man mission): a SECRET 15th stop, id 14. It is not in a layout's "nodes". Each layout gives it a screen
+# position in its own "pad" entry (west of City 4); it is a dead-end spur off City 4 only (PAD_ROAD) and is added to NODES /
+# ROAD_EDGES / ADJACENT in place by show_launch_pad() when the mission's launch stage starts (MissionManager._set_stage), and
+# taken away again by every load_layout. So until Elon is aboard the map has the usual 14 stops.
+LAUNCH_PAD = 14
+PAD_PARENT = 4                                  # City 4
+PAD_ROAD = (PAD_PARENT, LAUNCH_PAD, 40, "spur")   # the one road of the pad
+
 # The sites of every named stop (the same in every layout; the stops move around, their sites do not).
 _STOP_SITES = {
     "City 1": ["fuel", "farm", "diner"],
-    "City 2": ["food", "hospital", "school"],
+    "City 2": ["mall", "hospital", "school", "parking"],
     "City 3": ["mixed", "scrapyard", "water"],
-    "City 4": ["repair", "town", "hardware"],
+    "City 4": ["repair", "town", "hardware", "food"],
     "City 5": ["orchard", "water", "shelter"],
-    "City 6": ["hospital", "police", "pharmacy"],
+    "City 6": ["hospital", "police", "pharmacy", "fire_station"],
     "City 7": ["scrapyard", "garage", "warehouse"],
-    "City 8": ["town", "church", "fuel"],
+    "City 8": ["town", "church", "fuel", "pool"],
     "Military Base": ["military", "barracks", "motor_pool"],
     "Riverside": ["marina", "convenience", "diner"],
     "Lakeside": ["airfield", "motel", "lumber"],
+    "Launch Pad": ["launch_pad"],
 }
 
 
@@ -288,11 +388,17 @@ def _extras(base, riverside, lakeside):
     ]
 
 
+def _pad(pos):
+    """The secret Launch Pad stop (id 14) of a layout: beside City 4's axis position, drawn at `pos` (west of City 4)."""
+    return _stop("Launch Pad", 430, pos, "X", launch_pad=True)
+
+
 _MAIN = [(0, 1, 100, "main"), (1, 2, 120, "main"), (2, 3, 140, "main"), (3, 4, 150, "main"), (4, 5, 140, "main")]
 
 LAYOUTS = [
     {   # 1: the original map: dead-end side cities and a Mountain Pass that bypasses City 3
         "name": "Classic",
+        "pad": _pad((208, 300)),
         "nodes": _core([(925, 340), (790, 385), (640, 340), (480, 385), (310, 340), (110, 385)]) + [
             _stop("City 5", 90, (840, 260), "5"),
             _stop("City 6", 200, (700, 240), "6"),
@@ -306,33 +412,37 @@ LAYOUTS = [
     },
     {   # 2: the pass is a risky shortcut that skips City 2 (225 km instead of 260)
         "name": "Northern Bypass",
+        "pad": _pad((208, 305)),
         "nodes": _core([(925, 350), (795, 400), (650, 385), (485, 390), (310, 345), (105, 400)]) + [
             _stop("City 5", 90, (860, 300), "5"),
             _stop("City 6", 200, (640, 475), "6"),
             _stop("City 7", 310, (440, 485), "7", ambush=0.35),
             _stop("City 8", 430, (320, 250), "8"),
-            _node("Mountain Pass", "pass", 210, (600, 235), "P", ["pass"], ambush=0.40),
-        ] + _extras((430, (290, 440)), (90, (800, 500)), (310, (400, 300))),
+            _node("Mountain Pass", "pass", 270, (550, 235), "P", ["pass"], ambush=0.40),
+        ] + _extras((430, (290, 440)), (90, (800, 500)), (310, (540, 320))),
         "edges": _MAIN + [(1, 6, 40, "spur"), (2, 7, 40, "spur"), (3, 8, 40, "spur"), (4, 9, 40, "spur"),
                           (4, 11, 40, "spur"), (1, 12, 40, "spur"), (3, 13, 40, "spur"),
-                          (1, 10, 125, "alt"), (10, 3, 100, "alt")],
+                          (1, 10, 185, "alt"), (10, 4, 160, "alt")],   # the pass sits about halfway between City 1 and City 4 (axis 270): 345 km instead of 410 by the main road
     },
     {   # 3: City 7 sits on a safe southern road that skips City 3; the pass is a quicker, riskier northern road over it
         "name": "Southern Detour",
+        "pad": _pad((178, 285)),
         "nodes": _core([(910, 310), (770, 360), (610, 320), (450, 350), (280, 325), (105, 385)]) + [
             _stop("City 5", 90, (770, 465), "5"),
             _stop("City 6", 200, (660, 235), "6"),
             _stop("City 7", 320, (500, 500), "7", ambush=0.30),
             _stop("City 8", 430, (260, 245), "8"),
             _node("Mountain Pass", "pass", 310, (450, 245), "P", ["pass"], ambush=0.40),
-        ] + _extras((90, (790, 260)), (430, (240, 435)), (90, (890, 425))),
+        ] + _extras((90, (790, 260)), (430, (240, 470)), (90, (890, 425))),
         "edges": _MAIN + [(1, 6, 40, "spur"), (2, 7, 40, "spur"), (4, 9, 40, "spur"),
                           (1, 11, 40, "spur"), (4, 12, 40, "spur"), (1, 13, 40, "spur"),
-                          (2, 8, 130, "alt"), (8, 4, 130, "alt"),
-                          (2, 10, 115, "alt"), (10, 4, 125, "alt")],   # pass 240 km, via City 7 260, main 290
+                          (2, 8, 130, "alt"), (8, 3, 100, "alt"),   # City 2 - City 7 - City 3 (230 km) is the long way round to City 3 (main 140)
+                          (2, 10, 115, "alt"), (10, 4, 125, "alt"),   # pass 240 km to City 4, main 290
+                          (6, 8, 230, "alt"), (8, 12, 120, "alt")],   # City 5 - City 7 and City 7 - Riverside (a back road along the south)
     },
     {   # 4: two parallel roads between City 1 and City 4; the northern one runs through the pass: slightly shorter, more dangerous
         "name": "Twin Roads",
+        "pad": _pad((178, 405)),
         "nodes": _core([(920, 345), (780, 345), (620, 400), (450, 425), (270, 345), (105, 345)]) + [
             _stop("City 5", 170, (680, 250), "5", ambush=0.25),
             _stop("City 6", 300, (480, 245), "6", ambush=0.30),
@@ -346,6 +456,7 @@ LAYOUTS = [
     },
     {   # 5: long roads, side towns off every city and two optional loops through them
         "name": "Frontier",
+        "pad": _pad((183, 320)),
         "nodes": _core([(910, 325), (770, 380), (620, 335), (460, 400), (290, 345), (105, 400)]) + [
             _stop("City 5", 90, (760, 260), "5"),
             _stop("City 6", 200, (630, 235), "6"),
@@ -392,6 +503,27 @@ def _validate_sites():
             chance, low, high = site["rare_fuel"]
             if not 0 < chance <= 1 or not 1 <= low <= high:
                 raise ValueError(f"site {key}: bad rare_fuel {site['rare_fuel']!r}")
+    for key in SITES:
+        if key not in SITE_STYLE:
+            raise ValueError(f"SITE_STYLE has no entry for site {key!r}")
+    for stop, scenery in STOP_SCENERY.items():
+        if stop not in EXPECTED_STOPS or set(scenery) - {"lake", "river", "base", "mountain"} or any(not isinstance(n, int) or n < 1 for n in scenery.values()):
+            raise ValueError(f"STOP_SCENERY {stop!r}: unknown stop, or not {{'lake', 'river', 'base' or 'mountain': a count}}: {scenery!r}")
+    for key, span in SITE_SPAN.items():
+        rect_span = isinstance(span, tuple) and len(span) == 2 and all(isinstance(v, int) and v >= 1 for v in span)
+        if key not in SITES or not (span in (1, 2, "row") or rect_span):
+            raise ValueError(f"SITE_SPAN {key!r}: unknown site or span {span!r} (1, 2, 'row' or (w, h))")
+    for key in SITES:
+        if SITE_FALLBACK.get(key) not in ("residential", "commercial", "industrial", "field"):
+            raise ValueError(f"SITE_FALLBACK {key!r}: missing, or not residential, commercial, industrial or field")
+    for key in SITE_FALLBACK:
+        if key not in SITES:
+            raise ValueError(f"SITE_FALLBACK has unknown site key {key!r}")
+    for key, (zone, look) in SITE_STYLE.items():
+        if key not in SITES:
+            raise ValueError(f"SITE_STYLE has unknown site key {key!r}")
+        if zone not in ("center", "mid", "outer") or look not in SPRITE_LOOKS + _PLAIN_LOOKS:
+            raise ValueError(f"SITE_STYLE {key!r}: bad zone or look {(zone, look)!r}")
     for key, find in SURVIVOR_FINDS.items():
         if key not in SITES:
             raise ValueError(f"SURVIVOR_FINDS has unknown site key {key!r}")
@@ -400,7 +532,7 @@ def _validate_sites():
     for key in MILITARY_SITE_KEYS:
         if key not in SITES:
             raise ValueError(f"MILITARY_SITE_KEYS has unknown site key {key!r}")
-    from vehicle_data import MILITARY_VEHICLES, VEHICLE_SPECS   # data only (no pygame)
+    from .vehicle_data import MILITARY_VEHICLES, VEHICLE_SPECS   # data only (no pygame)
     for key, (chance, types) in SITE_VEHICLES.items():
         if key not in SITES:
             raise ValueError(f"SITE_VEHICLES has unknown site key {key!r}")
@@ -553,6 +685,26 @@ def _validate(layout):
         if i != MILITARY_BASE and MILITARY_SITE_KEYS & set(node["sites"]):
             raise ValueError(f"layout {name}: {node['name']} has a military site, only the Military Base may")
     _validate_geometry(layout)
+    _validate_pad(layout)
+
+
+def _validate_pad(layout):
+    """Fail loudly at import if the layout's secret Launch Pad breaks its rules: a dead-end spur off City 4 only, drawn west of
+    City 4, with a site that can give fuel, and the whole map (pad and road included) still has no crossing roads."""
+    nodes, edges, name, pad = layout["nodes"], layout["edges"], layout["name"], layout.get("pad")
+    if pad is None or not pad.get("launch_pad") or pad["name"] != "Launch Pad":
+        raise ValueError(f"layout {name}: it needs a \"pad\" (the Launch Pad stop, see _pad)")
+    if PAD_ROAD[0] != 4 or nodes[PAD_ROAD[0]]["name"] != "City 4" or PAD_ROAD[1] != LAUNCH_PAD:
+        raise ValueError("PAD_ROAD must connect City 4 (stop 4) and the Launch Pad (stop 14)")
+    if any(LAUNCH_PAD in (a, b) for a, b, _km, _kind in edges):
+        raise ValueError(f"layout {name}: the Launch Pad's road is PAD_ROAD, not one of the layout's edges")
+    if not pad["pos"][0] < nodes[PAD_ROAD[0]]["pos"][0]:
+        raise ValueError(f"layout {name}: the Launch Pad must be drawn west of City 4 (smaller x)")
+    if PAD_ROAD[2] < abs(pad["axis"] - nodes[PAD_ROAD[0]]["axis"]):
+        raise ValueError(f"layout {name}: the Launch Pad's road is shorter than the straight line")
+    if not FUEL_SITES & set(pad["sites"]) or any(site not in SITES for site in pad["sites"]):
+        raise ValueError(f"layout {name}: the Launch Pad needs known sites and one that can give fuel")
+    _validate_geometry(dict(layout, nodes=nodes + [pad], edges=edges + [PAD_ROAD]))
 
 
 _validate_sites()
@@ -596,6 +748,48 @@ def layout_name():
 
 
 load_layout(0)
+
+
+def launch_pad_open():
+    """True while the secret Launch Pad (stop 14) is on the map (show_launch_pad)."""
+    return len(NODES) > LAUNCH_PAD
+
+
+def is_launch_pad(stop):
+    """True when stop id `stop` is the Launch Pad (and it is on the map)."""
+    return 0 <= stop < len(NODES) and bool(NODES[stop].get("launch_pad"))
+
+
+def show_launch_pad():
+    """Put the Launch Pad and its road to City 4 on the map. Changes NODES / ROAD_EDGES / ADJACENT in place, like load_layout.
+    Safe to call twice. Returns True when it was added now. The next load_layout takes it away again."""
+    global LAYOUT_VERSION
+    if launch_pad_open():
+        return False
+    pad = LAYOUTS[CURRENT_LAYOUT]["pad"]
+    NODES.append(dict(pad, sites=list(pad["sites"])))
+    ROAD_EDGES.append(PAD_ROAD)
+    a, b, km, _kind = PAD_ROAD
+    ADJACENT[b] = [(a, km)]
+    ADJACENT[a].append((b, km))
+    _PATH_CACHE.clear()
+    LAYOUT_VERSION += 1
+    return True
+
+
+def hide_launch_pad():
+    """Take the Launch Pad off the map again (for tests: the convoy must not be at the pad). True when it was removed."""
+    global LAYOUT_VERSION
+    if not launch_pad_open():
+        return False
+    a, b, _km, _kind = PAD_ROAD
+    NODES.pop()
+    ROAD_EDGES.pop()
+    ADJACENT.pop(b, None)
+    ADJACENT[a] = [(stop, km) for stop, km in ADJACENT[a] if stop != b]
+    _PATH_CACHE.clear()
+    LAYOUT_VERSION += 1
+    return True
 
 
 def is_military_base(stop):

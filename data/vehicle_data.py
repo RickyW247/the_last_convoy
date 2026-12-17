@@ -13,7 +13,8 @@ from config import (CONSTRUCTION_ABILITY_EFFECTS, MEDICAL_RECOVER_RATE, INJURY_R
                     WATER_TANK_THIRST_RECOVER_RATE, GRITTER_SLOWDOWN_CUT, GRITTER_WEATHERS, STORM_REPAIRS_RESTORE_FRACTION,
                     WEATHER_REPORT_SHOWN, PACE_CAR_SPEED_FACTOR, SIGHTSEERS_SPECIAL_EVENT_FACTOR,
                     PRESIDENTIAL_WILLING_BONUS, PRESIDENTIAL_SETTLEMENT_REFUSAL_FACTOR, PRESIDENTIAL_JOIN_COST_CUT,
-                    PRESIDENTIAL_EVAC_BERTHS, HIGH_ROLLER_SCRAP_DISCOUNT, CURFEW_PATROL_CHILD_FACTOR, REST_STOP_USE_FACTOR, SALVAGE_BAY_SCRAP, scraps)
+                    PRESIDENTIAL_EVAC_BERTHS, HIGH_ROLLER_SCRAP_DISCOUNT, CURFEW_PATROL_CHILD_FACTOR, REST_STOP_USE_FACTOR, SALVAGE_BAY_SCRAP,
+                    SOLAR_CHARGE_FUEL, scraps)
 
 # Scrap needed to recover each vehicle (specialist and heavy vehicles cost more).
 RECOVERY_COSTS = {
@@ -175,6 +176,7 @@ VEHICLE_ABILITIES = {
     "Clown Car": "clown_car",
     "Armored Cash Truck": "hidden_stash",
     "Monster Truck": "crowd_crusher",
+    "Moon Rover": "solar_charge",
 }
 
 
@@ -251,6 +253,11 @@ ABILITY_INFO = {
         "name": "Fuel Reserve",
         "text": f"Every search that finds fuel finds +{FUEL_RESERVE_BONUS} more.",
         "short": f"+{FUEL_RESERVE_BONUS} fuel when scavenging finds fuel.",
+    },
+    "solar_charge": {
+        "name": "Solar Charge",
+        "text": "Fuel from the sun on every travel day: " + ", ".join(f"+{fuel} in {weather}" for weather, fuel in SOLAR_CHARGE_FUEL.items()) + ".",
+        "short": "Sunny travel days: " + ", ".join(f"+{fuel} {weather}" for weather, fuel in SOLAR_CHARGE_FUEL.items()) + " fuel.",
     },
     "scout": {
         "name": "Scout",
@@ -454,7 +461,7 @@ VEHICLE_ROLES = {
     "Utility SUV": "Rugged off-roader with solid durability and cargo.",
     "Postal Van": "Practical light cargo hauler with good road speed.",
     "Box Truck": "High cargo capacity; slower, with few seats.",
-    "City Bus": "High passenger capacity; a little faster than a school bus.",
+    "City Bus": "Many seats; a little faster than a school bus.",
     "Motorhome": "Roomy with plenty of seats, but little heavy cargo.",
     "Fire Engine": "Very durable and well protected; slow and thirsty.",
     # Added from design doc sections 5 and 20.
@@ -464,7 +471,7 @@ VEHICLE_ROLES = {
     "Minivan": "Good seating for its size; light on protection and cargo.",
     "Coach Bus": "High passenger capacity and highway speed; costly to run.",
     "Sports Car": "Excellent speed, but almost no seats, cargo or protection.",
-    "Motorcycle": "Very fast and thrifty with fuel; carries one rider and little else.",
+    "Motorcycle": "Very fast and thrifty with fuel; carries one rider.",
     "Dirt Bike": "Light rough-terrain bike; tiny capacity.",
     "Scooter": "Sips fuel and is easy to keep running; slow and fragile.",
     "Delivery Van": "Versatile light cargo hauler with reasonable speed.",
@@ -483,11 +490,11 @@ VEHICLE_ROLES = {
     "Military Cargo Truck": "Protected hauler with high cargo; slow and thirsty.",
     "Armored Personnel Carrier": "Very high protection and durability; guzzles fuel.",
     "Mobile Command Vehicle": "Costly to run command post with limited general use.",
-    "Hearse": "Grim-looking transport with a few seats and little cargo.",
-    "Limousine": "Long and roomy for passengers; fragile and costly to maintain.",
-    "Presidential Limo": "Heavily armoured limousine; well protected, but thirsty with few seats.",
+    "Hearse": "Grim-looking transport with a few seats and cargo.",
+    "Limousine": "Long and roomy; but fragile and costly to maintain.",
+    "Presidential Limo": "Heavily armored limousine, but only with few seats.",
     "Ice Cream Van": "Cheerful novelty van; fragile with modest cargo.",
-    "TV Broadcasting Van": "Antenna-topped specialist van; thirsty and upkeep-heavy.",
+    "TV Broadcasting Van": "Antenna-topped van; thirsty and upkeep-heavy.",
     "Clown Car": "Absurdly many seats for its size; slow and flimsy.",
     "Tank": "Extremely tough and well protected; slow, with huge fuel use.",
     "Excavator": "Heavy machinery that crawls along, burning lots of fuel.",
@@ -501,7 +508,7 @@ VEHICLE_ROLES = {
     "Mobile Laboratory": "Specialist research vehicle with modest cargo.",
     "Food Truck": "Mobile kitchen with decent cargo space.",
     "Prototype Military Vehicle": "Fast and well protected, but extremely thirsty.",
-    "Moon Rover": "Solar-assisted explorer; tough and thrifty with fuel, but slow.",
+    "Moon Rover": "Solar-assisted explorer; tough but slow.",
     "Formula 1 Car": "Fastest vehicle there is; one seat, no protection, thirsty.",
 }
 

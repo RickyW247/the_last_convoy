@@ -16,7 +16,7 @@ import random
 
 from config import scraps
 from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
-from background_data import (BACKGROUNDS, CIVILIAN_REFUND_EVERY, CIVILIAN_REPAIR_REFUND, CORPORATE_RECOVERY_DISCOUNT,
+from data.background_data import (BACKGROUNDS, CIVILIAN_REFUND_EVERY, CIVILIAN_REPAIR_REFUND, CORPORATE_RECOVERY_DISCOUNT,
                              CORPORATE_REPAIR_DISCOUNT, CRIMINAL_RECRUIT_FACTOR, CRIMINAL_SETTLEMENT_REFUSAL_CHANCE,
                              CRIMINAL_STASH_CHANCE, CRIMINAL_STASH_FUEL, CRIMINAL_STASH_SCRAP, CRIMINAL_STASH_SITES,
                              DEFAULT_BACKGROUND, GOVERNMENT_SCAVENGE_CHANCE, GOVERNMENT_SCAVENGE_SHARE,

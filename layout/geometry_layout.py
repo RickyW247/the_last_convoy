@@ -2,7 +2,7 @@
 
 All rectangles are (x, y, width, height) tuples of ints.
 
-Text sizes: the constants below (LINE_H, TABLE_HEADER_H ...) are the sizes for the default text. A layout function
+Text sizes: the constants below (LINE_H ...) are the sizes for the default text. A layout function
 gets k = text_k(width, height) (1.0 with the Normal text-size setting, smaller with Small, larger with Large and Extra large;
 the window size does not change it, see textscale.py) and multiplies every row that holds text by it with tpx(value, k), so text and rows always grow together.
 
@@ -14,22 +14,22 @@ import functools
 from types import MappingProxyType
 
 import textscale
+from layout_sizes import label_pad
 from textscale import body_px, heading_px, text_k, tpx  # noqa: F401  (re-exported for the layout modules)
 
 
 LINE_H = 16                  # row height of one line of text on the vehicles and upgrade screens (drawn in SMALL, TINY where it does not fit); other layouts have their own line heights
-TABLE_HEADER_H = 22          # the heading row of the vehicle table and of the survivors list
 LIST_HEAD_GAP = 4            # space under the heading row and above the footer of a list (also used by popups)
 
 # Pixel font (Press Start 2P) is 1 em per character, so a label of n characters is n * (the body size) wide. The body size
 # follows the text-size setting (textscale.body_px: 8 / 16 / 24 / 32 at Small / Normal / Large / Extra large), and so do the
-# helpers below. Button.draw leaves 4 px each side (room = width - 8).
-LABEL_PAD = 8
+# helpers below. A label keeps layout_sizes.label_pad() px free in total (SIZES["button.label_pad"], 8 by default); Button.draw
+# and pager_label subtract the same number.
 
 
 def label_width(chars, px=None):
     """The width a button must have to show `chars` characters of body text (or of `px` text) without cutting them."""
-    return chars * (body_px() if px is None else px) + LABEL_PAD
+    return chars * (body_px() if px is None else px) + label_pad()
 
 
 def button_min_h():

@@ -10,8 +10,8 @@ from layout.upgrade_layout import CELL_PAD, STATUS_LINE_H, upgrade_card_layout, 
 from paging import upgrade_page
 from textscale import text_k, tpx
 from theme import BLUE, GREEN, MUTED, PANEL, PANEL_LIGHT, RED, ROAD, WHITE, YELLOW
-from upgrade_data import describe_effects, get_upgrade, overlays_of, stat_changes
-from upgrade_overlays import has_overlay
+from data.upgrade_data import ALL_TYPES, describe_effects, get_upgrade, overlays_of, stat_changes, upgrades_for
+from data.upgrade_overlays import has_overlay
 from widgets import (PIX, draw_frame, draw_heading, draw_panel, element_font, ellipsize, fit_variants, text_in_rect,
                      wrap_pixels)
 
@@ -30,6 +30,17 @@ def _smooth_picture(name, trailer, size, overlays=()):
     sprite and size)."""
     source = get_rig_source(name, trailer, overlays) if trailer else get_vehicle_source(name, overlays)
     return pygame.transform.smoothscale(source, size)
+
+
+_MAX_ROWS = []   # cached: the most upgrades any vehicle type has (the catalogue does not change while the game runs)
+
+
+def max_upgrade_rows(game=None):
+    """The most upgrades any vehicle type can take (upgrade_data.upgrades_for). It sizes the card so that the card is the same
+    height for every vehicle. Counted once: the catalogue does not change while the game runs."""
+    if not _MAX_ROWS:
+        _MAX_ROWS.append(max((len(upgrades_for(t)) for t in ALL_TYPES), default=1))
+    return _MAX_ROWS[0]
 
 
 def _hovered_row(surface, game, rows, page=0):
@@ -63,16 +74,23 @@ def _draw_picture(surface, box, look, trailer=None, overlays=()):
         sprite = (fine, coarse)[index]
         size = (max(1, int(sprite.get_width() * scale)), max(1, int(sprite.get_height() * scale)))
         picture = scaled_image(("vehicle", look, trailer, overlays, index), sprite, size)
-    surface.blit(picture, (pic.centerx - size[0] // 2, pic.bottom - 6 - size[1]))
+    # Anchor the VISIBLE part of the sprite, not the image: the PNGs (and the armour / trailer versions) have different amounts of
+    # transparent padding under the wheels, which made the vehicle float above the road. The wheels end half way down the road.
+    padding = size[1] - picture.get_bounding_rect().bottom
+    clip = surface.get_clip()
+    surface.set_clip(pic.clip(clip) if clip else pic)   # nothing may paint over the card's frame
+    surface.blit(picture, (pic.centerx - size[0] // 2, pic.bottom - road_h // 2 + padding - size[1]))
+    surface.set_clip(clip)
 
 
 def _draw_card(surface, game, g, vehicle, upgrade, installed):
     """The card: the vehicle's name, its picture (as it will look with the highlighted upgrade, marked PREVIEW) and
-    what the upgrade does. Sizes: "upgrade.card_name", "upgrade.preview", "upgrade.card_text" (layout_sizes.py); text that does
+    what the upgrade does. In a narrow, tall window the card is a full-width block above the table (g["card_stacked"]): picture on the
+    left, name and text on the right. Sizes: "upgrade.card_name", "upgrade.preview", "upgrade.card_text" (layout_sizes.py); text that does
     not fit the card's text box is cut with "..." on its last visible line."""
     card = tuple(g["card"])
     k = g["k"]
-    parts = upgrade_card_layout(card, k)
+    parts = upgrade_card_layout(card, k, g.get("card_stacked", False))
     lh = parts["line_h"]
     draw_panel(surface, card, CARD_BG, -1)
     draw_frame(surface, card, BLUE, 1 * PIX)
@@ -91,7 +109,9 @@ def _draw_card(surface, game, g, vehicle, upgrade, installed):
     _draw_picture(surface, parts["picture"], look, trailer, overlays)
     if preview:
         px, py = parts["picture"][0] + 6, parts["picture"][1] + 4
-        text_in_rect(surface, "PREVIEW", (px, py, tpx(110, k), lh), YELLOW, element_font("upgrade.preview"))
+        tag_font = element_font("upgrade.preview")
+        tag_w = min(max(tpx(110, k), tag_font.size("PREVIEW")[0] + 4), parts["picture"][2] - 12)   # as wide as the word needs
+        text_in_rect(surface, "PREVIEW", (px, py, tag_w, lh), YELLOW, tag_font)
 
     if upgrade is None:
         return
@@ -125,7 +145,7 @@ def draw_upgrade_screen(surface, game, buttons):
     the longest of its wordings that fits."""
     size = surface.get_size()
     upgrades = game.available_upgrades()
-    g = upgrade_layout(*size, len(upgrades))
+    g = upgrade_layout(*size, len(upgrades), max_upgrade_rows(game))
     k = text_k(*size)
     vehicle = game.owned_vehicle(game.selected_vehicle_type)
 

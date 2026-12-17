@@ -175,7 +175,7 @@ def berth_offers(game, method):
 
 
 # ---------------------------------------------------------------------------
-# Rocket Man (mission_data.py "rocket_man"): the two events of the coast stage that depend on WHO FLIES.
+# Rocket Man (mission_data.py "rocket_man"): the two events of the Launch Pad stage (at the pad, a spur west of City 4) that depend on WHO FLIES.
 #
 # rocket_loading     the player chooses the load: Elon alone (1 person), Elon and his engineers (4), or Elon, his engineers and
 #                    more survivors (8). The engineers are special survivors (survivor_data "rocket_crew") and only fill their

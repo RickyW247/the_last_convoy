@@ -13,11 +13,12 @@ from config import (FRONT_DEFENSE_BONUS_FACTOR, DAMAGE_FRONT_BIAS, DAMAGE_HIT_SI
                     FUNERAL_PROCESSION_HORDE_SLOWDOWN_KM, CROWD_CRUSHER_KILLS_CUT, DEFENSE_KILLS_CUT_FACTOR, DEFENSE_ZOMBIES_PER_SURVIVOR, TROOP_TRANSPORT_INJURIES_SPARED,
                     TACTICAL_COMMAND_SURVIVORS_SPARED, PACE_CAR_SPEED_FACTOR, SIGHTSEERS_SPECIAL_EVENT_FACTOR,
                     PRESIDENTIAL_WILLING_BONUS, PRESIDENTIAL_SETTLEMENT_REFUSAL_FACTOR, PRESIDENTIAL_JOIN_COST_CUT,
-                    PRESIDENTIAL_EVAC_BERTHS, HIGH_ROLLER_SCRAP_DISCOUNT, CHILD_JOIN_CHANCE, CURFEW_PATROL_CHILD_FACTOR, REST_STOP_USE_FACTOR, SALVAGE_BAY_SCRAP, CLOWN_CAR_GIFTS, scraps)
+                    PRESIDENTIAL_EVAC_BERTHS, HIGH_ROLLER_SCRAP_DISCOUNT, CHILD_JOIN_CHANCE, CURFEW_PATROL_CHILD_FACTOR, REST_STOP_USE_FACTOR, SALVAGE_BAY_SCRAP, CLOWN_CAR_GIFTS,
+                    SOLAR_CHARGE_FUEL, scraps)
 from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
-from map_data import NODES, SITES, is_military_base
-from upgrade_data import get_upgrade, upgrades_for
-from vehicle_data import (BONUS_VEHICLES, MILITARY_VEHICLES, STANDARD_VEHICLES, VEHICLE_SPECS, defense_bonus,
+from data.map_data import NODES, SITES, is_military_base
+from data.upgrade_data import get_upgrade, upgrades_for
+from data.vehicle_data import (BONUS_VEHICLES, MILITARY_VEHICLES, STANDARD_VEHICLES, VEHICLE_SPECS, defense_bonus,
                           vehicle_ability_keys, random_find_types)
 
 from .vehicle import Vehicle, recovery_cost
@@ -362,12 +363,14 @@ class ConvoyMixin:
         return True
 
     def move_convoy_cursor(self, step):
-        """Keyboard highlight: the next (+1) / previous (-1) vehicle of the convoy, wrapping round."""
+        """Keyboard highlight: the next (+1) / previous (-1) vehicle of the convoy. It stops at the first / last vehicle."""
         types = [vehicle.vehicle_type for vehicle in self.vehicles]
         if not types or self.status != "playing" or self.journey:
             return
         if self.convoy_cursor in types:
-            index = (types.index(self.convoy_cursor) + step) % len(types)
+            index = types.index(self.convoy_cursor) + step
+            if not 0 <= index < len(types):
+                return   # no wrapping: Left on the first vehicle / Right on the last one does nothing
         else:
             index = 0 if step > 0 else len(types) - 1
         self.convoy_cursor = types[index]
@@ -500,6 +503,17 @@ class ConvoyMixin:
     def fuel_reserve_fuel(self):
         """Extra fuel a search that found fuel gives: Fuel Reserve (the Fuel Tanker); 0 without it."""
         return FUEL_RESERVE_BONUS if self.has_ability("fuel_reserve") else 0
+
+    def solar_charge_day(self):
+        """Solar Charge (the Moon Rover): on a travel day whose weather is in config.SOLAR_CHARGE_FUEL (Clear +1, Heatwave +2)
+        the convoy gets that much fuel, as much as the tanks have room for. Called once per travel day from
+        travel._travel_day, after that day's weather was rolled; does nothing without the ability or in other weather."""
+        amount = SOLAR_CHARGE_FUEL.get(self.weather, 0)
+        if amount <= 0 or self.status != "playing" or self.survivors <= 0 or not self.has_ability("solar_charge"):
+            return
+        got = amount - self.gain("fuel", amount)   # what fits in the tanks
+        if got > 0:
+            self.say(compose((f"Solar Charge: +{got} fuel", "good"), " from the sun."))
 
     def scout_count(self):
         """How many Scout vehicles (Motorcycle, Dirt Bike, Scooter) are in the convoy."""
@@ -1103,6 +1117,7 @@ class ConvoyMixin:
         if not self.confirm_day_cost("repair", "REPAIR", retry=self.repair):
             return
         self.scrap -= cost
+        self.sound_manager.play_repair_sound()   # a short wrench sound (sound_data.REPAIR_SOUND*); only once every check above has passed
         for vehicle in self.vehicles:
             maximum = vehicle.stats["health"]
             restored = int(maximum * REPAIR_FRACTION * self.repair_multiplier(vehicle) + 0.5)   # Military: more for its own
@@ -1112,9 +1127,9 @@ class ConvoyMixin:
         self.improvisation_refund()   # Civilian background: some repairs give a scrap back (background_rules.py)
         self.advance_time(1, rest=True)
 
-    def damage_vehicles(self, percent, keep_one=False, quiet=False, uniform=False, report=True):
+    def damage_vehicles(self, percent, keep_one=False, quiet=False, uniform=False, report=True, after_ambush=False):
         """Damage the convoy, then remove the vehicles that are wrecked (remove_wrecks). Returns the vehicles removed.
-        `keep_one` and `quiet` are passed on.
+        `keep_one` and `quiet` are passed on, and so is `after_ambush` (the plain road ambush: a wreck's sound waits for the ambush sound).
 
         `percent` is a severity. By default it becomes a damage POOL: that % of the convoy's total maximum health (at
         least 1 point), dealt in hits of config.DAMAGE_HIT_SIZE (the last hit may be smaller), each hit on a random
@@ -1134,7 +1149,7 @@ class ConvoyMixin:
                 hit = min(vehicle.health, max(1, int(vehicle.stats["health"] * percent / 100 + 0.5)))
                 vehicle.health -= hit
                 self.last_damage.append((vehicle.vehicle_type, hit))
-            return self.remove_wrecks(keep_one=keep_one, quiet=quiet)
+            return self.remove_wrecks(keep_one=keep_one, quiet=quiet, after_ambush=after_ambush)
         total = sum(vehicle.stats["health"] for vehicle in self.vehicles)
         pool = max(1, int(total * percent / 100 + 0.5))
         count = len(self.vehicles)
@@ -1158,9 +1173,9 @@ class ConvoyMixin:
                 parts.extend([", "] if index else [])
                 parts.append((f"{kind} -{points}", "bad"))
             self.say(compose("Damage: ", *parts))
-        return self.remove_wrecks(keep_one=keep_one, quiet=quiet)
+        return self.remove_wrecks(keep_one=keep_one, quiet=quiet, after_ambush=after_ambush)
 
-    def remove_wrecks(self, keep_one=False, quiet=False):
+    def remove_wrecks(self, keep_one=False, quiet=False, after_ambush=False):
         """Take the vehicles at 0 health out of the convoy (a wreck would still give seats, cargo, speed and a driver
         slot). Returns the removed vehicles.
 
@@ -1182,6 +1197,8 @@ class ConvoyMixin:
             self.vehicles_wrecked = getattr(self, "vehicles_wrecked", 0) + 1   # destroyed, not abandoned: "Scorched Earth"
             if not quiet:
                 self.say(compose((f"The {vehicle.vehicle_type} was wrecked and left behind.", "bad")))
+        if self._say_kind != "result":   # "result" = an event choice is being resolved (travel.py): its sounds are its own (sound_data.EVENT_SOUNDS)
+            self.sound_manager.play_wreck_sound(after_ambush=after_ambush)   # once, however many vehicles went (sound_data.WRECK_SOUND*)
         self._salvage_remains(len(wrecked))   # Salvage Bay (the Car Carrier Truck), unless the carrier itself was wrecked
         if wrecked and not quiet:
             self.enforce_limits()

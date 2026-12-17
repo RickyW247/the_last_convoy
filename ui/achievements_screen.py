@@ -1,13 +1,12 @@
 """The achievements screen (drawing only): one card per achievement, paged like the missions screen. Opened from the
 pause menu (ACHIEVEMENTS), so it can be read from the title screen too. The OPEN / COMPLETED tabs filter the list like the
 missions screen's."""
-from achievement_data import ACHIEVEMENTS
-from layout.achievements_layout import achievements_layout
-from layout import page_count
+from data.achievement_data import ACHIEVEMENTS
+from layout.achievements_layout import achievement_card_layout, achievement_pages as layout_pages, achievements_layout
 from paging import filtered_achievements
 from theme import CARD_BG, GREEN, MUTED, PANEL, SCREEN_BG, WHITE, YELLOW
 from widgets import (PIX, draw_frame, draw_heading, draw_lines, draw_panel, element_font, fit_paragraph, fit_text, fit_variants,
-                     text_in_rect)
+                     text_in_rect, wrap_pixels)
 
 COUNTED = ("wins", "vehicle_types_seen", "run_stat", "lifetime_counter", "screens_visited", "win_with_stat")   # conditions that count something (shown as "2/3")
 
@@ -34,6 +33,24 @@ def card_lines(achievement, tracker, game):
         colour, earned = YELLOW, ""
     return (achievement["name"], status, colour, achievement["description"],
             f"Reward: {achievement['reward']}", earned)
+
+
+def achievement_pages(game, size):
+    """(shown, pages): the achievements the screen lists and the pages they fill. A description that does not fit on one line
+    wraps and its card grows taller, so a page holds as many cards as fit (layout.achievements_layout.achievement_pages).
+    paging.clamp_pages, the drawing and any code that counts pages must all use this, so the page numbers match the screen."""
+    tracker = getattr(game, "achievements", None)
+    if tracker is None:
+        return [], [[]]
+    g = achievements_layout(int(size[0]), int(size[1]))
+    font = element_font("achievements.card_text")
+    shown = filtered_achievements(game)
+    counts = []
+    for achievement in shown:
+        secret = achievement["secret"] and not tracker.is_complete(achievement["id"])
+        text = "A secret achievement: keep exploring to find it." if secret else achievement["description"]   # as card_lines
+        counts.append(len(wrap_pixels(text, font, g["desc_w"])))
+    return shown, layout_pages(g, counts, font.get_linesize())
 
 
 def _reward_text(achievement, reward, font, width):
@@ -72,15 +89,16 @@ def draw_achievements_screen(surface, game, buttons):
     text_in_rect(surface, fit_text(fit_variants(sub_font, sw, subtitle_variants), sub_font, sw), subtitle_rect, MUTED, sub_font)
 
     draw_panel(surface, g["list"], CARD_BG, -1)
-    shown = filtered_achievements(game)
+    shown, page_list = achievement_pages(game, size)
     completed_tab = getattr(game, "achievement_filter", "Open") == "Completed"
-    per_page = g["per_page"]
-    pages = page_count(len(shown), per_page)
+    pages = len(page_list)
     page = max(0, min(getattr(game, "achievement_page", 0), pages - 1))
     if not shown:
         text_in_rect(surface, "No completed achievements yet." if completed_tab else "Every achievement is completed.",
                      g["list"], MUTED, text_font, "center")
-    for achievement, card, parts in zip(shown[page * per_page:(page + 1) * per_page], g["cards"], g["card_parts"]):
+    for index, card in page_list[page]:
+        achievement = shown[index]
+        parts = achievement_card_layout(card, g["k"])
         name, status, colour, description, reward, earned = card_lines(achievement, tracker, game)
         complete = tracker.is_complete(achievement["id"])
         draw_panel(surface, card, (38, 49, 51), 0)
@@ -101,7 +119,7 @@ def draw_achievements_screen(surface, game, buttons):
 
         dx, dy, dw, dh = parts["description"]
         text_colour = WHITE if complete else MUTED
-        desc_font, desc_lines = fit_paragraph(description, (text_font,), dw, dh, line_gap=0)   # too long for the card: cut with "..."
+        desc_font, desc_lines = fit_paragraph(description, (text_font,), dw, dh, line_gap=0)   # still too tall for the card (only a card taller than the whole list): cut with "..."
         draw_lines(surface, desc_lines, (dx, dy, dw, dh), desc_font, text_colour, "left", 0)
 
         # The reward and the earned date share one row. The row is not split 64 / 36: the date takes only the width it

@@ -43,7 +43,14 @@ LADDER_BASE = 17 if USE_PIXEL_FONT else BASE_PX   # the logical size of body tex
 PIXEL_SIZES = (8, 16, 24, 32, 40)
 LEVEL_STEPS = {"Small": -1, "Normal": 0, "Large": 1, "Extra large": 2}
 
-_state = {"level": "Normal"}
+AUTO = "Auto"   # a text-size SETTING (not a level): the level follows the window size, see update_auto()
+# AUTO: s = min(window width / reference width, window height / reference height), the reference being the default window
+# (set_auto_reference). The level is the last one whose lower bound s reaches. HYSTERESIS keeps a window dragged along a
+# boundary from flickering between two levels: the level only changes once s is that far past the boundary.
+AUTO_BOUNDS = (("Small", 0.0), ("Normal", 0.9), ("Large", 1.60), ("Extra large", 1.85))
+AUTO_HYSTERESIS = 0.05
+
+_state = {"level": "Normal", "auto": True, "ref": (1280, 720), "size": None}   # Auto is the default setting (until a saved level or a choice turns it off)
 _listeners = []
 
 
@@ -85,16 +92,62 @@ def on_change(callback):
 
 
 def text_level():
-    """The name of the current level ("Small", "Normal", "Large" or "Extra large")."""
+    """The name of the level in use now ("Small", "Normal", "Large" or "Extra large"). With the Auto setting this is the level
+    the window size gives at the moment, so everything that draws text keeps working on a real level."""
     return _state["level"]
+
+
+def is_auto():
+    """True when the text size follows the window size (the Auto setting)."""
+    return _state["auto"]
+
+
+def text_setting():
+    """The name of the SETTING the player chose: "Auto", or the same as text_level(). Use it for the button's label and
+    for saving; use text_level() for the level actually drawn."""
+    return AUTO if _state["auto"] else _state["level"]
+
+
+def set_auto_reference(width, height):
+    """The window size (the game's default window) that counts as the Normal level for Auto."""
+    _state["ref"] = (max(1, int(width)), max(1, int(height)))
+
+
+def auto_level_for(width, height, current=None):
+    """The level the Auto setting gives a window of this size. `current` (a level name) makes the boundary sticky: the level
+    only moves to a neighbour once the window is AUTO_HYSTERESIS past the boundary."""
+    ref_w, ref_h = _state["ref"]
+    s = min(width / ref_w, height / ref_h)
+    names = [name for name, _low in AUTO_BOUNDS]
+    index = 0
+    for i, (_name, low) in enumerate(AUTO_BOUNDS):
+        if s >= low:
+            index = i
+    if current in names:
+        now = names.index(current)
+        if index > now and s < AUTO_BOUNDS[now + 1][1] + AUTO_HYSTERESIS:
+            index = now
+        elif index < now and s >= AUTO_BOUNDS[now][1] - AUTO_HYSTERESIS:
+            index = now
+    return names[index]
+
+
+def update_auto(width, height):
+    """Call once per frame with the window size (main.py does). Remembers the size, and while the Auto setting is on moves the
+    level to the one that size gives. Changing the level calls the listeners, like any other change. Returns True if the
+    level changed."""
+    _state["size"] = (width, height)
+    if not _state["auto"]:
+        return False
+    return _set_level(auto_level_for(width, height, _state["level"]))
 
 
 def text_scale():
     return dict(TEXT_LEVELS)[_state["level"]]
 
 
-def set_text_level(name):
-    """Choose a level by name. Returns True if it changed."""
+def _set_level(name):
+    """Make `name` the level in use and tell the listeners. Returns True if it changed."""
     if name not in dict(TEXT_LEVELS) or name == _state["level"]:
         return False
     _state["level"] = name
@@ -103,11 +156,28 @@ def set_text_level(name):
     return True
 
 
+def set_text_level(name):
+    """Choose a setting by name: a level ("Small" ... "Extra large"), which switches Auto off, or AUTO, which switches it on
+    (the level then follows the window size, starting right away if the window size is known). Returns True if anything
+    changed (the setting or the level in use)."""
+    if name == AUTO:
+        was_auto = _state["auto"]
+        _state["auto"] = True
+        moved = update_auto(*_state["size"]) if _state["size"] else False
+        return moved or not was_auto
+    if name not in dict(TEXT_LEVELS):
+        return False
+    was_auto = _state["auto"]
+    _state["auto"] = False
+    return _set_level(name) or was_auto
+
+
 def cycle_text_level(step=1):
-    """The next (+1) or previous (-1) level, wrapping round. Returns the new level's name."""
-    names = [name for name, _scale in TEXT_LEVELS]
-    set_text_level(names[(names.index(_state["level"]) + step) % len(names)])
-    return _state["level"]
+    """The next (+1) or previous (-1) setting: Small, Normal, Large, Extra large, Auto, then round again. Returns the new
+    setting's name (text_setting(): it can be "Auto")."""
+    names = [name for name, _scale in TEXT_LEVELS] + [AUTO]
+    set_text_level(names[(names.index(text_setting()) + step) % len(names)])
+    return text_setting()
 
 
 def _snap(target):

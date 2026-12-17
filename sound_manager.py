@@ -9,7 +9,7 @@ import pygame
 
 from config import TYPING_SOUND_INTERVAL_MS
 from platform_web import IS_WEB
-from sound_data import (   # the data lives in sound_data.py; re-exported here so older imports keep working
+from data.sound_data import (   # the data lives in sound_data.py; re-exported here so older imports keep working
     BUTTON_CLICK_SOUNDS, DEFAULT_CLICK, BUTTON_CLICK_FOLDER, TYPING_SOUND_FOLDER,
     TYPING_SOUND_PATTERN, TYPING_SOUND_COUNT, LOOP_SOUNDS, LOOP_SOUND_FOLDER, LOOP_FADE_IN_MS,
     LOOP_FADE_OUT_MS, ZOMBIE_SOUND_FOLDER, ZOMBIE_SOUND_PATTERN, ZOMBIE_SOUND_COUNT,
@@ -19,7 +19,9 @@ from sound_data import (   # the data lives in sound_data.py; re-exported here s
     EVENT_SFX_FADE_PREFIXES, EVENT_BED_GAIN, EVENT_BED_LOOPS, EVENT_BED_FADE_IN_MS,
     DEFAULT_EVENT_SOUND, EVENT_SOUNDS, EVENT_TRIGGER_SOUNDS, EVENT_SOUND_DURATIONS, EVENT_LOOP_SECONDS,
     PRELOAD_GROUPS, EVENT_PRELOAD, EVENT_TRIGGER_PRELOAD, MISSION_PRELOAD, BACKGROUND_PRELOAD, EVENT_GROUP_PRELOAD,
-    loop_seconds_for_event,
+    loop_seconds_for_event, REPAIR_SOUND, REPAIR_SOUND_SECONDS, REPAIR_SOUND_FADE_MS,
+    SCAVENGE_SOUND, SCAVENGE_SOUND_SECONDS, SCAVENGE_SOUND_FADE_MS, SCAVENGE_ZIPPER_SOUND, SCAVENGE_ZIPPER_GAP_MS, WRECK_SOUND, WRECK_SOUND_SECONDS, WRECK_SOUND_FADE_MS,
+    AMBUSH_SOUND, AMBUSH_SOUND_SECONDS, AMBUSH_SOUND_FADE_MS,
     seconds_for_event, cue_for_event, cue_for_choice, EVENT_CHOICE_SOUNDS, cue_list, _normal_label,
     _label_to_file,
 )
@@ -52,6 +54,9 @@ class SoundManager:
         self.horde_failed = set()
         self._preload_queue = []              # [(kind, key)] still to load, the next one LAST (see update_preload)
         self._requested_groups = set()        # PRELOAD_GROUPS names already queued
+        self._effect_fades = []               # (channel, Sound, stop time in ms, fade ms) of the play_effect sounds that are timed (see update_effects)
+        self._effect_pending = []             # (start time in ms, name, seconds, fade ms, tag) of the play_effect sounds that start later (delay_ms)
+        self._effect_channels = {}            # tag -> (channel, Sound) of the last play_effect sound started under that tag (see fade_effect)
         self._sound_by_path = {}              # path -> Sound, so two effects on one file (the soft jingle) share one copy in memory
         self.zombie_layers = [self.new_zombie_layer() for _ in range(min(ZOMBIE_LAYERS, ZOMBIE_MAX_LAYERS))]   # one dict per layer (see set_zombies)
         self.horde_sounds = {}                # HORDE_SECTIONS name -> (Sound, loops, gain)
@@ -513,6 +518,7 @@ class SoundManager:
         """Load the requested sounds (request_group) in the background of the main loop: call it every frame. It loads at least one sound per
         call and keeps going until `budget_ms` is used up (one big file can still take longer than that, it is a single
         read). Returns how many are still waiting (0 = everything is loaded, the call is then free)."""
+        self.update_effects()   # (the timed fade-outs of play_effect ride on this per-frame call)
         if not self.initialized or not self._preload_queue:
             return 0
         start = time.perf_counter()
@@ -577,6 +583,98 @@ class SoundManager:
         self.event_sfx_sound = sound
         self.event_sfx_name = name if self.event_sfx_channel is not None else None   # no free channel: try again next frame
         self.event_sfx_paused = False
+
+    def play_effect(self, name, seconds=None, fade_ms=0, delay_ms=0, tag=None):
+        """Play the EVENT_SFX effect `name` once, right now, for something that is not an event popup (a button's action, such
+        as the wrench of REPAIR). Unlike set_event_sfx it has no popup clock: it plays on any free channel, so it never cuts an
+        open popup's sound and is never cut by it. With `seconds` it plays for that long, then fades out over `fade_ms` (0: it
+        just stops); without, it plays to its end. With `delay_ms` it starts that long from now instead (update_effects starts
+        it). It does nothing while a copy of it is still playing, so it never stacks. It follows the sound-effect volume and the
+        enabled switch. With `tag` the channel is remembered under that tag, so fade_effect(tag) can fade just this
+        sound out early. Returns True when it started (or was queued)."""
+        if not self.initialized or not self.enabled:
+            return False
+        if delay_ms > 0:
+            self._effect_pending.append((pygame.time.get_ticks() + int(delay_ms), name, seconds, fade_ms, tag))
+            return True
+        loaded = self.get_event_sfx(name)   # loads the file now if the preload queue has not got to it yet
+        if loaded is None:
+            return False
+        sound, gain = loaded
+        if sound.get_num_channels() > 0:
+            return False
+        sound.set_volume(self.volume * gain)
+        channel = sound.play()
+        if channel is None:   # no free channel
+            return False
+        if tag is not None:
+            self._effect_channels[tag] = (channel, sound)
+        if seconds is not None:
+            self._effect_fades.append((channel, sound, pygame.time.get_ticks() + int(seconds * 1000), int(fade_ms)))
+        return True
+
+    def play_repair_sound(self):
+        """The sound of REPAIR (Game.repair): REPAIR_SOUND for REPAIR_SOUND_SECONDS, then a fade of REPAIR_SOUND_FADE_MS (sound_data.py)."""
+        return self.play_effect(REPAIR_SOUND, seconds=REPAIR_SOUND_SECONDS, fade_ms=REPAIR_SOUND_FADE_MS)
+
+    def play_scavenge_sound(self):
+        """The sound of SCAVENGE (Game.scavenge): SCAVENGE_SOUND for SCAVENGE_SOUND_SECONDS, then a fade of SCAVENGE_SOUND_FADE_MS, then the
+        SCAVENGE_ZIPPER_SOUND (sound_data.py)."""
+        started = self.play_effect(SCAVENGE_SOUND, seconds=SCAVENGE_SOUND_SECONDS, fade_ms=SCAVENGE_SOUND_FADE_MS, tag="scavenge")
+        if started:   # then the zipper, once the wrench has played its seconds and faded out
+            delay = int(SCAVENGE_SOUND_SECONDS * 1000) + SCAVENGE_SOUND_FADE_MS + SCAVENGE_ZIPPER_GAP_MS
+            self.play_effect(SCAVENGE_ZIPPER_SOUND, delay_ms=delay, tag="scavenge_zipper")
+        return started
+
+    def fade_effect(self, tag, fade_ms=500):
+        """Fade out the play_effect sound started under `tag` (if it is still playing) over `fade_ms`. Does nothing when it
+        already ended, so it is safe to call whenever."""
+        entry = self._effect_channels.pop(tag, None)
+        if not self.initialized or entry is None:
+            return
+        channel, sound = entry
+        if self.channel_plays(channel, sound):
+            channel.fadeout(int(fade_ms))
+
+    def stop_scavenge_sound(self):
+        """The result popup of SCAVENGE was closed (OK): fade the scavenge sound out (and drop the zipper if it has not started) (SCAVENGE_SOUND_FADE_MS) if it still plays."""
+        self.fade_effect("scavenge", SCAVENGE_SOUND_FADE_MS)
+        self._effect_pending = [e for e in self._effect_pending if e[4] != "scavenge_zipper"]   # the zipper has not started yet: it never will
+        self.fade_effect("scavenge_zipper", SCAVENGE_SOUND_FADE_MS)   # or it is playing: fade it too
+
+    def play_wreck_sound(self, after_ambush=False):
+        """The sound of a vehicle being wrecked (Game.remove_wrecks): WRECK_SOUND for WRECK_SOUND_SECONDS, then a fade of WRECK_SOUND_FADE_MS (sound_data.py).
+        `after_ambush`: the plain road ambush's sound was just started (play_ambush_sound), so this one waits until it is over."""
+        delay = int(AMBUSH_SOUND_SECONDS * 1000) + AMBUSH_SOUND_FADE_MS if after_ambush else 0
+        return self.play_effect(WRECK_SOUND, seconds=WRECK_SOUND_SECONDS, fade_ms=WRECK_SOUND_FADE_MS, delay_ms=delay)
+
+    def play_ambush_sound(self):
+        """The sound of the plain road ambush (travel.py ambush()): AMBUSH_SOUND for AMBUSH_SOUND_SECONDS, then a fade of AMBUSH_SOUND_FADE_MS (sound_data.py)."""
+        return self.play_effect(AMBUSH_SOUND, seconds=AMBUSH_SOUND_SECONDS, fade_ms=AMBUSH_SOUND_FADE_MS)
+
+    def update_effects(self):
+        """Start the queued play_effect sounds whose time has come (delay_ms), and fade out (or stop) the timed ones whose time is up.
+        update_preload() calls this every frame, so the main loop needs nothing extra; it is free when nothing is waiting."""
+        if not self._effect_fades and not self._effect_pending:
+            return
+        now = pygame.time.get_ticks()
+        if self._effect_pending:
+            due = [entry for entry in self._effect_pending if now >= entry[0]]
+            self._effect_pending = [entry for entry in self._effect_pending if now < entry[0]]
+            for _start, name, seconds, fade_ms, tag in due:
+                self.play_effect(name, seconds=seconds, fade_ms=fade_ms, tag=tag)
+        waiting = []
+        for entry in self._effect_fades:
+            channel, sound, stop_at, fade_ms = entry
+            if not self.channel_plays(channel, sound):
+                continue   # it ended on its own, or was cut by stop_all()
+            if now < stop_at:
+                waiting.append(entry)
+            elif fade_ms > 0:
+                channel.fadeout(fade_ms)
+            else:
+                channel.stop()
+        self._effect_fades = waiting
 
     def set_event_bed(self, name, active=True, hold=False, fade_ms=None):
         """Like set_event_sfx, but for the ambient layer that plays UNDER another effect (see EVENT_BED_GAIN). It has its own
@@ -782,6 +880,7 @@ class SoundManager:
         """Stop currently playing sound effects."""
         if self.initialized:
             pygame.mixer.stop()
+            self._effect_pending.clear()   # (and the ones queued to start later)
 
     def shutdown(self):
         """Stop sound effects and clear loaded sounds."""
@@ -801,6 +900,9 @@ class SoundManager:
             self._preload_queue.clear()
             self._requested_groups.clear()
             self._sound_by_path.clear()
+            self._effect_fades.clear()
+            self._effect_pending.clear()
+            self._effect_channels.clear()
             self.zombie_layers.clear()
             self.horde_sounds.clear()
             self.horde_channel = None

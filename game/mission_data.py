@@ -21,6 +21,10 @@ Multi-stage missions: instead of "objectives", give a mission a "stages" list. E
 mission's own "rewards" are paid after the last one. The missions screen shows the current stage's objectives (see
 MissionManager._stage_view). Mission events (mission_event_data.py) are tied in with an "event" objective.
 
+A stage may add "reveals": "launch_pad": that secret map stop (map_data.show_launch_pad) is added to the map when the stage starts
+(MissionManager._set_stage, so also when a save is loaded at or after that stage; savegame.load_into shows it before it checks stops).
+An event objective may add "at_node_flag": it only opens while the convoy is at a stop whose map_data node has that flag.
+
 Supported objective types:
 - collection: Collect a specified amount of fuel, food, water, or scrap.
 - destination: Reach a specific map stop ("stop_id"), any of several
@@ -538,17 +542,24 @@ MISSIONS = [
             },
             {
                 "title": "The Launch Pad",
-                "description": "The Starship stands on the coast, beyond City 4. Get Elon there, choose who flies with him "
-                               "and ready it for launch before the horde arrives. When it lifts off with him aboard, "
+                "description": "With Elon aboard, a new road has appeared on the map: a spur just west of City 4 leads to "
+                               "his launch pad. Get him there, choose who flies with him "
+                               "and ready the Starship before the horde arrives. When it lifts off with him aboard, "
                                "the mission is won: he does not need the ship. Everybody aboard escapes with him, but the "
                                "more people you send, the riskier the launch.",
+                # The Launch Pad is a secret stop (map_data.LAUNCH_PAD): "reveals" puts it on the map when this stage starts, i.e.
+                # once Elon is aboard, and not before.
+                "reveals": "launch_pad",
                 "objectives": [
-                    {"type": "travel", "target": 2, "description": "Complete 2 journeys"},
-                    {"type": "destination", "min_axis": 430, "target": 1, "description": "Reach City 4"},
+                    {"type": "destination", "node_flag": "launch_pad", "target": 1, "description": "Reach the Launch Pad"},
                     # The loading event comes first (an event objective opens in order, once the others are met): its
                     # choice is remembered as a mission flag that the launch pad reads (event_manager.py, Rocket Man section).
-                    {"type": "event", "event_id": "rocket_loading", "target": 1, "description": "Choose who flies"},
+                    # "at_node_flag": the events only open while the convoy is AT the pad (also after a \"Not yet\", which
+                    # brings them back at the next stop that is the pad, not at City 4).
+                    {"type": "event", "event_id": "rocket_loading", "target": 1, "description": "Choose who flies",
+                     "at_node_flag": "launch_pad"},
                     {"type": "event", "event_id": "rocket_launch_pad", "target": 1, "description": "Launch the rocket",
+                     "at_node_flag": "launch_pad",
                      "guards": "elon_musk"},   # losing him before liftoff fails the mission; his liftoff does not
                 ],
             },

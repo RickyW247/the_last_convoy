@@ -5,8 +5,15 @@ in a row of its own along the bottom.
 
 background_info_layout is the read-only version shown during a run (the HUD's background icon button, or the B key): the
 shared frame (HUD above, one panel with a header, the details box as the body and a button row with BACK), with the same
-details box, with the icon the same size as on the selection screen (the same ICON_SHARE / ICON_MAX limits)."""
-from background_data import PLACEHOLDER_NOTE
+details box, with the icon the same size as on the selection screen (the same ICON_SHARE / ICON_MAX limits).
+
+WIDE, SHORT WINDOWS: normally the six cards sit in a grid above the details box. When the text area is at least COLUMN_MIN_RATIO
+times wider than it is tall (the shape matters, not the height alone), the cards become one column on the left (each card shows its
+background's icon at its left, see Button.icon) that fills the height of the text area and the details box takes the rest of the width, full height ("cards_column" is True then). The column is
+only used when its cards stay at least COLUMN_CARD_MIN_H high and the box stays at least COLUMN_DETAIL_MIN_W wide; otherwise the
+grid stays. The cards keep their list
+order, so the keyboard focus (Tab / arrows walk the list) needs no change."""
+from data.background_data import PLACEHOLDER_NOTE
 from layout_sizes import layout_size
 from .title_layout import lore_layout
 from .frame_layout import screen_frame
@@ -24,6 +31,11 @@ ICON_MIN = 56
 TEXT_MIN = 240
 ICON_GAP = 12
 DETAIL_PAD = layout_size("background.detail_pad")
+COLUMN_MIN_RATIO = layout_size("background.column_min_ratio")   # text area width / height at which the cards switch to a column
+COLUMN_W = layout_size("background.column_w")               # the card column's width (at most COLUMN_MAX_SHARE of the text area)
+COLUMN_MAX_SHARE = 0.3
+COLUMN_CARD_MIN_H = 28      # the column is not used when its cards would be shorter than this
+COLUMN_DETAIL_MIN_W = 400   # ... or when the details box beside it would be narrower than this
 INFO_BACK_W = 150   # the read-only screen's BACK button (text-scaled px)
 
 
@@ -64,7 +76,19 @@ def background_layout(width, height, count=6):
     top = y + rows * (card_h + gap)
     g["cards"] = cards
     g["detail"] = (x, top, w, max(1, y + h - top))
+    g["cards_column"] = False
     g["k"] = k
+
+    # A wide, short window (by the shape of the text area, whatever the text size): the cards go into a column on the left and
+    # the details box gets the full height beside it.
+    if w >= h * COLUMN_MIN_RATIO:
+        column_card_h = min((h - gap * (count - 1)) // count, tpx(layout_size("background.card_max_h"), k))
+        column_w = min(tpx(COLUMN_W, k) + column_card_h, int(w * COLUMN_MAX_SHARE))   # + the icon at each card's left (about one card height)
+        detail_w = w - column_w - gap
+        if column_card_h >= tpx(COLUMN_CARD_MIN_H, k) and detail_w >= tpx(COLUMN_DETAIL_MIN_W, k):
+            g["cards"] = [(x, y + i * (column_card_h + gap), column_w, column_card_h) for i in range(count)]
+            g["detail"] = (x + column_w + gap, y, detail_w, h)
+            g["cards_column"] = True
 
     g.update(_detail_split(g["detail"], k))
     return g

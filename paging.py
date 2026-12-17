@@ -5,9 +5,8 @@ missions and achievements page numbers, and main.py calls it once per frame (aft
 leaves the page past the end). The upgrade table's page is kept by upgrade_page / turn_upgrade_page (upgrade_page also
 drops a page turn that no longer belongs to the selection).
 """
-from achievement_data import ACHIEVEMENTS
+from data.achievement_data import ACHIEVEMENTS
 from layout import missions_layout, page_count, survivors_layout, vehicles_layout
-from layout.achievements_layout import achievements_layout
 from layout.upgrade_layout import upgrade_layout
 
 
@@ -50,8 +49,13 @@ def clamp_pages(game, size):
         pages = page_count(len(filtered_missions(game)), missions_layout(int(size[0]), int(size[1]))["per_page"])
         game.mission_page = max(0, min(game.mission_page, pages - 1))
     elif game.screen == "achievements":
-        pages = page_count(len(filtered_achievements(game)), achievements_layout(int(size[0]), int(size[1]))["per_page"])
+        from ui.achievements_screen import achievement_pages   # lazy: ui imports paging; the pages depend on how descriptions wrap
+        pages = len(achievement_pages(game, size)[1])   # cards grow with their wrapped text, so the page count is not len / per_page
         game.achievement_page = max(0, min(getattr(game, "achievement_page", 0), pages - 1))
+    elif game.screen == "instructions":
+        from ui.instructions_screen import instruction_page_count   # lazy: ui imports paging; the pages depend on the window size
+        game.instructions_total = pages = instruction_page_count(size)   # sections split into "(continued)" pages: the count changes with the window
+        game.instructions_page = max(0, min(getattr(game, "instructions_page", 0), pages - 1))
 
 
 def upgrade_page(game, size):

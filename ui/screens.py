@@ -6,7 +6,7 @@ from widgets import PIX, draw_frame, draw_panel
 
 import savegame
 import settings_store
-import story_data as story
+import data.story_data as story
 from layout.menus_layout import saves_layout
 from .common import CARD_BG, draw_paragraph, SCREEN_BG
 from .convoy_ui import draw_scene_art
@@ -18,12 +18,12 @@ from layout import (
     popup_layout, settings_layout, title_layout,
 )
 from .map_system import draw_map, draw_map_info
-from theme import ACCESS, BLUE, DARK, GREEN, MUTED, PANEL, RED, WHITE, YELLOW
+from theme import ACCESS, BLUE, DARK, GREEN, MUTED, PANEL, PANEL_LIGHT, RED, WHITE, YELLOW
 from theme import ANTIALIAS
 from textscale import text_k, tpx
 from widgets import (
-    element_font, draw_bar, draw_heading, draw_lines, draw_text, fit_paragraph, fit_text, fit_variants, pick_font,
-    text_in_rect, wrap_pixels,
+    element_font, ellipsize, draw_bar, draw_heading, draw_lines, draw_text, fit_paragraph, fit_text, fit_variants,
+    pick_font, text_in_rect, wrap_pixels,
 )
 
 
@@ -55,8 +55,10 @@ def _slot_lines(number, summary, pending):
         title, colour = f"SLOT {number}: DAY {summary['day']} - {summary['location']}", WHITE
         extra = ", sandbox" if summary["sandbox"] else ""
         background = f"{summary['background']}: " if summary.get("background") else ""
+        # Two paragraphs (the "\n"): what is saved, then when. draw_saves_page wraps each one on its own, so the date and
+        # time stay together on a line of their own.
         detail = (f"{background}{summary['survivors']} survivors, {summary['vehicles']} vehicles, "
-                  f"{summary['difficulty']}{extra}. Saved {summary['saved_at']}")
+                  f"{summary['difficulty']}{extra}.\nSaved {summary['saved_at']}")
         detail_colour = MUTED
     if pending and pending[1] == number - 1:
         detail, detail_colour = {
@@ -65,6 +67,27 @@ def _slot_lines(number, summary, pending):
             "delete": "Delete this save for good? Press CONFIRM.",
         }[pending[0]], YELLOW
     return title, colour, detail, detail_colour
+
+
+def _slot_detail_lines(detail, font, width, room):
+    """The lines of a slot card's detail text, at most `room` of them. The detail wraps onto more lines instead of being cut
+    with "...". Its paragraphs (split at "\\n": what is saved, then "Saved <date and time>") are wrapped one by one, so a
+    paragraph is never merged into the one before it (the date stays together on a line of its own). When all the lines do
+    not fit, an earlier paragraph gives way first (it is cut, with "..." on its last line) so that each later paragraph keeps
+    a line; only then is the last one cut."""
+    paragraphs = detail.split("\n")
+    lines = []
+    for i, paragraph in enumerate(paragraphs):
+        left = room - len(lines)
+        if left <= 0:
+            break
+        allowed = max(1, left - (len(paragraphs) - 1 - i))   # leave a line for every paragraph still to come
+        wrapped = wrap_pixels(paragraph, font, width) or [""]
+        if len(wrapped) > allowed:
+            wrapped = wrapped[:allowed]
+            wrapped[-1] = ellipsize(wrapped[-1], font, width)
+        lines += wrapped
+    return lines
 
 
 def draw_saves_page(surface, game, buttons):
@@ -79,8 +102,21 @@ def draw_saves_page(surface, game, buttons):
         title, colour, detail, detail_colour = _slot_lines(i + 1, summaries[i], game.save_pending)
         x, y, w, h = slot["info"]
         font = element_font("saves.slot")
-        text_in_rect(surface, title, (x, y + h // 2 - font.get_linesize(), w, font.get_linesize()), colour, font)
-        text_in_rect(surface, detail, (x, y + h // 2, w, font.get_linesize()), detail_colour, font)
+        line_h = font.get_linesize()
+        # The space between lines is layout_sizes.GAPS["saves.line"], but in a card too short for all the lines at that spacing
+        # it shrinks (down to nothing) before any line is dropped: the "Saved ..." line is the last thing to go.
+        gap_px = tpx(line_gap("saves.line"), g["k"])
+        count = 1 + len(_slot_detail_lines(detail, font, w, 99))   # the title and every detail line, wrapped to the width
+        while gap_px > 0 and count * line_h + (count - 1) * gap_px > h - 4:
+            gap_px -= 1
+        step = line_h + gap_px
+        room = max(1, (h - 4 + gap_px) // step - 1)   # detail lines that fit under the title in this card
+        lines = _slot_detail_lines(detail, font, w, room)
+        count = 1 + len(lines)
+        top = y + (h - (count * line_h + (count - 1) * gap_px)) // 2   # title + detail lines, centred in the card
+        text_in_rect(surface, title, (x, top, w, line_h), colour, font)
+        for n, line in enumerate(lines):
+            text_in_rect(surface, line, (x, top + (n + 1) * step, w, line_h), detail_colour, font)
     note, note_colour = game.save_message, YELLOW
     if not note:
         note, note_colour = savegame.save_problem(game) or "Pick a slot to save to or load from.", MUTED
@@ -347,10 +383,15 @@ def draw_difficulty_screen(surface, game, buttons):
         the visible stat lines, blurb lines and whether CURRENT shows. The blurb's font is chosen once, at the minimum gap
         (`text_font` passes it on), so a larger gap never makes the text smaller; it only spreads the lines out."""
         level = DIFFICULTIES[name]
-        parts = menu_card_layout(g["cards"][i], g["k"])
+        parts = menu_card_layout(g["cards"][i], g["k"], g["stacked"])
         is_current = name == game.difficulty
         bx, by, bw, bh = parts["body"]
         font = stat_font
+        if text_font is None:
+            # The blurb and CURRENT use the 16 px font when they fit what is left of the card (CURRENT's line reserved).
+            # CURRENT's line is reserved on every card (not only the current one), so picking another difficulty
+            # never changes the font or the line spacing.
+            text_font = element_font("difficulty.blurb")
         y, shown = by + section - 4, 0   # `section` (4 = the old tight spacing) is the space between name, stats and description
         for number, line in enumerate(stat_lines(level)):
             if y + font.get_linesize() > by + bh:
@@ -362,21 +403,16 @@ def draw_difficulty_screen(surface, game, buttons):
                           (245, 180, 170) if name == SECRET_DIFFICULTY else WHITE, font)   # a warm, reddish white on Extra Hard
             y += font.get_linesize() + line_gap
             shown += 1
-        if text_font is None:
-            # The blurb and CURRENT use the 16 px font when they fit what is left of the card (CURRENT's line reserved).
-            left = by + bh - (y + section)
-            # CURRENT's line is reserved on every card (not only the current one), so picking another difficulty
-            # never changes the font or the line spacing.
-            text_font = element_font("difficulty.blurb")
-        blurb_lines = len(wrap_pixels(level["blurb"], text_font, bw))
-        blurb_visible = lines_visible(blurb_lines, text_font, y + section, by + bh, line_gap)
+        tx, tw, ty = bx, bw, y + section
+        blurb_lines = len(wrap_pixels(level["blurb"], text_font, tw))
+        blurb_visible = lines_visible(blurb_lines, text_font, ty, by + bh, line_gap)
         if draw:
-            y = draw_paragraph(surface, level["blurb"], bx, y + section, bw, MUTED, text_font, limit=by + bh, line_gap=line_gap)
+            y = draw_paragraph(surface, level["blurb"], tx, ty, tw, MUTED, text_font, limit=by + bh, line_gap=line_gap)
         else:
-            y = y + section + blurb_lines * (text_font.get_linesize() + line_gap)
+            y = ty + blurb_lines * (text_font.get_linesize() + line_gap)
         current_visible = y + text_font.get_linesize() <= by + bh   # room for the CURRENT line, on every card
         if draw and is_current and current_visible:
-            draw_text(surface, "CURRENT", bx, y + 2, YELLOW, text_font)
+            draw_text(surface, "CURRENT", tx, y + 2, YELLOW, text_font)
         return (shown, blurb_visible, current_visible), text_font
 
     # The line gap is a minimum (GAPS["difficulty.text"]) that grows up to GAPS["difficulty.text_max"] when the window
@@ -407,11 +443,11 @@ def draw_difficulty_screen(surface, game, buttons):
         if name == SECRET_DIFFICULTY:   # the secret level looks dangerous: blood-red panel, thick red frame, red name
             draw_panel(surface, card, (88, 30, 30) if is_current else (62, 24, 24), 0)
             draw_frame(surface, card, RED, (3 if is_current else 2) * PIX)
-            draw_heading(surface, name.upper(), menu_card_layout(card, g["k"])["name"], RED, element="difficulty.card_name")
+            draw_heading(surface, name.upper(), menu_card_layout(card, g["k"], g["stacked"])["name"], RED, element="difficulty.card_name")
         else:
             draw_panel(surface, card, (46, 68, 74) if is_current else CARD_BG, 0)
             draw_frame(surface, card, BLUE if is_current else (70, 82, 86), (2 if is_current else 1) * PIX)
-            draw_heading(surface, name.upper(), menu_card_layout(card, g["k"])["name"], GREEN if is_current else WHITE,
+            draw_heading(surface, name.upper(), menu_card_layout(card, g["k"], g["stacked"])["name"], GREEN if is_current else WHITE,
                          element="difficulty.card_name")
         place_card(i, name, card_gap, True, at_minimum[i][1], card_section)
 
@@ -520,8 +556,30 @@ def draw_title_screen(surface, game, buttons):
                      g["hint"], MUTED, hint_font, "center")
 
 
+def scroll_lore(game, lines=0, pages=0, home=False, end=False):
+    """Scroll the lore text (the mouse wheel, Up / Down, PgUp / PgDn, Home / End: main.py calls this). Positive `lines` / `pages`
+    scroll down. Returns False, and does nothing, when the whole story fits (nothing to scroll), so those keys keep their
+    usual job then. draw_lore_screen records the scroll range and the line height each frame (game.lore_scroll_max, lore_step,
+    lore_page)."""
+    top = getattr(game, "lore_scroll_max", 0)
+    if top <= 0:
+        return False
+    now = getattr(game, "lore_scroll", 0)
+    if home:
+        now = 0
+    elif end:
+        now = top
+    else:
+        now += lines * getattr(game, "lore_step", 24) + pages * getattr(game, "lore_page", 120)
+    game.lore_scroll = max(0, min(top, now))
+    game.lore_glide = False   # the player took over: no more gliding to the bottom
+    game.lore_manual = game.lore_scroll < top   # scrolled away from the end: stop following the typing until it is back there
+    return True
+
+
 def draw_lore_screen(surface, game, buttons):
-    """The story: why the convoy must reach the Pacific Coast, placed by lore_layout."""
+    """The story: why the convoy must reach the Pacific Coast, placed by lore_layout. The text keeps its size: a story that
+    does not fit the box scrolls (wheel, Up / Down, PgUp / PgDn, Home / End) and shows a thin scroll bar on the right."""
     g = lore_layout(*surface.get_size())
     k = text_k(*surface.get_size())
     surface.fill(SCREEN_BG)
@@ -529,8 +587,11 @@ def draw_lore_screen(surface, game, buttons):
     draw_heading(surface, story.LORE_TITLE, g["heading"], YELLOW, None, "center", element="lore.heading")
     rect = pygame.Rect(g["text"])
     font = element_font("lore.text")   # one size, set in layout_sizes.py: the story never shrinks to fit
-    # A story font bigger than the button / body size gets a wider column.
-    width = min(rect.w, tpx(1300 if font.get_height() > element_font("button").get_height() else 820, k))
+    # Column width: as wide as the box allows (less a gutter for the scroll bar on each side, so the text stays centred),
+    # but at most ~60 characters so lines stay readable in a big window. The cap follows the font, not the text-size scale k.
+    bar_w = max(3, tpx(4, k))
+    gutter = bar_w + 4
+    width = min(rect.w - 2 * gutter, font.size("M")[0] * 60)
     x = rect.x + (rect.w - width) // 2
     paragraphs = [" ".join(p.split()) for p in story.LORE]   # whitespace-normalised, as Game.lore_revealed counts them
     gap = tpx(18, k)   # between paragraphs
@@ -542,34 +603,74 @@ def draw_lore_screen(surface, game, buttons):
     step = font.get_linesize() + spacing
     typing = not game.lore_typing_done()
     counts = game.lore_revealed()
+    if not any(counts):   # the typing is starting (again): back to the top, and follow the typing
+        game.lore_scroll, game.lore_manual, game.lore_glide, game.lore_was_typing = 0, False, False, False
     if ACCESS["reduce_motion"]:
         # Reduce motion: no letter-by-letter typing. A paragraph appears whole the moment its first character
         # would have been typed, so the paragraphs show one at a time. The typing sound and the pauses are
         # unchanged (they come from Game.update_lore), and SPACE still skips ahead.
         counts = [len(p) if typed > 0 else 0 for p, typed in zip(paragraphs, counts)]
-    y = rect.y
-    cursor = (x, rect.y)
+
+    # Pass 1: lay the text out in "content" coordinates (0 = top of the story) and find the cursor.
+    drawn = []   # (text, content y)
+    y = 0
+    cursor = (x, 0)
     for paragraph, typed in zip(paragraphs, counts):
         lines = wrap_pixels(paragraph, font, width)
-        if typed > 0 or y == rect.y:
+        if typed > 0 or y == 0:
             cursor = (x, y)   # an empty first paragraph: the cursor waits at the start of the text
         used = 0   # characters of the paragraph before this line (a line break stands for one space)
         for line in lines:
             shown = max(0, min(len(line), typed - used))
-            if shown > 0 and y < rect.bottom:
-                draw_text(surface, line[:shown], x, y, WHITE, font)
+            if shown > 0:
+                drawn.append((line[:shown], y))
                 cursor = (x + font.size(line[:shown])[0], y)
             used += len(line) + 1
             y += step
         y += gap
+    # The scroll range comes from the WHOLE story (not only what is typed yet), so the scroll bar does not jump while typing.
+    total = 0
+    for paragraph in paragraphs:
+        total += len(wrap_pixels(paragraph, font, width)) * step + gap
+    total -= gap
+    top = max(0, total - rect.h)
+    game.lore_scroll_max, game.lore_step, game.lore_page = top, step, max(step, rect.h - step)
+    scroll = max(0, min(top, getattr(game, "lore_scroll", 0)))
+    if getattr(game, "lore_was_typing", False) and not typing:   # the typing just ended (it ran out, or SPACE / ENTER skipped it)
+        game.lore_manual, game.lore_glide = False, True   # show the end of the story
+    game.lore_was_typing = typing
+    if typing and not getattr(game, "lore_manual", False):
+        scroll = max(scroll, min(top, cursor[1] + step - rect.h))   # follow the line being typed
+    elif getattr(game, "lore_glide", False):
+        scroll = top if ACCESS["reduce_motion"] else min(top, scroll + max(2, (top - scroll) // 4))   # slide down to the bottom
+        if scroll >= top:
+            game.lore_glide = False
+    game.lore_scroll = scroll
+
+    # Pass 2: draw, clipped to the text box.
+    old_clip = surface.get_clip()
+    surface.set_clip(rect)
+    for text, ty in drawn:
+        if ty + step > scroll and ty - scroll < rect.h:
+            draw_text(surface, text, x, rect.y + ty - scroll, WHITE, font)
     if (typing and not ACCESS["reduce_motion"]) or (pygame.time.get_ticks() // LORE_CURSOR_BLINK_MS) % 2 == 0:   # solid while typing (blinks throughout with reduce motion)
         cw = max(2, font.size("M")[0] // 2)
-        pygame.draw.rect(surface, YELLOW, (cursor[0] + 2, cursor[1] + 2, cw, max(2, font.get_linesize() - 4)))
+        pygame.draw.rect(surface, YELLOW, (cursor[0] + 2, rect.y + cursor[1] - scroll + 2, cw, max(2, font.get_linesize() - 4)))
+    surface.set_clip(old_clip)
+
+    if top > 0:   # a scroll bar: the track on the right edge of the box, the thumb as long as the visible part of the story
+        track = pygame.Rect(rect.right - bar_w, rect.y, bar_w, rect.h)
+        pygame.draw.rect(surface, PANEL_LIGHT, track)
+        thumb_h = max(8, track.h * rect.h // total)
+        thumb_y = track.y + (track.h - thumb_h) * scroll // top
+        pygame.draw.rect(surface, MUTED, (track.x, thumb_y, bar_w, thumb_h))
 
     for button in buttons:
         button.draw(surface)
-    text_in_rect(surface, "Press SPACE to skip" if typing else "Press ENTER to continue", g["hint"], MUTED, element_font("lore.hint"),
-                 "center")
+    hint = "Press SPACE to skip" if typing else "Press ENTER to continue"
+    if top > 0:
+        hint += "  |  UP / DOWN to scroll"
+    text_in_rect(surface, hint, g["hint"], MUTED, element_font("lore.hint"), "center")
 
 
 def end_stats(game):

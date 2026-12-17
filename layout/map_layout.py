@@ -1,25 +1,25 @@
 """Layout of the map screen and the shared hit-testing of its stops (no pygame).
 """
-import map_data
-from layout_sizes import element_size, line_gap
-from map_data import NODES
+from layout_sizes import element_size, layout_size, line_gap
+from data import map_data   # LAYOUT_VERSION is read as map_data.LAYOUT_VERSION: `from ... import LAYOUT_VERSION` would copy the number once and never see load_layout change it
+from data.map_data import NODES, MAP_AREA
 
 from .frame_layout import screen_frame
 from .geometry_layout import buttons_in_row, clamp, fit_ratio, inset, layout_cache, rect_bottom, rect_right, tpx
 
 
-MAP_OLD_AREA = map_data.MAP_AREA           # where the terrain was drawn on the old 1000 x 680 canvas; the NODES "pos" values
+MAP_OLD_AREA = MAP_AREA           # where the terrain was drawn on the old 1000 x 680 canvas; the NODES "pos" values
                                            # are coordinates in that space (map_data keeps stops STOP_MARGIN inside it)
-MAP_INFO_MIN_H, MAP_INFO_MAX_H = 92, 150
-MAP_SUBTITLE_H = 20                        # the subtitle row (16 px pixel text needs more than LINE_H)
+MAP_INFO_MIN_H, MAP_INFO_MAX_H = layout_size("map.info_min_h"), layout_size("map.info_max_h")
+MAP_SUBTITLE_H = layout_size("map.subtitle_h")                        # the subtitle row (16 px pixel text needs more than LINE_H)
 # Side-by-side layout (info panel left, map right): used whenever it gives a clearly bigger map than the stacked layout
 # (info panel under the map) in this window, so it follows the window's shape (a wide, low window) and not the text size.
 # It is chosen when its map is at least this many times as wide as the stacked layout's map.
 MAP_SIDE_GAIN = 1.05
-MAP_SIDE_INFO_MIN_H = 210                  # the info column is at least this tall (in 1.0-scale pixels) when the body allows
-MAP_SIDE_INFO_FRAC = 0.30                  # share of the body width taken by the info column
-MAP_SIDE_INFO_MIN_W, MAP_SIDE_INFO_MAX_W = 300, 480
-MAP_SIDE_STATUS_H = 76                     # height of the "Fuel available / Horde gap" strip at the bottom of the column
+MAP_SIDE_INFO_MIN_H = layout_size("map.side_info_min_h")                  # the info column is at least this tall (in 1.0-scale pixels) when the body allows
+MAP_SIDE_INFO_FRAC = layout_size("map.side_info_frac")                  # share of the body width taken by the info column
+MAP_SIDE_INFO_MIN_W, MAP_SIDE_INFO_MAX_W = layout_size("map.side_info_min_w"), layout_size("map.side_info_max_w")
+MAP_SIDE_STATUS_H = layout_size("map.side_status_h")                     # height of the "Fuel available / Horde gap" strip at the bottom of the column
 
 
 def _info_extra(k, rows, sections=0):
@@ -91,8 +91,8 @@ def _map_geometry(width, height):
     map_rect, info, subtitle = side_parts if side else stacked
 
     unit = map_rect[2] / MAP_OLD_AREA[2]                     # 1.0 at the old size
-    radius = clamp(int(round(17 * unit)), max(8, element_size("map.stop_tag") // 2), 40)   # the circle holds its tag (map.stop_tag)
-    ring = max(4, int(round(8 * unit)))                      # distance of the CONVOY ring from the circle
+    radius = clamp(int(round(layout_size("map.stop_radius") * unit)), max(8, element_size("map.stop_tag") // 2), 40)   # the circle holds its tag (map.stop_tag)
+    ring = max(4, int(round(layout_size("map.stop_ring") * unit)))                      # distance of the CONVOY ring from the circle
     reach = radius + ring + 2
     node_area = inset(map_rect, reach + 2)
 
@@ -108,7 +108,7 @@ def _map_geometry(width, height):
         info_left = (info_inner[0], info_inner[1], max(1, info_right[0] - gap - info_inner[0]), info_inner[3])
 
     tw = clamp(int(inner[2] * 0.20), tpx(100, k), tpx(150, k))
-    bw = clamp(int(inner[2] * 0.15), tpx(80, k), tpx(140, k))
+    bw = clamp(int(inner[2] * layout_size("button.std_share")), tpx(layout_size("button.std_min_w"), k), tpx(layout_size("button.std_max_w"), k))
     _, right = buttons_in_row(f["button_row"], [], [tw, bw], gap)
 
     leaves = [("header", header)]

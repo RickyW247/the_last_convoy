@@ -19,7 +19,7 @@ import pygame                                                              # noq
 pygame.display.init()
 pygame.display.set_mode((1, 1))   # convert_alpha (used when loading the PNGs) needs a display
 
-from vehicle_data import VEHICLE_LOOKS                                     # noqa: E402
+from data.vehicle_data import VEHICLE_LOOKS                                     # noqa: E402
 from ui.pixel_art import ART_BLOCK                                         # noqa: E402
 from ui.vehicle_rendering import get_vehicle_source                        # noqa: E402
 

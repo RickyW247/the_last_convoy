@@ -159,7 +159,7 @@ EVACUATION_EVENTS = [
 #             The convoy must keep at least `keep_health` % of its health after the damage.
 #   vehicle:  each vehicle handed over frees `berths_each` places and costs `horde` km of gap (the last vehicle is never given up).
 BERTH_PRICES = {
-    "resource": {"food": 1.5, "water": 1.5, "scrap": 1.0, "horde": 2},
-    "health": {"damage_pct": 4, "injuries": 1, "horde": 4, "keep_health": 5},
+    "resource": {"food": 1.0, "water": 1.0, "scrap": 0.5, "horde": 2},
+    "health": {"damage_pct": 5, "injuries": 1, "horde": 4, "keep_health": 5},
     "vehicle": {"berths_each": 3, "horde": 4},
 }

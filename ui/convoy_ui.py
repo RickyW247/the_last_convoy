@@ -1,8 +1,8 @@
-"""The convoy screen of THE LAST CONVOY: scene art (background, zombies, vehicles), event log and the lower
-panel with the info panel (the HUD is in hud_ui.py). The scene art is also used by the title screen. Drawing only."""
+"""The convoy screen of THE LAST CONVOY: the convoy's vehicles (sprites, scroll, labels, controls), the scene itself,
+the event log and the lower panel with the info panel (the HUD is in hud_ui.py). The clock, the background, the road
+animation (dust, bounce) and the zombies are in convoy_scene.py. The scene art is also used by the title screen.
+Drawing only."""
 import math
-import os
-import zlib
 from collections import OrderedDict
 from functools import lru_cache
 
@@ -14,358 +14,31 @@ from widgets import PIX, draw_frame, draw_panel
 from .common import draw_paragraph, scaled_image
 from .hud_ui import draw_hud   # noqa: F401  (the HUD moved to hud_ui.py; still importable from here)
 from layout import (
-    calculate_layout, fit_ratio, SCENE_BAR_Y, SCENE_BASELINE, SCENE_LABEL_Y, SCENE_REF_H, ZOMBIE_SLOTS,
-    ZOMBIE_Y_MAX, ZOMBIE_Y_MIN,
+    calculate_layout, fit_ratio, SCENE_BAR_Y, SCENE_BASELINE, SCENE_LABEL_Y, SCENE_REF_H,
 )
-from config import FRONT_HINT_MIN_VISIBLE, FRONT_HINT_SHOW_IF_FIRST, VEHICLE_BACKGROUND_RATIO, VEHICLE_MIN_SHARE
-from layout_sizes import line_gap
-from map_data import SITES
+from config import FRONT_HINT_MIN_VISIBLE, FRONT_HINT_SHOW_IF_FIRST
+from layout_sizes import layout_size, line_gap
+from data.map_data import SITES
 from .map_system import draw_minimap
-from .pixel_art import ART_BLOCK, COARSE, choose_vehicle_scale, pixelate
+from .pixel_art import COARSE, choose_vehicle_scale
 from theme import (ACCESS, DISABLED_BG, DISABLED_TEXT, FONT, GREEN, MUTED, PANEL, PANEL_LIGHT, RED, SMALL, TINY, WHITE,
                    YELLOW)
-from .wheels_ui import TRAILER_DUST, draw_wheels, dust_points   # the spinning wheels of the vehicles that have them (ui/wheels_ui.py)
+from .wheels_ui import draw_wheels   # the spinning wheels of the vehicles that have them (ui/wheels_ui.py)
 from .vehicle_rendering import (art_rig_size, convoy_pads, get_rig_sprite, get_rig_source, get_vehicle_source, get_vehicle_sprite,
-                                reference_rig_width, reference_sprite_height, rig_dust_points)
+                                reference_rig_width, reference_sprite_height)
 from .weather_ui import draw_weather_back, draw_weather_fog, draw_weather_front   # rain, fog, snow ... over the scene (ui/weather_ui.py)
-from upgrade_data import UPGRADE_LOOKS, overlays_of
-from vehicle_data import VEHICLE_LOOKS
-from textscale import text_scale, tpx
+from data.upgrade_data import UPGRADE_LOOKS, overlays_of
+from data.vehicle_data import VEHICLE_LOOKS
+from textscale import tpx
 from history_log import Marked, prefixed
 from widgets import (draw_bar, draw_colored_text, draw_spans, draw_text, element_font, fit_marked, skip_spans, wrap_colored,
                      fit_paragraph, fit_text, text_surface, wrap_pixels)
 
-
-BACKGROUND_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "assets", "backgrounds", "convoy_background.png"
+# The clock, the background, the road animation and the zombies live in convoy_scene.py (import their other names from there).
+from .convoy_scene import (
+    DEFAULT_SCENERY, SCENE_ASPECT, _dust_fractions, animation_time, draw_background_zombies, draw_dust,
+    draw_scene_background, game_scenery, vehicle_bounce, vehicle_target_height
 )
-
-
-_BACKGROUND_IMAGES = {}   # scenery name -> its low-resolution picture (see BACKGROUNDS)
-
-# Where the road's top edge is in convoy_background.png, as a fraction of its height (measured on the picture). The vehicles
-# and zombies are placed relative to the scene, so the background is cropped to keep the road at this height.
-BACKGROUND_ROAD_Y = 0.76
-
-
-# The sceneries the convoy can drive through (map_data.scenery_for picks one per stop, Game.scenery() tells the screen).
-#   "path":   the PNG in assets/backgrounds.
-#   "block":  the art-pixel size the picture is shrunk to (pixel_art.pixelate); re-measure if the art is redrawn.
-#   "loop":   "wrap" or "mirror" (see BACKGROUND_LOOP below).
-#   "road_y": where the road's top edge is, as a fraction of the picture's height.
-# convoy_background_desert.png is 2172 x 724 and its left and right edges do not match, so it loops as a mirror.
-# convoy_background_city.png (the start) and convoy_background_coast.png (the last trip and the Pacific Coast) are also
-# 2172 x 724 with the road's top edge at 0.76 of the height; their edges do not match either, so they loop as mirrors.
-# The block sizes live in pixel_art.ART_BLOCK (one shared BACKGROUND_BLOCK); these are only the fallbacks.
-DESERT_ART_BLOCK = ART_BLOCK["background"]
-CITY_ART_BLOCK = ART_BLOCK["background"]
-COAST_ART_BLOCK = ART_BLOCK["background"]
-BACKGROUNDS = {
-    "highway": {"path": BACKGROUND_PATH, "block": ART_BLOCK["background"], "loop": "wrap",
-                "road_y": BACKGROUND_ROAD_Y},
-    "desert": {"path": os.path.join(os.path.dirname(BACKGROUND_PATH), "convoy_background_desert.png"),
-               "block": ART_BLOCK.get("background_desert", DESERT_ART_BLOCK), "loop": "wrap", "road_y": 0.76},
-    "city": {"path": os.path.join(os.path.dirname(BACKGROUND_PATH), "convoy_background_city.png"),
-             "block": ART_BLOCK.get("background_city", CITY_ART_BLOCK), "loop": "wrap", "road_y": 0.76},
-    "coast": {"path": os.path.join(os.path.dirname(BACKGROUND_PATH), "convoy_background_coast.png"),
-              "block": ART_BLOCK.get("background_coast", COAST_ART_BLOCK), "loop": "wrap", "road_y": 0.76},
-}
-DEFAULT_SCENERY = "highway"
-
-
-def _scenery_info(scenery):
-    return BACKGROUNDS.get(scenery) or BACKGROUNDS[DEFAULT_SCENERY]
-
-
-def game_scenery(game):
-    """The scenery name for `game`; a game without scenery() shows the highway. The title screen always shows the
-    highway (convoy_background.png): the city belongs to the start of the run itself."""
-    if getattr(game, "screen", None) == "title":
-        return DEFAULT_SCENERY
-    pick = getattr(game, "scenery", None)
-    return pick() if callable(pick) else DEFAULT_SCENERY
-
-
-def get_background_image(scenery=DEFAULT_SCENERY):
-    """Load a scenery's background once and shrink it to its true low resolution (pixel_art.pixelate); it is drawn at a
-    whole-number scale (draw_scene_background)."""
-    info = _scenery_info(scenery)
-    image = _BACKGROUND_IMAGES.get(info["path"])
-    if image is None:
-        image = pixelate(pygame.image.load(info["path"]).convert(), info["block"])
-        _BACKGROUND_IMAGES[info["path"]] = image
-    return image
-
-
-# The background scrolls to the right, so the convoy (which faces west) looks like it is driving.
-BACKGROUND_SCROLL_SPEED = 5.0   # art pixels per second; 0 switches the scrolling off. It moves in whole art pixels.
-# How the picture repeats: "mirror" follows it with its own mirror image, so there is never a visible seam but the
-# scenery repeats reversed; "wrap" repeats it as it is, which only looks right if the left and right edges of
-# convoy_background.png match.
-BACKGROUND_LOOP = "wrap"
-# 1.0 = the least zoom that still covers the scene; raise it (1.1, 1.25 ...) to zoom IN, never below 1.0.
-BACKGROUND_ZOOM = 1.0
-
-SCENE_ASPECT = (10, 3)   # width : height of the convoy scene before it is widened (scene_rect)
-
-_LOOP_STRIPS = {}   # picture path -> its loop strip
-
-
-def _get_loop_strip(scenery=DEFAULT_SCENERY):
-    """A scenery's low-resolution background, followed by its mirror image when its "loop" is "mirror"."""
-    info = _scenery_info(scenery)
-    strip = _LOOP_STRIPS.get(info["path"])
-    if strip is None:
-        low = get_background_image(scenery)
-        if info["loop"] == "mirror":
-            strip = pygame.Surface((low.get_width() * 2, low.get_height()))
-            strip.blit(low, (0, 0))
-            strip.blit(pygame.transform.flip(low, True, False), (low.get_width(), 0))
-        else:
-            strip = low
-        _LOOP_STRIPS[info["path"]] = strip
-    return strip
-
-
-# The animation clock. The road animation (background scroll, vehicle bounce, dust) runs on this instead of
-# pygame.time.get_ticks(), so main.py can stop it (pause menu, window out of focus) and it carries on from the same
-# picture instead of jumping ahead by the time that passed.
-_ANIM = {"stopped_at": None, "lost": 0, "speed": 1, "since": 0, "gained": 0}
-# "speed": how many times faster the clock runs (SPACE held while travelling). "since": the real time of the last speed
-# change, and "gained": the extra milliseconds the faster running has added so far, so a change never makes time jump.
-
-
-def animation_time():
-    """Milliseconds of animation time: like pygame.time.get_ticks(), but it stands still while paused and runs
-    `speed` times faster while the road animation is sped up (set_animation_speed). With the REDUCE MOTION option on
-    (theme.ACCESS["reduce_motion"]) it stands at 0: the background, zombies, wheels and weather everything draws from this
-    clock stay on one still picture."""
-    if ACCESS["reduce_motion"]:
-        return 0
-    now = pygame.time.get_ticks() if _ANIM["stopped_at"] is None else _ANIM["stopped_at"]
-    return now - _ANIM["lost"] + _ANIM["gained"] + (now - _ANIM["since"]) * (_ANIM["speed"] - 1)
-
-
-def set_animation_paused(paused):
-    """Stop (True) or continue (False) the animation clock; calling it every frame with the same value is fine."""
-    now = pygame.time.get_ticks()
-    if paused and _ANIM["stopped_at"] is None:
-        _ANIM["stopped_at"] = now
-    elif not paused and _ANIM["stopped_at"] is not None:
-        gap = now - _ANIM["stopped_at"]
-        _ANIM["lost"] += gap
-        _ANIM["since"] += gap   # the pause is not part of the speed-up either
-        _ANIM["stopped_at"] = None
-
-
-def set_animation_speed(speed):
-    """Run the animation clock `speed` times faster (1 = normal): the background scroll, the vehicle bounce, the dust
-    and the zombies. Calling it every frame with the same value is fine; time never jumps when the speed changes."""
-    if speed == _ANIM["speed"]:
-        return
-    now = pygame.time.get_ticks() if _ANIM["stopped_at"] is None else _ANIM["stopped_at"]
-    _ANIM["gained"] += (now - _ANIM["since"]) * (_ANIM["speed"] - 1)
-    _ANIM["since"] = now
-    _ANIM["speed"] = speed
-
-
-def _background_scale(scene, scenery=DEFAULT_SCENERY):
-    """How many times the low-resolution background picture is enlarged in `scene` (the single place this is worked out:
-    _background_view draws with it and the vehicles are sized from it, so both always stay in proportion)."""
-    low = get_background_image(scenery)
-    # The scale follows the scene HEIGHT only (like the vehicles and zombies): the width counted is at most the 10:3 width
-    # of that height. A widened scene (scene_rect) shows more of the looping strip instead of zooming the picture in.
-    cover_w = min(scene.w, scene.h * SCENE_ASPECT[0] / SCENE_ASPECT[1])
-    return max(cover_w / low.get_width(), scene.h / low.get_height()) * BACKGROUND_ZOOM
-
-
-def background_picture_height(scene, scenery=DEFAULT_SCENERY):
-    """Height in pixels of the whole background picture as it is drawn in `scene` (taller than the scene: it is cropped)."""
-    return get_background_image(scenery).get_height() * _background_scale(pygame.Rect(scene), scenery)
-
-
-def vehicle_target_height(scene, scenery=DEFAULT_SCENERY):
-    """Height in pixels the TALLEST vehicle type should have in `scene`: VEHICLE_BACKGROUND_RATIO of the background
-    picture's drawn height, so the vehicles keep their size against the cars, buildings and road in the picture at every
-    window size and in every scenery."""
-    target = VEHICLE_BACKGROUND_RATIO * background_picture_height(scene, scenery)
-    if text_scale() > 1.0:
-        # Large / Extra Large text makes the HUD and panels taller, so the scene gets shorter and the vehicles would shrink
-        # with it. Then the tallest vehicle is never smaller than VEHICLE_MIN_SHARE of the scene height, but never bigger
-        # than its normal size (the size it has in an undisturbed reference scene).
-        reference = pygame.Rect(0, 0, round(SCENE_REF_H * SCENE_ASPECT[0] / SCENE_ASPECT[1]), SCENE_REF_H)
-        normal = VEHICLE_BACKGROUND_RATIO * background_picture_height(reference, scenery)
-        target = max(target, min(normal, VEHICLE_MIN_SHARE * scene.h))
-    return target
-
-
-def _background_view(scene, scroll=True, scenery=DEFAULT_SCENERY):
-    """(enlarged loop strip, left edge of the window on it, scale) for `scene`: where the window looks onto the
-    looping background right now. The background and the zombies both use this, so a zombie fixed to a spot of the strip
-    moves exactly as the scenery does. The window slides left along the strip as the picture moves right; positions on
-    the strip repeat every big.get_width() pixels."""
-    low = get_background_image(scenery)
-    strip = _get_loop_strip(scenery)
-    scale = _background_scale(scene, scenery)
-    size = (math.ceil(strip.get_width() * scale), math.ceil(strip.get_height() * scale))
-    big = scaled_image(("background-loop", _scenery_info(scenery)["path"]), strip, size)
-    if scroll and BACKGROUND_SCROLL_SPEED:
-        shift = round(int(animation_time() / 1000 * BACKGROUND_SCROLL_SPEED) * scale)   # whole art pixels
-    else:
-        shift = 0
-    left = ((big.get_width() - scene.w) // 2 - shift) % big.get_width()
-    return big, left, scale
-
-
-def draw_scene_background(surface, scene, scroll=True, scenery=DEFAULT_SCENERY):
-    """The background filling `scene`: the low-resolution picture enlarged by the SMALLEST factor that still covers the
-    scene (BACKGROUND_ZOOM = 1.0), cropped to the scene (the crop keeps the road at the same height). The factor is no
-    longer rounded up to a whole number (that rounding could zoom in by almost 2x, making the cars in the picture bigger
-    than the player's vehicles); the picture is resized with nearest-neighbour, so its pixels stay sharp but may differ
-    by one screen pixel in size. It slides sideways and wraps around (see BACKGROUND_LOOP); with scroll=False, or a speed
-    of 0, it stands still, centred."""
-    big, left, _scale = _background_view(scene, scroll, scenery)
-    top = round(_scenery_info(scenery)["road_y"] * (big.get_height() - scene.h))
-    done = 0
-    while done < scene.w:   # one or two pieces: the window may run past the end of the strip and continue at its start
-        piece = min(scene.w - done, big.get_width() - left)
-        surface.blit(big, (scene.x + done, scene.y), pygame.Rect(left, top, piece, scene.h))
-        done += piece
-        left = 0
-
-
-# Road animation. Everything is a function of the clock (no stored state) and moves in whole art pixels.
-BOUNCE_STEPS = (0, 1, 1, 0, 0, 0)   # the body's lift in art pixels, one entry per BOUNCE_MS: a small bump of the suspension
-BOUNCE_MS = 110
-DUST_PUFFS = 14       # puff slots behind each wheel; at any moment about (1 - DUST_GAP) of them are in the air
-DUST_LIFE_MS = 1000   # average life of one puff; each puff lives 0.5x to 1.5x of this, and each vehicle has its own rhythm
-DUST_GAP = 0.2        # share of the puffs that are skipped in a given round, so the dust comes in uneven bursts
-DUST_COLORS = ((196, 177, 142), (176, 158, 126), (150, 134, 108))   # light, medium and dark dust, picked per puff
-DUST_ALPHA = 200      # opacity of a fresh puff (0-255, varies a little per puff); it fades out as the puff ages
-DUST_MAX_SIDE = 3     # the biggest a puff gets, in art pixels (most stay 1 or 2: fine dust)
-# Vehicle size is no longer a fixed pixel height: it is config.VEHICLE_BACKGROUND_RATIO of the background picture's drawn
-# height (vehicle_target_height), so it follows the background at every window size. Only Large / Extra Large text
-# changes that, through config.VEHICLE_MIN_SHARE (see vehicle_target_height).
-
-
-def vehicle_bounce(now, number):
-    """The lift of vehicle `number` in art pixels at time `now` (ms); each vehicle bounces out of step with the others.
-    0 with REDUCE MOTION (every vehicle sits level on the road)."""
-    if ACCESS["reduce_motion"]:
-        return 0
-    return BOUNCE_STEPS[(now // BOUNCE_MS + number * 2) % len(BOUNCE_STEPS)]
-
-
-def _rand(*keys):
-    """A repeatable pseudo-random number in [0, 1) from integer keys (no state: the dust is a function of the clock)."""
-    h = 2166136261
-    for key in keys:
-        h = ((h ^ (key & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
-    h ^= h >> 15
-    h = (h * 2246822519) & 0xFFFFFFFF
-    h ^= h >> 13
-    h = (h * 3266489917) & 0xFFFFFFFF
-    h ^= h >> 16
-    return h / 4294967296.0
-
-
-@lru_cache(maxsize=256)
-def _puff_surface(side, color, alpha):
-    puff = pygame.Surface((side, side), pygame.SRCALPHA)
-    puff.fill((*color, alpha))
-    return puff
-
-
-_DUST_SLOTS = {}   # (seed, wheels) -> per wheel, per puff slot: [life, start, cycle, round values, slot key]. Pure cache.
-
-
-def _dust_round(slot, cycle):
-    """Everything about one round (one kick-up) of a puff slot that does not depend on its age, or None when this round is
-    skipped (DUST_GAP). The values only change when the slot starts a new cycle, so they are cached between frames."""
-    if _rand(*slot, cycle, 3) < DUST_GAP:
-        return None
-    return (_rand(*slot, cycle, 9),                                   # opacity variation
-            1 + int(_rand(*slot, cycle, 4) * DUST_MAX_SIDE),          # max_side
-            _rand(*slot, cycle, 5),                                   # drift
-            _rand(*slot, cycle, 6),                                   # sideways jitter
-            _rand(*slot, cycle, 7),                                   # lift
-            _rand(*slot, cycle, 8),                                   # extra lift
-            DUST_COLORS[int(_rand(*slot, cycle, 10) * len(DUST_COLORS))])
-
-
-def _dust_slots(seed, wheels):
-    """The per-puff constants (life, start offset) of a vehicle's dust, built once per (seed, wheel count)."""
-    key = (seed, wheels)
-    slots = _DUST_SLOTS.get(key)
-    if slots is None:
-        if len(_DUST_SLOTS) > 2048:   # a long game with many vehicle numbers: start over rather than grow forever
-            _DUST_SLOTS.clear()
-        rate = 0.8 + 0.5 * _rand(seed, 0)   # this vehicle's rhythm: its dust lives shorter or longer than average
-        slots = []
-        for wheel in range(wheels):
-            row = []
-            for i in range(DUST_PUFFS):
-                slot = (seed, wheel, i)
-                life = DUST_LIFE_MS * rate * (0.5 + _rand(*slot, 1))
-                row.append([life, _rand(*slot, 2) * life, None, None, slot])
-            slots.append(row)
-        _DUST_SLOTS[key] = slots
-    return slots
-
-
-def draw_dust(surface, now, number, left, baseline, size, pix, vehicle_type, fractions=None):
-    """Dust kicked up behind the wheels of a left-facing vehicle: fine square puffs start on the road right behind each
-    wheel (wheels.VEHICLE_DUST_POINTS), then drift back (right), rise, grow a little and fade.
-
-    Every puff has its own life, start, drift speed, height, size, shade and opacity, drawn afresh each time it is kicked
-    up, and each vehicle has its own rhythm, so neither the puffs nor the vehicles look alike. `left` is the sprite's left
-    edge, `baseline` the road y its wheels rest on, `size` the sprite's size. `fractions` overrides the wheel points (a
-    vehicle with a trailer has the trailer's wheels too, see _dust_fractions). No dust at all with REDUCE MOTION.
-
-    Speed: the hash numbers that do not change from frame to frame (each puff's life and start, and everything about its
-    current round) are cached (_dust_slots, _dust_round) and only recomputed when a puff starts a new round."""
-    if ACCESS["reduce_motion"]:
-        return
-    width, height = size
-    fractions = fractions or dust_points(vehicle_type)   # `vehicle_type` is the sprite's name: an upgraded vehicle has its own wheels
-    reach = max(6 * pix, int(height * 0.8))   # how far back the dust travels
-    seed = zlib.crc32(vehicle_type.encode()) ^ (number * 7919)
-    slots = _dust_slots(seed, len(fractions))
-    blit = surface.blit
-    for wheel, fraction in enumerate(fractions):
-        origin = left + int(width * fraction)
-        for entry in slots[wheel]:
-            life = entry[0]
-            t = now + entry[1]   # each puff starts at its own point of its cycle
-            cycle = int(t // life)
-            if cycle != entry[2]:   # new randomness for every round of this puff
-                entry[2] = cycle
-                entry[3] = _dust_round(entry[4], cycle)
-            rnd = entry[3]
-            if rnd is None:
-                continue
-            age = (t % life) / life            # 0 = just kicked up, 1 = gone
-            r9, max_side, r5, r6, r7, r8, color = rnd
-            alpha = int(DUST_ALPHA * (1 - age) * (0.55 + 0.45 * r9)) // 16 * 16
-            if alpha <= 0:
-                continue
-            side = min(max_side, 1 + int(age * max_side * 1.5)) * pix
-            drift = int(age * reach * (0.4 + 0.9 * r5)) // pix * pix
-            lift = int(age ** 0.6 * (1 + 5 * r7)) + int(r8 * 2)   # whole art pixels
-            px = origin + (int(r6 * 5) - 2) * pix - side // 2 + drift
-            py = baseline - side - lift * pix
-            blit(_puff_surface(side, color, alpha), (px, py))
-
-
-def _dust_fractions(vehicle, coarse):
-    """The wheel dust points of a vehicle that tows a trailer (its own wheels and the trailer's, as fractions of the rig's
-    width), or None for a vehicle without one (draw_dust then looks the points up by the sprite name)."""
-    if not vehicle.trailer:
-        return None
-    look = vehicle.sprite_type
-    return rig_dust_points(look, vehicle.trailer, dust_points(look), TRAILER_DUST[vehicle.trailer], coarse)
-
 
 SHARP_SCALE = 2   # from this whole-number scale up (desktop and browser) vehicles are shrunk from the full PNG, not enlarged
 _SHARP_CACHE = OrderedDict()   # (look, trailer, size, overlays, part) -> smooth-shrunk surface of the full-resolution picture; least recently used first
@@ -526,6 +199,16 @@ def scroll_convoy(game, step, scene):
     game.convoy_scroll = max(0, min(last, view + int(step * SCROLL_PAGE * scene.w)))
 
 
+def pan_convoy(game, dx, scene):
+    """Slide the convoy along with a finger that moved `dx` pixels sideways (touch swipe): the convoy follows the finger, so
+    dragging left shows the vehicles further right. Kept inside the convoy; the shown view eases there (draw_convoy_vehicles)."""
+    scene = pygame.Rect(scene)
+    widths, _, _, gap, _ = _convoy_layout(game.vehicles, scene, game_scenery(game))
+    scrolling, _, _, view, last = _scroll_plan(widths, getattr(game, "convoy_scroll", 0), gap, scene)
+    if scrolling:
+        game.convoy_scroll = max(0, min(last, view - int(dx)))
+
+
 LABEL_PLATE = (12, 14, 20, 200)   # the dark backing of a name label: the road and its white lane markings are behind it
 
 
@@ -556,6 +239,14 @@ def vehicle_label_at(pos):
         if rect.collidepoint(pos):
             return vehicle_type
     return None
+
+
+SELECTED_BOX = []   # [rect] of the selected vehicle's frame (its box) drawn last frame, or empty: a click inside it keeps the selection
+
+
+def selected_box_at(pos):
+    """True when `pos` (window pixels) is inside the selected vehicle's frame as last drawn."""
+    return any(rect.collidepoint(pos) for rect in SELECTED_BOX)
 
 
 CONTROL_HITS = []   # (rect, kind, vehicle_type) of the selected vehicle's enabled controls drawn last frame; kind: "left" / "right" / "info"
@@ -663,6 +354,7 @@ def draw_convoy_vehicles(surface, game, scene, labels=True, between=None):
     vehicles = game.vehicles
     del LABEL_HITS[:]   # rebuilt below, so a click never hits a label that is no longer on screen
     del CONTROL_HITS[:]
+    del SELECTED_BOX[:]
     if not vehicles:
         return
     scene = pygame.Rect(scene)
@@ -790,6 +482,9 @@ def draw_convoy_vehicles(surface, game, scene, labels=True, between=None):
             frames.append((vehicle, frame))
         if vehicle.vehicle_type == selected_type:   # thick outline: selected (the arrows and icon below say so too, not colour alone)
             draw_frame(surface, frame, YELLOW, 2 * PIX)
+            box = frame.inflate(2 * PIX, 2 * PIX).clip(scene)
+            if box.w > 0 and box.h > 0:
+                SELECTED_BOX.append(box)
         elif vehicle.vehicle_type == cursor_type:   # thin outline: the keyboard highlight
             draw_frame(surface, pygame.Rect(x - 3, top - 3, body_w + 6, floor - top + 6), WHITE, PIX)
         cx = x + body_w // 2
@@ -818,16 +513,18 @@ def draw_convoy_vehicles(surface, game, scene, labels=True, between=None):
             centres.append(x0 + offsets[number] + pad_left + max(1, widths[number] - pad_left - pad_right) // 2)
         plan = _front_hint_plan(vehicles, centres, selected_type, front_bonus, scene, hint_font)
         _draw_front_hints(surface, plan, frames, scene)
-    if chosen is not None:   # [<] NAME [>] [i]: drawn last, over the neighbours' labels. Greyed arrows at the ends of the line.
+    if chosen is not None:   # [i] [<] NAME [>] [+]: drawn last, over the neighbours' labels. Greyed arrows at the ends of the line.
         label_rect, vehicle = chosen
         side = max(14, control_font.get_linesize() + 4)
         row = label_rect.centery - side // 2
         left = pygame.Rect(label_rect.x - 6 - side, row, side, side)
         right = pygame.Rect(label_rect.right + 6, row, side, side)
-        info = pygame.Rect(right.right + 4, row, side, side)
+        info = pygame.Rect(left.x - 4 - side, row, side, side)       # the info icon: left of the < button
+        upgrade = pygame.Rect(right.right + 4, row, side, side)      # the + button: right of the > button (opens the upgrade screen)
         first, last = vehicles[0] is vehicle, vehicles[-1] is vehicle
-        for rect, kind, glyph, enabled in ((left, "left", "<", not first), (right, "right", ">", not last),
-                                           (info, "info", "i", True)):
+        for rect, kind, glyph, enabled in ((info, "info", "i", True), (left, "left", "<", not first),
+                                           (right, "right", ">", not last),
+                                           (upgrade, "upgrade", "+", bool(game.available_upgrades(vehicle.vehicle_type)))):
             _draw_control(surface, rect, glyph, control_font, enabled)
             hit = rect.inflate(4, 4).clip(scene)
             if enabled and hit.w > 0 and hit.h > 0:
@@ -847,117 +544,6 @@ def draw_convoy_vehicles(surface, game, scene, labels=True, between=None):
             surface.blit(more, rect)
 
 
-# Zombie sprite asset
-_ZOMBIE_SPRITE = None
-
-
-_ZOMBIE_SPRITE_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "assets", "zombies", "zombie.png"
-)
-
-
-def _get_zombie_sprite():
-    """Load and cache the transparent zombie PNG, shrunk to its true low resolution (pixel_art.pixelate)."""
-    global _ZOMBIE_SPRITE
-
-    if _ZOMBIE_SPRITE is None:
-        if not os.path.isfile(_ZOMBIE_SPRITE_PATH):
-            raise FileNotFoundError(
-                f"Zombie sprite not found: {_ZOMBIE_SPRITE_PATH}"
-            )
-
-        _ZOMBIE_SPRITE = pixelate(pygame.image.load(_ZOMBIE_SPRITE_PATH).convert_alpha(), ART_BLOCK["zombie"])
-
-    return _ZOMBIE_SPRITE
-
-
-def _get_zombie_source():
-    """The full-resolution zombie PNG, cached (the sprite of _get_zombie_sprite is this shrunk to ART_BLOCK["zombie"])."""
-    global _ZOMBIE_SOURCE
-    if _ZOMBIE_SOURCE is None:
-        _get_zombie_sprite()   # raises the same FileNotFoundError when the file is missing
-        _ZOMBIE_SOURCE = pygame.image.load(_ZOMBIE_SPRITE_PATH).convert_alpha()
-    return _ZOMBIE_SOURCE
-
-
-_ZOMBIE_SOURCE = None
-ZOMBIE_MIN_SCALE = 0.25   # the smallest size factor: a zombie never shrinks to a speck in a tiny window
-
-
-def zombie_scale(unit):
-    """The size factor of every zombie in a scene of size `unit` (scene height / SCENE_REF_H): 1.0 is the zombie's low-resolution
-    size (about 43 x 42 px, as on the 270 px reference scene). It follows the scene height continuously, like the
-    background does. It used to be a whole number (1x until the scene was 1.5 times the reference height, then 2x), so
-    zombies did not change with the window for long stretches: too big in small windows, too small in big ones."""
-    return max(ZOMBIE_MIN_SCALE, unit)
-
-
-@lru_cache(maxsize=32)
-def _zombie_picture(size):
-    """The zombie PNG shrunk smoothly to `size` (cached: the size only changes when the window does)."""
-    return pygame.transform.smoothscale(_get_zombie_source(), size)
-
-
-def draw_zombie(surface, x, y, s, scale=None):
-    """Draw a pixel-art zombie facing left toward the convoy. `scale` is the scene's size factor (zombie_scale, may be
-    fractional); without it the factor is the zombie's own depth size `s`. The picture is the original PNG shrunk
-    smoothly to that size, so any factor gives a clean picture (a whole-number scale of the 43 x 42 sprite could only
-    give 1x, 2x, 3x...)."""
-    sprite = _get_zombie_sprite()   # only for the reference size: the PNG shrunk to its true low resolution
-    factor = max(ZOMBIE_MIN_SCALE, s if scale is None else scale)
-    size = (max(1, round(sprite.get_width() * factor)), max(1, round(sprite.get_height() * factor)))
-    scaled = _zombie_picture(size)
-
-    # Anchor the zombie's feet to the ground.
-    rect = scaled.get_rect(
-        midbottom=(int(x - 5 * s), int(y))
-    )
-    surface.blit(scaled, rect)
-
-
-def _zombie_spot(i):
-    """Where zombie number `i` stands: (position along the looping background strip, depth), both 0..1. The R2 sequence
-    spreads the zombies evenly in both directions without clumping, and adding a zombie never moves the others."""
-    return (0.5 + i * 0.7548776662) % 1.0, (0.5 + i * 0.5698402910) % 1.0
-
-
-def draw_background_zombies(surface, game, scene, limit=None, scroll=True, scenery=None):
-    """Draw the zombies behind the convoy, scattered along the whole looping background and scrolling past with it.
-
-    They stand at fixed spots of the background strip (see _background_view), so they move at exactly the speed of the
-    scenery; the window shows about as many of them as the horde danger asks for (game.zombie_count(), at most
-    len(ZOMBIE_SLOTS)), because the strip is wider than the window and holds proportionally more. They stand on the
-    ground between ZOMBIE_Y_MIN and ZOMBIE_Y_MAX of the scene's height (the same band as before), and nearer ones are
-    lower, larger and drawn later."""
-    scene = pygame.Rect(scene)
-    count = min(game.zombie_count() if limit is None else limit, len(ZOMBIE_SLOTS))
-    if count <= 0:
-        return
-    big, left, _scale = _background_view(scene, scroll, scenery or game_scenery(game))
-    strip_w = big.get_width()
-    unit = scene.h / SCENE_REF_H
-    depth_range = ZOMBIE_Y_MAX - ZOMBIE_Y_MIN
-    placed = min(4 * len(ZOMBIE_SLOTS), max(count, round(count * strip_w / scene.w)))   # on the whole strip
-    margin = int(70 * unit)   # a zombie whose feet are just outside the scene can still show its body
-    spots = []
-    for i in range(placed):
-        u, depth = _zombie_spot(i)
-        x = (u * strip_w - left) % strip_w   # where it is in the scene now (the strip repeats every strip_w)
-        shown = x
-        while shown > -margin:               # back to the leftmost repeat of the strip
-            shown -= strip_w
-        while shown <= scene.w + margin:     # every repeat the scene can show (a widened scene is wider than one strip)
-            if shown >= -margin:
-                spots.append((depth, scene.x + shown))
-            shown += strip_w
-    old_clip = surface.get_clip()
-    surface.set_clip(scene.clip(old_clip))   # zombies walking in and out are cut off at the scene's edges
-    zscale = zombie_scale(unit)   # the same for every zombie of this scene
-    for depth, x in sorted(spots):   # far ones first, so nearer ones cover them
-        y = scene.y + (ZOMBIE_Y_MIN + depth * depth_range) * scene.h
-        draw_zombie(surface, x, y, (0.8 + 0.4 * depth) * unit, zscale)
-    surface.set_clip(old_clip)
 
 
 def draw_scene_art(surface, game, scene, zombie_limit=None, labels=True):
@@ -1011,9 +597,11 @@ def draw_scene(surface, game, scene=None):
 
 
 EVENTS_LABEL = "RECENT EVENTS: "
+EVENTS_MIN_TOP = 4   # the least space above the first line: a box too short for its lines at EVENTS_TOP_PAD uses this instead
+EVENTS_TOP_PAD = int(layout_size("convoy.events_top_pad"))   # space above the first line of the events box (layout_sizes.SIZES); the HISTORY tag lines up with it
 
 
-def _events_plan(messages, width, height, fonts, max_lines):
+def _events_plan(messages, width, height, fonts, max_lines, top=None):
     """(font, lines) for the event log: the newest message after the label on the first line, then the older ones
     (up to max_lines lines in all, or every message that fits). The largest font that shows all the wanted lines
     with each one fitting the width is used; failing that the smallest such font, with the lines cut with "...";
@@ -1021,7 +609,7 @@ def _events_plan(messages, width, height, fonts, max_lines):
     want = max(1, min(len(messages), max_lines or len(messages)))
     full = partial = None
     for font in fonts:
-        room = (height - 8) // (font.get_linesize() + 1)
+        room = (height - (EVENTS_TOP_PAD if top is None else top) - 4) // (font.get_linesize() + 1)
         if room < 1:
             continue
         count = min(want, room)
@@ -1035,14 +623,25 @@ def _events_plan(messages, width, height, fonts, max_lines):
     return full or partial or (fonts[-1] if fonts else TINY, [EVENTS_LABEL.strip()])
 
 
-def _wrapped_events(messages, width, height, fonts):
-    """(font, [(line, message number, spans)]) for the wide layout's event log, or None when no font shows the newest message
+def _wrapped_events(messages, width, height, fonts, max_lines=None, gap=None, top=None, labelled=True):
+    """(font, [(line, message number, spans)]) for the event log, or None when no font shows the newest message
     whole. Every message is wrapped to `width` (the newest one after the label); the largest of `fonts` (largest first) in
     which the newest message fits `height` is used, followed by as many whole older messages as there is room for. This lets
-    a long message use the big font on several lines, where one line would have forced the tiny font."""
+    a long message use the big font on several lines, where one line would have forced the tiny font. `max_lines` caps the
+    lines (the compact layout's strip shows two) and `gap` is the extra space between lines (default: the wide layout's).
+    `top` is the space above the first line (default EVENTS_TOP_PAD) and `labelled` False leaves "RECENT EVENTS:" off the
+    newest message (the ultrawide box draws it in its own header)."""
+    gap = line_gap("convoy.events") if gap is None else gap
+    top = EVENTS_TOP_PAD if top is None else top
     for font in fonts:
-        room = (height - 8) // (font.get_linesize() + 1 + line_gap("convoy.events"))
-        newest = wrap_colored(prefixed(EVENTS_LABEL, messages[0]) if messages else EVENTS_LABEL.strip(), font, width)
+        room = (height - top - 4) // (font.get_linesize() + 1 + gap)
+        if max_lines:
+            room = min(room, max_lines)
+        if labelled:
+            first = prefixed(EVENTS_LABEL, messages[0]) if messages else EVENTS_LABEL.strip()
+        else:
+            first = messages[0] if messages else ""
+        newest = wrap_colored(first, font, width)
         if not newest or len(newest) > room or any(font.size(line)[0] > width for line, _spans in newest):
             continue
         lines = [(line, 0, spans) for line, spans in newest]
@@ -1058,7 +657,55 @@ def _wrapped_events(messages, width, height, fonts):
 HISTORY_TAG = "HISTORY"
 
 
-def draw_events(surface, game, rect=None, max_lines=None, button=None):
+def _draw_events_box(surface, game, rect, button, hovered):
+    """The ULTRAWIDE layout's events box (a box, not a row): a header row with "RECENT EVENTS:" on the left and the HISTORY
+    button on the right, a divider under it, and the messages below it using the whole width of the box. The button sits in
+    the header, apart from the text, so it does not read as part of a sentence."""
+    pad = 10
+    font = element_font("convoy.events")
+    tag_font = element_font("convoy.events_tag")
+    tag_w = tag_font.size(HISTORY_TAG)[0] + 14
+    tag_h = max(1, min(rect.h - EVENTS_TOP_PAD - 4, tag_font.get_linesize() + 6))
+    head_h = max(tag_h, font.get_linesize())
+    head_y = rect.y + EVENTS_TOP_PAD
+    x = rect.x + pad
+
+    label_w = max(20, rect.w - pad * 3 - tag_w)
+    draw_text(surface, fit_text(EVENTS_LABEL.rstrip(), font, label_w), x, head_y + (head_h - font.get_linesize()) // 2, YELLOW, font)
+    tag = pygame.Rect(rect.right - pad - tag_w, head_y + (head_h - tag_h) // 2, tag_w, tag_h)
+    draw_panel(surface, tag, (62, 74, 76) if hovered else (45, 55, 57), 1)
+    draw_text(surface, HISTORY_TAG, tag.x + 7, tag.y + (tag.h - tag_font.get_linesize()) // 2, YELLOW, tag_font)
+    divider_y = head_y + head_h + 4
+    pygame.draw.line(surface, (70, 82, 83), (rect.x + pad, divider_y), (rect.right - pad - 1, divider_y))
+
+    top = divider_y + 5 - rect.y   # where the first message starts, from the top of the box
+    width = max(20, rect.w - pad * 2)
+    messages = [m if isinstance(m, Marked) else str(m) for m in game.log]
+    gap = line_gap("convoy.events")
+    wrapped = _wrapped_events(messages, width, rect.h, (font,), None, gap, top=top, labelled=False)
+    if wrapped:
+        font, entries = wrapped
+        step = font.get_linesize() + 1 + gap
+        y = rect.y + top
+        for line, number, spans in entries:
+            color = WHITE if number == 0 else MUTED
+            if font.size(line)[0] <= width:
+                draw_spans(surface, spans, x, y, color, font)
+            else:   # one word wider than the box: cut with "..."
+                draw_colored_text(surface, fit_text(line, font, width), x, y, color, font)
+            y += step
+    else:   # not even the newest message fits whole: one line per message, cut with "..."
+        step = font.get_linesize() + 1
+        y = rect.y + top
+        for i, message in enumerate(messages[:max(0, (rect.h - top - 4) // step)]):
+            draw_colored_text(surface, fit_marked(message, font, width), x, y, WHITE if i == 0 else MUTED, font)
+            y += step
+
+    if button is not None and button.focused and button.enabled:
+        draw_frame(surface, rect, YELLOW)   # keyboard focus ring (the box is the button)
+
+
+def draw_events(surface, game, rect=None, max_lines=None, button=None, boxed=False):
     """The recent-events panel: "RECENT EVENTS: <newest>" and below it the older messages, one line each (max_lines
     caps the lines; the compact layout's strip shows two). The font grows with the window. The whole bar is the
     HISTORY button (`button`, built by buttons.py): a "HISTORY [H]" tag sits at its right, the bar lights up under
@@ -1071,6 +718,10 @@ def draw_events(surface, game, rect=None, max_lines=None, button=None):
     draw_panel(surface, rect, (34, 42, 45) if hovered else (25, 31, 34), 0)
     draw_frame(surface, rect, (120, 132, 133) if hovered else (70, 82, 83), 1 * PIX)
 
+    if boxed and not max_lines:   # the ultrawide layout's box has its own look (the other layouts are drawn below, as always)
+        _draw_events_box(surface, game, rect, button, hovered)
+        return
+
     pad = 10
     fonts = (element_font("convoy.events"),)   # one size: a message too long for the bar wraps or is cut with "..."
     tag_w = 0
@@ -1080,12 +731,23 @@ def draw_events(surface, game, rect=None, max_lines=None, button=None):
         tag_w = tag_font.size(HISTORY_TAG)[0] + 14
     width = max(20, rect.w - pad * 2 - (tag_w + pad if tag_w else 0))
     messages = [m if isinstance(m, Marked) else str(m) for m in game.log]   # Marked: knows its good / bad parts
-    wrapped = None if max_lines else _wrapped_events(messages, width, rect.h, fonts)
+    # The compact layout's strip is short: its lines sit tight (no extra gap) and are capped at max_lines, but a long newest
+    # message still wraps onto the second line instead of being cut with "...". Only when it does not fit even then does the
+    # one-line-per-message plan below (with "...") take over.
+    gap = 0 if max_lines else line_gap("convoy.events")   # extra air between the lines of the log (layout_sizes.GAPS)
+    # The space above the first line is EVENTS_TOP_PAD, but a short box keeps its wrapping rather than the space: if the lines do
+    # not fit with it, the box falls back to EVENTS_MIN_TOP (what it always had). The compact strip centres its text and
+    # keeps its old room.
+    top_pad = EVENTS_MIN_TOP if max_lines else EVENTS_TOP_PAD
+    wrapped = _wrapped_events(messages, width, rect.h, fonts, max_lines, gap, top=top_pad)
+    if not wrapped and top_pad > EVENTS_MIN_TOP:
+        top_pad = EVENTS_MIN_TOP
+        wrapped = _wrapped_events(messages, width, rect.h, fonts, max_lines, gap, top=top_pad)
     x = rect.x + pad
     if wrapped:
         font, entries = wrapped
-        step = font.get_linesize() + 1 + line_gap("convoy.events")   # extra air between the lines of the log (layout_sizes.GAPS)
-        y = rect.y + 4
+        step = font.get_linesize() + 1 + gap
+        y = rect.y + (max(3, (rect.h - len(entries) * step) // 2) if max_lines else top_pad)   # centred in the compact strip
         label = EVENTS_LABEL.rstrip()
         for i, (line, number, spans) in enumerate(entries):
             color = WHITE if number == 0 else MUTED
@@ -1098,9 +760,9 @@ def draw_events(surface, game, rect=None, max_lines=None, button=None):
                 draw_colored_text(surface, fit_text(line, font, width), x, y, color, font)
             y += step
     else:
-        font, lines = _events_plan(messages, width, rect.h, fonts, max_lines)
+        font, lines = _events_plan(messages, width, rect.h, fonts, max_lines, top=top_pad)
         step = font.get_linesize() + 1
-        y = rect.y + (max(3, (rect.h - len(lines) * step) // 2) if max_lines else 4)   # centred in the strip
+        y = rect.y + (max(3, (rect.h - len(lines) * step) // 2) if max_lines else top_pad)   # centred in the strip
         for i, line in enumerate(lines):
             if i == 0:
                 label_w = font.size(EVENTS_LABEL)[0]
@@ -1112,7 +774,8 @@ def draw_events(surface, game, rect=None, max_lines=None, button=None):
             y += step
 
     if button is not None:
-        tag = pygame.Rect(rect.right - pad - tag_w, rect.y + 4, tag_w, min(rect.h - 8, tag_font.get_linesize() + 6))
+        tag = pygame.Rect(rect.right - pad - tag_w, rect.y + top_pad, tag_w,
+                          min(rect.h - top_pad - 4, tag_font.get_linesize() + 6))
         draw_panel(surface, tag, (62, 74, 76) if hovered else (45, 55, 57), 1)
         draw_text(surface, HISTORY_TAG, tag.x + 7, tag.y + (tag.h - tag_font.get_linesize()) // 2, YELLOW, tag_font)
         if button.focused and button.enabled:
@@ -1208,7 +871,7 @@ def draw_lower(surface, game, buttons, layout=None):
     # Pass layout rectangles to drawing functions as needed.
     history_bar = next((b for b in buttons if b.label == "HISTORY"), None)
     draw_events(surface, game, pygame.Rect(layout["events"]), max_lines=2 if layout["mode"] == "compact" else None,
-                button=history_bar)
+                button=history_bar, boxed=bool(layout.get("ultra")))
     draw_minimap(surface, game, pygame.Rect(layout["minimap"]))
     if layout.get("info"):
         draw_info_panel(surface, game, pygame.Rect(layout["info"]))

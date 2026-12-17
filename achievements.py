@@ -21,7 +21,7 @@ import stat
 import tempfile
 import time
 
-from achievement_data import ACHIEVEMENTS, BY_ID
+from data.achievement_data import ACHIEVEMENTS, BY_ID
 from config import ACHIEVEMENTS_IN_SANDBOX
 from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from platform_web import IS_WEB, storage_read, storage_write

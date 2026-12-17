@@ -27,7 +27,7 @@ layout also carries "k", the text factor of the window (textscale.py): the rows 
             not overlap each other.
 """
 from .convoy_layout import (
-    COMPACT_LOWER_MIN_H, FPS, HEIGHT, MINI_CARD, MINI_SCALE, SCENE_BAR_Y, SCENE_BASELINE, SCENE_LABEL_Y,
+    FPS, HEIGHT, SCENE_BAR_Y, SCENE_BASELINE, SCENE_LABEL_Y,
     SCENE_REF_H, SCENE_REF_W, WIDTH, ZOMBIE_SLOTS, ZOMBIE_Y_MAX, ZOMBIE_Y_MIN, calculate_layout,
 )
 from .achievements_layout import achievement_card_layout, achievements_layout
@@ -36,7 +36,7 @@ from .frame_layout import screen_frame
 from .history_layout import history_layout
 from .hud_layout import HUD_CELLS, HUD_COLS, hud_layout
 from .geometry_layout import (
-    LINE_H, LIST_HEAD_GAP, TABLE_HEADER_H, as_ints, buttons_in_row, clamp, fit_ratio, fraction_columns, inset,
+    LINE_H, LIST_HEAD_GAP, as_ints, buttons_in_row, clamp, fit_ratio, fraction_columns, inset,
     freeze, layout_cache, page_count, rect_bottom, rect_inside, rect_right, rects_overlap, text_k, tpx,
 )
 from .lists_layout import (

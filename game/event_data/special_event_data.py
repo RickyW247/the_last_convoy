@@ -534,3 +534,38 @@ def uncovered_special_survivors():
 
 for _event in SPECIAL_EVENTS:   # locked until "The Long Road Again" is completed (achievement_data "unlocks_events")
     _event["group"] = SPECIAL_EVENTS_GROUP
+
+
+# Where a search can turn one of these events up (scavenge._find_special_event): site key (the keys of map_data.SITES, not the
+# display names) -> ids of the events that fit the place. A site that is not listed never rolls one. Each event is picked
+# among the listed ones whose requirements the convoy meets right now, so a full convoy is never offered someone it cannot
+# take. scavenge.py checks every key against map_data.SITES at import, and the ids are checked just below.
+SPECIAL_SITE_EVENTS = {
+    "start":       ["special_last_of_us", "special_world_war_z", "special_warm_bodies",
+                    "special_zombieland_sisters", "special_re_ada"],                                 # Joel and Ellie, Gerry, Julie and Romeo, the sisters, Ada
+    "hospital":    ["special_re_chris_rebecca", "special_dying_light", "special_walking_dead"],      # Chris and Rebecca, Kyle Crane, Rick
+    "farm":        ["special_twd_greene_farm", "special_twd_daryl", "special_twd_carol"],            # Hershel's farm, Daryl, Carol
+    "orchard":     ["special_twd_daryl"],                                                            # Daryl hunting
+    "marina":      ["special_telltale_kenny"],                                                       # Kenny and the Fishers (bait shop, docks)
+    "pass":        ["special_re_chris_rebecca", "special_re_ada", "special_resident_evil", 
+                    "special_twd_negan"],                                                            # Chris and Rebecca, Ada, Claire, Negan's toll
+    "mall":        ["special_dead_rising"],                                                          # Frank West (a mall)
+    "pharmacy":    ["special_dead_rising_chuck"],                                                    # Chuck and Katey's medicine run
+    "motel":       ["special_telltale_motor_inn", "special_re_grace"],                               # the Telltale camper, Grace and Sherry
+    "food":        ["special_zombieland"],                                                           # Supermarket: Tallahassee and Columbus
+    "police":      ["special_walking_dead", "special_re_leon_ashley", "special_world_war_z_sean",
+                    "special_dying_light_brecken_zere"],                                             # Rick, Leon, Sean, Harris and Imran
+    "military":    ["special_warm_bodies_perry_nora"],                                               # Colonel Grigio's patrol
+    "barracks":    ["special_warm_bodies_perry_nora"],                                               # same patrol
+    "diner":       ["special_shaun_of_the_dead"],                                                    # Shaun (there is no pub site)
+    "convenience": ["special_shaun_of_the_dead"],                                                    # Shaun's corner shop
+    "town":        ["special_telltale_lee", "special_last_of_us_sarah", "special_twd_michonne",
+                    "special_warm_bodies_marcus", "special_re_jill_carlos", "special_i_am_legend"],  # suburb streets
+    "garage":      ["special_dead_rising_3", "special_twd_glenn"],                                   # mechanics, Glenn
+    "parking":     ["special_dying_light_aldemirs"],                                                 # the Aldemirs on a rooftop
+}
+
+_unknown_events = sorted({event_id for ids in SPECIAL_SITE_EVENTS.values() for event_id in ids}
+                         - {event["id"] for event in SPECIAL_EVENTS})
+if _unknown_events:
+    raise ValueError(f"SPECIAL_SITE_EVENTS names events that are not in SPECIAL_EVENTS: {_unknown_events}")

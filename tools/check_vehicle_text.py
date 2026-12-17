@@ -18,7 +18,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 from layout_sizes import element_size
-from vehicle_data import VEHICLE_ABILITIES, VEHICLE_ROLES, ability_info
+from data.vehicle_data import VEHICLE_ABILITIES, VEHICLE_ROLES, ability_info
 
 WIDTH = int(sys.argv[1]) if len(sys.argv) > 1 else 440
 ROLE_PX = element_size("vehicles.card_role")

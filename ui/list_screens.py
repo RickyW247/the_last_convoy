@@ -6,7 +6,7 @@ from widgets import PIX, draw_frame, draw_panel
 from .common import CARD_BG, SCREEN_BG
 from paging import filtered_missions
 from layout import LINE_H, MISSION_LINE_H, missions_layout, page_count, survivors_layout
-from map_data import NODES
+from data.map_data import NODES
 from textscale import tpx
 from theme import BLUE, GREEN, MUTED, ORANGE, PANEL, RED, WHITE, YELLOW
 from widgets import draw_heading, element_font, fit_variants, text_in_rect

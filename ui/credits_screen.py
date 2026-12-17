@@ -3,9 +3,12 @@ at a time: PgUp / PgDn or the mouse wheel turn the pages) and the links are clic
 builds from the same placement."""
 import pygame
 
-import credits_data
+import data.credits_data
 from credits_items import credits_footer, credits_items, credits_page_count, credits_page_index
 from layout import credits_layout
+from layout_sizes import line_gap
+import textscale
+from textscale import tpx
 from theme import MUTED, PANEL, SCREEN_BG, WHITE, YELLOW
 from widgets import PIX, draw_frame, draw_heading, draw_panel, element_font, text_in_rect, text_surface
 
@@ -55,9 +58,11 @@ def draw_credits_screen(surface, game, buttons):
     g = credits_layout(*size)
     surface.fill(SCREEN_BG)
     draw_panel(surface, g["panel"], PANEL, 1)
-    draw_heading(surface, credits_data.CREDITS_TITLE, g["header"], element="credits.heading")
+    draw_heading(surface, data.credits_data.CREDITS_TITLE, g["header"], element="credits.heading")
 
     mouse = pygame.mouse.get_pos()
+    thickness = 2 if textscale.text_level() == "Extra large" else 1   # a 1 px line is too thin next to 32 px text
+    drop = tpx(line_gap("credits.link_underline"), g["k"]) if line_gap("credits.link_underline") else 0   # extra gap under the text (layout_sizes.py)
     focused = {tuple(b.rect) for b in buttons if b.focused and b.enabled}
     for line in credits_items(*size):
         rect = pygame.Rect(line.rect)
@@ -72,9 +77,12 @@ def draw_credits_screen(surface, game, buttons):
         else:
             text_in_rect(surface, line.text, line.rect, color, line.font, "center")
         if line.kind == "link":
-            pygame.draw.line(surface, color, (rect.x, rect.bottom - 2), (rect.right - 1, rect.bottom - 2), 1)
+            y = rect.bottom - 2 + drop
+            surface.fill(color, (rect.x, y, rect.w, thickness))   # the same pixels as a 1 px draw.line from x to right - 1
             if tuple(rect) in focused:
-                draw_frame(surface, rect.inflate(10, 4), YELLOW, PIX)   # thin and only 2 px taller each side: it never covers the line above
+                frame = rect.inflate(10, 4)
+                frame.h += drop   # reaches down past the lowered underline
+                draw_frame(surface, frame, YELLOW, PIX)   # thin and only 2 px taller each side: it never covers the line above
 
     footer = credits_footer(*size)
     if footer:   # more than one page: which one this is, and how to turn it

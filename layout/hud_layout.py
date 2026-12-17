@@ -14,16 +14,16 @@ to shrink (the cells then all get narrower by the same amount, so the bars stay 
 does not fit there is no icon button at all ("background" is None; the B key still works).
 """
 import textscale
-from layout_sizes import element_size   # pygame-free, so this module stays pygame-free
+from layout_sizes import element_size, layout_size   # pygame-free, so this module stays pygame-free
 from textscale import tpx
 
 HUD_COLS = 3
 
-ICON_GAP = 8                    # between the icon and the stat grid / the MENU button
-ICON_PAD = 6                    # the "left" icon keeps this much (text-scaled) from the top and bottom of the HUD
-ICON_SIDE_MIN = 40              # smallest "left" icon (text-scaled px)
-ICON_SIDE_MIN_SHARE = 0.75      # ... and it must still be this share of the full HUD height, else the icon goes under MENU
-ICON_UNDER_MIN = 28             # smallest "under" icon (text-scaled px)
+ICON_GAP = layout_size("hud.icon_gap")                    # between the icon and the stat grid / the MENU button
+ICON_PAD = layout_size("hud.icon_pad")                    # the "left" icon keeps this much (text-scaled) from the top and bottom of the HUD
+ICON_SIDE_MIN = layout_size("hud.icon_side_min")              # smallest "left" icon (text-scaled px)
+ICON_SIDE_MIN_SHARE = layout_size("hud.icon_side_min_share")      # ... and it must still be this share of the full HUD height, else the icon goes under MENU
+ICON_UNDER_MIN = layout_size("hud.icon_under_min")             # smallest "under" icon (text-scaled px)
 WIDEST_LABEL = "HORDE 999 km APPROACHING"   # the widest label the HUD can show in one cell (ui/hud_ui.py _worst_values)
 LABEL_BASE = 17                 # the label size with the system font only (no pixel font). With the pixel font the labels use the
                                 # element "hud.label" in layout_sizes.py, and the icon check below reads the same element.
@@ -37,6 +37,15 @@ HUD_CELLS = {
     "cargo": (0, 1, 2),
     "survivors": (2, 1, 1),
 }
+
+
+def stats_min_h(k):
+    """The least HUD height (px, already multiplied by k) that holds the two rows of stat cells: the space above the first row,
+    the row pitch, the second row's label-to-bar gap and bar, and the space kept under it. calculate_layout() never makes the
+    HUD shorter than this, whatever hud.min_h / hud.max_h say."""
+    return (tpx(layout_size("hud.stats_top_pad"), k) + tpx(layout_size("hud.row_pitch"), k)
+            + tpx(layout_size("hud.bar_gap"), k) + tpx(layout_size("hud.bar_h"), k)
+            + tpx(layout_size("hud.stats_bottom_pad"), k))
 
 
 def _label_glyph_w(width, height):
@@ -95,9 +104,9 @@ def hud_layout(layout):
     col_w = max(1, right - grid_x) / HUD_COLS
     gap = CELL_GAP
 
-    label_h, bar_gap, bar_h = tpx(20, k), tpx(20, k), tpx(7, k)
-    row_pitch = tpx(40, k)
-    top = hy + tpx(10, k)
+    label_h, bar_gap, bar_h = tpx(layout_size("hud.label_h"), k), tpx(layout_size("hud.bar_gap"), k), tpx(layout_size("hud.bar_h"), k)
+    row_pitch = tpx(layout_size("hud.row_pitch"), k)
+    top = hy + tpx(layout_size("hud.stats_top_pad"), k)
 
     cells = {}
     for name, (col, row, span) in HUD_CELLS.items():

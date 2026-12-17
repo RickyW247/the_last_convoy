@@ -14,9 +14,9 @@ import sys
 
 import pygame
 
-from vehicle_data import SPRITE_PLACEHOLDERS, VEHICLE_SCENE_SIZE
-from upgrade_data import TRAILER_SCENE_SIZE   # the towed trailers' size factors live with the upgrades
-from upgrade_overlays import OVERLAY_FILES, OVERLAY_LAYOUTS, has_overlay   # pieces that upgrades paste onto a vehicle's picture
+from data.vehicle_data import SPRITE_PLACEHOLDERS, VEHICLE_SCENE_SIZE
+from data.upgrade_data import TRAILER_SCENE_SIZE   # the towed trailers' size factors live with the upgrades
+from data.upgrade_overlays import OVERLAY_FILES, OVERLAY_LAYOUTS, has_overlay   # pieces that upgrades paste onto a vehicle's picture
 from .pixel_art import ART_BLOCK, COARSE, pixelate
 
 _ASSET_DIR = os.path.join(

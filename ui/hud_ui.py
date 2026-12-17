@@ -17,7 +17,7 @@ decides). Hovering it shows "BACKGROUND" under it (draw_hud_tooltip, called last
 """
 import pygame
 
-from background_icons import get_icon
+from .background_icons import get_icon
 from widgets import draw_frame, draw_panel
 
 from config import HORDE_BAR_MAX_KM

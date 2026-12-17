@@ -3,13 +3,13 @@
 This module imports no pygame code: the real music / sound managers (and settings.json) are only loaded when
 Game() is built without injected ones. Tests pass Game(music=NullAudio(), sound=NullAudio()) (game/null_audio.py).
 """
-from achievement_data import BY_ID
+from data.achievement_data import BY_ID
 from achievements import AchievementTracker, default_path
-from background_data import DEFAULT_BACKGROUND, starting_supplies, starting_upgrades, starting_vehicles
+from data.background_data import DEFAULT_BACKGROUND, starting_supplies, starting_upgrades, starting_vehicles
 from config import MAP_LAYOUT
 from .event_manager import EventManager
 from history_log import add_entry
-from map_data import NODES, START, choose_layout
+from data.map_data import NODES, START, choose_layout
 from .mission_manager import MissionManager
 from .null_audio import NullAudio
 from .survivor_manager import SurvivorManager

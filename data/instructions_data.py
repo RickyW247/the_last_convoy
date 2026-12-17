@@ -1,12 +1,15 @@
 
 """Player instructions text for THE LAST CONVOY.
 
-Five pages (PAGE_COUNT):
+Five sections (PAGE_COUNT):
 1. Your Mission
 2. Keyboard Controls
 3. How to Play
 4. Survival Guide
 5. Final Advice
+
+A section that does not fit the window continues on further pages headed "(continued)" (ui/instructions_screen.py splits it by
+rows), so the number of pages shown depends on the window and text size.
 """
 
 MISSION_TITLE = "1. Your Mission"
@@ -22,24 +25,28 @@ CONTROLS_TITLE = "2. Keyboard Controls"
 CONTROLS_LEFT = [
     ("TAB", "Focus next button."),
     ("SHIFT+TAB", "Focus previous button."),
-    ("UP / DOWN", "Turn instructions pages, select vehicles, or move focus."),
-    ("LEFT / RIGHT", "Change map destinations, flip survivors / missions pages, or move focus."),
+    ("UP / DOWN", "Turn instructions pages, select vehicles or upgrades, scroll the history, or move focus."),
+    ("LEFT / RIGHT", "Change map destinations, flip survivors / missions / achievements pages, or move focus."),
     ("ENTER / SPACE", "Activate the focused button."),
-    ("ESC", "Go back one level. On the convoy screen it opens the pause menu. Press twice on the title screen to quit."),
+    ("1 - 4", "Choose an option in an event. In the scavenge and abandon popups, 1-9 pick a site or vehicle."),
+    ("Y / N", "Answer YES or NO in an \"are you sure?\" popup."),
+    ("ESC", "Go back one level. On the convoy screen it deselects a vehicle, then opens the pause menu. Press twice on the title screen to quit."),
     ("O", "Open or close the pause menu from any screen (the same as the MENU button)."),
-    ("PGUP / PGDN", "Scroll the instructions (HOME / END: top / bottom). Turn the credits, history and vehicle pages."),
+    ("F11", "Switch fullscreen on or off."),
+    ("HOLD SPACE", "While the convoy is travelling, fast-forward the journey. On the story screen, skip the typing."),
+    ("PGUP / PGDN", "Scroll the instructions (HOME / END: top / bottom). Turn the credits, history, vehicle and upgrade pages."),
 ]
 
 CONTROLS_RIGHT = [
-    ("M", "Open the map or return to the convoy."),
-    ("S", "Open the scavenge site picker."),
-    ("R", "Repair vehicles using scrap."),
-    ("V", "Open the vehicles screen."),
-    ("P", "Open the survivors screen."),
-    ("J", "Open the missions screen."),
+    ("M", "Open the map or return from it (any screen of a run)."),
+    ("S", "Convoy screen: open the scavenge site picker (at a single-site stop it searches at once)."),
+    ("R", "Convoy screen: repair vehicles using scrap."),
+    ("V", "Convoy screen: open the vehicles screen."),
+    ("P", "Convoy screen: open the survivors screen."),
+    ("J", "Convoy screen: open the missions screen."),
     ("H", "Open or close the event history (the RECENT EVENTS bar). Also on the ending screen."),
     ("B", "Open or close your background (the icon button beside MENU). Read only."),
-    ("[ ]  or  , .", "Convoy screen: highlight a vehicle, ENTER selects it, then [ ] move it along the line."),
+    ("ARROWS", "Convoy screen: UP / DOWN reach the vehicle select (under MENU), LEFT / RIGHT highlight a vehicle, ENTER selects it, then LEFT / RIGHT move it along the line."),
     ("I", "Convoy screen: open the highlighted or selected vehicle in the vehicles screen."),
     ("A", "Open or close the achievements from the ending screen."),
 ]
@@ -47,7 +54,8 @@ CONTROLS_RIGHT = [
 CONTROLS_NOTE = (
     "The focused button has a yellow outline. All screens can be operated "
     "without a mouse. Press ENTER or SPACE to activate buttons. When a page is too long for the window, "
-    "use PGUP / PGDN (or the mouse wheel) to read the rest."
+    "use PGUP / PGDN (or the mouse wheel) to read the rest. While the convoy is travelling only O / ESC (the pause menu) "
+    "and SPACE work."
 )
 
 HOW_TO_PLAY_TITLE = "3. How to Play"

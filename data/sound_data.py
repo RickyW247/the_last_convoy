@@ -125,6 +125,8 @@ EVENT_SFX = {
     "church_choir":   ("church_choir.ogg", 1.0),               # gospel choir music: excerpts from "Bertha Houston - We are Americans, Praise the Lord" (20s)
     "crickets":       ("crickets.ogg", 1.0),                   # night-time crickets (57 s, an ambient bed that fades out): no event uses it yet
     "dog_barking":    ("dog_barking.ogg", 1.0),                # a dog barking (8.5 s, one-shot): no event uses it yet
+    "wrench":         ("wrench.ogg", 1.0),                     # rummaging through a drawer of metal wrenches, then the drawer shuts (9.1 s, one-shot; freesound.org/people/j_soundeffects/sounds/847738, CC BY 4.0): the REPAIR and SCAVENGE actions (convoy.py repair, scavenge.py scavenge -> sound_manager.play_repair_sound / play_scavenge_sound, 2 s then a fade, see REPAIR_SOUND_SECONDS / SCAVENGE_SOUND_SECONDS) and repair events (makeshift_repair_stop, broken_axle, civ_duct_tape_and_hope, ...)
+    "zipper":         ("zipper-1.wav", 1.0),                   # a zip being pulled (0.8 s, one-shot): the end of the SCAVENGE sound (SCAVENGE_ZIPPER_SOUND)
 }
 
 # Ambient effects (wind, rain, ...) are beds, not one-off sounds: unlike the other effects they do not play to their end when the
@@ -137,6 +139,39 @@ EVENT_SFX_FADE_PREFIXES = ("wind", "creepy_wind", "circus_music", "rain", "river
 EVENT_BED_GAIN = 0.5        # the bed's volume relative to its own gain, so it stays under the effect it accompanies
 EVENT_BED_LOOPS = True      # the bed repeats for as long as the event's sound lasts, then fades out (False: plays once)
 EVENT_BED_FADE_IN_MS = 800  # the bed fades in over this long
+
+# The sound of the REPAIR button (Game.repair): an EVENT_SFX effect that plays for REPAIR_SOUND_SECONDS, then fades out over
+# REPAIR_SOUND_FADE_MS (so it is audible for a little longer than the seconds, like an event popup's sound). The wrench file is 9.1 s
+# long; the events that use it (EVENT_SOUNDS, EVENT_CHOICE_SOUNDS) still play all of it.
+REPAIR_SOUND = "wrench"
+REPAIR_SOUND_SECONDS = 2.0
+REPAIR_SOUND_FADE_MS = 500
+
+# The sound of the SCAVENGE button (Game.scavenge, once the search really goes ahead: after the site is picked, SCAVENGE pressed and
+# the day-cost question, if any, answered YES): the same kind of timed effect, with its own numbers.
+SCAVENGE_SOUND = "wrench"
+SCAVENGE_SOUND_SECONDS = 2.0
+SCAVENGE_SOUND_FADE_MS = 500
+# The zipper that follows the wrench (the bag being closed up): it starts SCAVENGE_ZIPPER_GAP_MS after the wrench's fade has ended, so the two
+# never overlap. (A result popup closed earlier cancels it, see SoundManager.stop_scavenge_sound.)
+SCAVENGE_ZIPPER_SOUND = "zipper"
+SCAVENGE_ZIPPER_GAP_MS = 0
+
+# The sound of a vehicle being wrecked (convoy.remove_wrecks): played once when one or more vehicles are taken out of the convoy, but
+# NOT while an event choice is being resolved (those have their own sounds, EVENT_SOUNDS / EVENT_CHOICE_SOUNDS). So it is heard for
+# wrecks on the road (ambushes, road wear, weather, the horde's attacks). A placeholder for now: change WRECK_SOUND to another
+# EVENT_SFX effect, or add one.
+WRECK_SOUND = "engine_start"
+WRECK_SOUND_SECONDS = 2.0
+WRECK_SOUND_FADE_MS = 500
+
+# The sound of the plain road ambush (travel.py ambush(): the one with no popup, only a log line). It is only the FALLBACK of a road
+# ambush, used when no ambush event can be shown, so it is rarely heard. Gunshots for now. When it wrecks a
+# vehicle, the wreck sound (above) follows once this one is over, i.e. AMBUSH_SOUND_SECONDS + AMBUSH_SOUND_FADE_MS later. (The ambush
+# EVENTS have their own sounds in EVENT_SOUNDS.)
+AMBUSH_SOUND = "gunshots"
+AMBUSH_SOUND_SECONDS = 3.0
+AMBUSH_SOUND_FADE_MS = 500
 
 # Zombie sounds that play WHILE an event popup is open (main loop: set_event_sound(cue_for_event(...))). Event id ->
 #   ("horde", section)    one section of the horde recording (HORDE_SECTIONS: "murmur", "build", "roar")
@@ -160,7 +195,7 @@ EVENT_SOUNDS = {
     "abandoned_gas_station":             ("sfx", "wind"),
     "overturned_delivery_truck":         ("sfx", "wind"),
     "small_town_survivors":              [("sfx", "dog_barking"), ("sfx", "harbor_workers")], 
-    "makeshift_repair_stop":             ("sfx", "engine_start"),   # a mechanic's garage workshop
+    "makeshift_repair_stop":             [("sfx", "wrench"), ("sfx", "wind")],   # a mechanic's garage workshop
     "zombies_on_the_road":               ("zombies", 2),        # a cluster of zombies around abandoned vehicles
     "rural_farmstead":                   ("sfx", "wind"),
     "damaged_bridge":                    ("sfx", "river"),
@@ -184,7 +219,7 @@ EVENT_SOUNDS = {
     "church_group_bus":                  [("sfx", "church_bells"), ("sfx", "church_choir")],   # bells ring out once, the choir sings under them
     "ambulance_callout":                 ("sfx", "radio_static"),   # an ambulance answering a call for medics (a radio call)
     "ambulance_checkpoint":              ("sfx", "city_siren"),   # the red-cross ambulance at the head of the column
-    "tow_truck_wreck":                   ("sfx", "engine_start"),   # hauling a wreck aside with the tow truck
+    "tow_truck_wreck":                   ("sfx", "wind"),   # hauling a wreck aside with the tow truck
     "underworld_fence":                  [("sfx", "car_honk"), ("sfx", "wind")],
     "smugglers_stash":                   ("sfx", "wind"),
     "toll_gang":                         [("sfx", "car_honk"), ("sfx", "wind")],
@@ -216,13 +251,13 @@ EVENT_SOUNDS = {
     "travelling_circus":                 ("sfx", "circus_music"),   # "The Travelling Circus": painted wagons and a ringmaster's welcome
     "presidential_envoy":                [("sfx", "walkie_talkie"), ("sfx", "wind")],
     "presidential_limo":                 [("sfx", "car_honk"), ("sfx", "wind")],
-    "rocket_distress":                     ("sfx", "radio_static"),   # the radio call from the bunker
-    "rocket_bunker":                       ("sfx", "walkie_talkie"),
-    "rocket_boarding":                     ("sfx", "wind"),
-    "rocket_launch_pad":                   ("horde", "murmur"),
+    "rocket_distress":                   ("sfx", "radio_static"),   # the radio call from the bunker
+    "rocket_bunker":                     ("sfx", "walkie_talkie"),
+    "rocket_boarding":                   ("sfx", "wind"),
+    "rocket_launch_pad":                 ("horde", "murmur"),
     "tank_depot":                        ("sfx", "gunshots"),       # an armoured depot, guards with guns
     "armoured_checkpoint":               ("sfx", "machine_gun"),   # raiders watching from the wrecks behind a burning barricade
-    "survivor_priority": NO_OWN_SOUND,   # no sound of its own yet
+    "survivor_priority":                 NO_OWN_SOUND,   # no sound of its own yet
     "evac_gate":                         ("sfx_seq", ("harbor_horn", "ship_horn")),   # The Port Gate: harbour with a ship horn, then a single ship horn
     "evac_quota":                        ("sfx", "harbor_workers"),   # The Harbour Master's Quota, stage 1: dock workers talking
     "evac_berths":                       ("sfx", "harbor_engine"),    # The Harbour Master's Quota, stage 2: a ship's engine ticking over
@@ -279,13 +314,18 @@ EVENT_SOUNDS = {
 EVENT_CHOICE_SOUNDS = {
     # EXAMPLE: the second option of the roadside cache ends in gunfire. Copy this line for more options; delete it if wrong.
     ("stranded_traveller", 2):               ("sfx", "engine_start"),
+    ("broken_axle", 1):                      [("sfx", "wrench"), ("sfx", "wind")],
     ("toll_gang", 1):                        ("sfx", "gunshots"),
     ("ambulance_callout", 1):                ("sfx", "city_siren"),
     ("ambulance_callout", 2):                ("sfx", "city_siren"),
     ("ambulance_callout", 3):                ("sfx", "city_siren"),
+    ("tow_truck_wreck", 1):                  ("sfx", "engine_start"),
     ("police_stalled_evac_bus", 1):          ("sfx", "harbor_workers"),
     ("police_stalled_evac_bus", 2):          ("sfx", "harbor_workers"),
     ("police_stalled_evac_bus", 3):          ("sfx", "walkie_talkie"),
+    ("military_forgotten_depot", 2):         [("sfx", "wrench"), ("sfx", "wind")],
+    ("military_wrecked_supply_convoy", 1):   [("sfx", "wrench"), ("sfx", "wind")],
+    ("civ_duct_tape_and_hope", 1):           [("sfx", "wrench"), ("sfx", "wind")],
     ("ambush_swarm", 1):                     [("horde", "roar"), ("sfx", "warzone")],
     ("highway_ambush", 1):                   [("sfx", "warzone"), ("zombie", 2)],
     ("highway_ambush", 2):                   [("sfx", "gunshots"), ("horde", "murmur")],
@@ -293,6 +333,10 @@ EVENT_CHOICE_SOUNDS = {
     ("presidential_envoy", 2):               ("sfx", "wind"),
     ("presidential_escort", 3):              [("sfx", "car_honk"), ("sfx", "wind")],
     ("armoured_checkpoint", 1):              ("sfx", "warzone"),
+    ("rare_beyond_repair", 1):               [("sfx", "wrench"), ("sfx", "wind")],
+    ("rare_intact_vehicle", 1):              [("sfx", "car_honk"), ("sfx", "wind")],
+    ("rare_intact_vehicle", 2):              [("sfx", "wrench"), ("sfx", "wind")],
+    ("rare_intact_vehicle", 3):              ("sfx", "wind"),
     # ("roadside_cache", 1):             ("sfx", "engine_start"),
     # ("zombies_on_the_road", 3):        [("sfx", "gunshots"), ("zombies", 2)],
 }
@@ -349,7 +393,11 @@ PRELOAD_GROUPS = {
                 # sounds of ordinary events that any run can meet: the scrap trader and other vehicle offers (car_honk), small town
                 # survivors (dog_barking, harbor_workers), the damaged bridge (river), the church group bus (church_bells, church_choir)
                 ("sfx", "car_honk"), ("sfx", "dog_barking"), ("sfx", "harbor_workers"), ("sfx", "river"),
-                ("sfx", "church_bells"), ("sfx", "church_choir")],
+                ("sfx", "church_bells"), ("sfx", "church_choir"),
+                # the wrench drawer plays on every REPAIR (convoy.py repair) and in the repair events, so it is ready before the first one
+                ("sfx", "wrench"),
+                # the zipper that follows the wrench of every SCAVENGE (SCAVENGE_ZIPPER_SOUND)
+                ("sfx", "zipper")],
     # The Pacific port: queued when the first evacuation event opens, which is two events before "Loading Under Fire".
     "evacuation": [("sfx", "warzone"), ("horde", "roar"), ("sfx", "harbor_horn"), ("sfx", "ship_horn"), ("sfx", "harbor_workers"), ("sfx", "harbor_engine")],
     # Civilian background: its community garden event (children_playground) exists for no other background; queued once the

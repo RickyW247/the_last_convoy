@@ -14,12 +14,13 @@ import savegame
 import settings_store
 import theme
 from platform_web import IS_WEB, open_url
-from background_data import BACKGROUND_ORDER
+from data.background_data import BACKGROUND_ORDER
 from config import HARD_UNLOCK_CLICKS, SECRET_DIFFICULTY, SECRET_REPLACES, difficulty_names
 from credits_items import credits_items, credits_page_count, credits_page_index, turn_credits_page
-from instructions_data import PAGE_COUNT
+from data.instructions_data import PAGE_COUNT
 from ui.history_screen import history_max_scroll, history_page_rows
-from ui.convoy_ui import convoy_scroll_state, game_scenery, scene_rect, scroll_arrow_rects, scroll_convoy
+from ui.convoy_scene import game_scenery
+from ui.convoy_ui import convoy_scroll_state, scene_rect, scroll_arrow_rects, scroll_convoy
 from layout import (
     END_STAT_ROWS, WIDTH, HEIGHT, calculate_layout, confirm_popup_layout, credits_layout, difficulty_layout,
     history_layout, instructions_layout,
@@ -30,18 +31,27 @@ from layout.popups_layout import abandon_popup_layout, confirm_body_lines
 from layout.backgrounds_layout import background_info_layout, background_layout   # the background screen (after the lore screen) and its read-only version in a run (also re-exported by layout/__init__.py)
 from layout.hud_layout import hud_layout   # where the HUD's background icon button goes (also re-exported by layout/__init__.py)
 from ui.hud_ui import BACKGROUND_BUTTON_LABEL   # its label
+from ui.background_icons import get_icon   # the icons on the background cards when they stand in a column
 from layout.vehicles_layout import vehicles_buttons   # the vehicles screen's button row, with room for RECOVER ALL
 from layout.upgrade_layout import upgrade_layout   # the upgrade screen's layout lives in its own module too   # imported from its module: layout/__init__.py is not edited for it
 from layout.menus_layout import saves_layout   # the SAVE / LOAD page of the pause menu (savegame.py)
-from map_data import SITES
-from textscale import cycle_text_level, text_level
+from data.map_data import SITES
+from textscale import cycle_text_level, text_level, text_setting
+from layout_sizes import label_pad   # the space a button label keeps free (SIZES["button.label_pad"])
 from layout.achievements_layout import achievements_layout
-from paging import filtered_achievements, filtered_missions, survivor_total, turn_upgrade_page, upgrade_page
+from paging import filtered_missions, survivor_total, turn_upgrade_page, upgrade_page
+from ui.achievements_screen import achievement_pages   # the achievements screen's pages (variable-height cards)
 from ui.vehicles_screen import vehicle_table_order   # the rows the vehicles table lists (owned vehicles + the standard ones)
-from widgets import Button, element_font
+from widgets import Button, element_font, fit_variants
 
 
 WIDE_ACTION_ROWS = (("TRAVEL", "SCAVENGE", "REPAIR"), ("VEHICLES", "SURVIVORS", "MISSIONS"))   # the two groups: rows (wide) or columns (compact)
+
+
+def pager_label(rect, *variants):
+    """The longest of `variants` (PREVIOUS, PREV, <) that fits a page button of this rect in the button font, so a narrow
+    window shows a short label instead of a cut one."""
+    return fit_variants(element_font("button"), max(1, rect[2] - label_pad()), variants)
 
 
 def _big_font(size, rect, labels, base=21):
@@ -85,9 +95,8 @@ def continue_from_lore(game):
 
 
 def request_scavenge(game):
-    """SCAVENGE (button or S key). At a stop with several sites it opens the site popup (pick a site, then press
-    the popup's SCAVENGE button to confirm). At a single-site stop (the Open Highway, the Mountain Pass) there is
-    nothing to choose, so it searches at once."""
+    """SCAVENGE (button or S key): opens the site popup (pick a site, then press the popup's SCAVENGE button to confirm).
+    Stops with a single site (the Open Highway, the Mountain Pass) open it too, with one row, so they get the minimap."""
     game.start_scavenge()
 
 
@@ -115,16 +124,17 @@ def make_confirm_buttons(game, size):
 
 
 def make_site_buttons(game, size):
-    """The SCAVENGE popup's buttons: one per site of the stop ("1. Gas Station", ... each only selects its site),
+    """The SCAVENGE popup's buttons: one per site of the stop ("1. Gas Station", ... its short name; each only selects its site),
     then SCAVENGE (searches the selected site) and CANCEL, in the rectangles ui.draw_site_popup draws the popup with
     (none while the popup is closed)."""
     if not game.site_picker:
         return []
     sites = game.current_sites()
     g = site_popup_layout(int(size[0]), int(size[1]), len(sites))
-    buttons = [Button(g["sites"][i], f"{i + 1}. {SITES[site]['name']}", lambda i=i: game.select_site(i))
+    buttons = [Button(g["sites"][i], f"{i + 1}. {SITES[site]['short']}", lambda i=i: game.select_site(i))
                for i, site in enumerate(sites)]
-    buttons.append(Button(g["scavenge"], "SCAVENGE", lambda: game.scavenge_site(game.selected_site)))
+    picked = 0 <= game.selected_site < len(sites)   # nothing is chosen when the popup opens: SCAVENGE waits for a pick
+    buttons.append(Button(g["scavenge"], "SCAVENGE", lambda: game.scavenge_site(game.selected_site), picked))
     buttons.append(Button(g["cancel"], "CANCEL", game.close_site_picker))
     return _with_click_sounds(game, buttons)
 
@@ -164,7 +174,7 @@ def _cycle_and_save_text_level(game):
     plays the same sound (sound_manager.BUTTON_CLICK_SOUNDS)."""
     game.sound_manager.note_button("TEXT SIZE")
     cycle_text_level()
-    settings_store.set_text_level(text_level())
+    settings_store.set_text_level(text_setting())   # "Auto" or the level
 
 
 def _open_difficulty(game):
@@ -335,6 +345,9 @@ def _screen_buttons(game, layout):
             Button(g["cards"][i], name.upper(), lambda n=name: game.select_background(n))
             for i, name in enumerate(BACKGROUND_ORDER)
         ]
+        if g["cards_column"]:   # the short, wide window's column of cards: each card shows its background's icon at its left
+            for button, name in zip(buttons, BACKGROUND_ORDER):
+                button.icon = lambda side, n=name: get_icon(n, side)
         buttons += [
             Button(g["back"], "BACK", game.show_lore),
             Button(g["start"], "CONTINUE", game.show_difficulty_setup),   # the difficulty screen is next; START GAME is there
@@ -398,9 +411,9 @@ def _screen_buttons(game, layout):
         ]
         if g["paged"]:   # the vehicle table has more than one page
             buttons += [
-                Button(g["prev_page"], "PREVIOUS",
+                Button(g["prev_page"], pager_label(g["prev_page"], "PREVIOUS", "PREV", "<"),
                        lambda: setattr(game, "vehicle_page", max(0, page - 1)), page > 0),
-                Button(g["next_page"], "NEXT",
+                Button(g["next_page"], pager_label(g["next_page"], "NEXT", ">"),
                        lambda: setattr(game, "vehicle_page", min(total_pages - 1, page + 1)), page < total_pages - 1),
             ]
         if game.sandbox:   # SANDBOX MODE only: bring in every listed vehicle at once
@@ -423,14 +436,14 @@ def _screen_buttons(game, layout):
         if g["paged"]:   # more upgrades than fit the table: PREVIOUS / NEXT turn its pages (like the vehicles table)
             page = upgrade_page(game, size)
             buttons += [
-                Button(g["prev_page"], "PREVIOUS", lambda: turn_upgrade_page(game, size, page - 1), page > 0),
-                Button(g["next_page"], "NEXT", lambda: turn_upgrade_page(game, size, page + 1), page < g["pages"] - 1),
+                Button(g["prev_page"], pager_label(g["prev_page"], "PREVIOUS", "PREV", "<"), lambda: turn_upgrade_page(game, size, page - 1), page > 0),
+                Button(g["next_page"], pager_label(g["next_page"], "NEXT", ">"), lambda: turn_upgrade_page(game, size, page + 1), page < g["pages"] - 1),
             ]
         buttons.append(Button(g["back"], "BACK", game.close_upgrade_screen))
         return buttons
 
     if game.screen == "instructions":
-        last = PAGE_COUNT - 1
+        last = getattr(game, "instructions_total", PAGE_COUNT) - 1   # the pages that fit this window (paging.clamp_pages)
         page = game.instructions_page
         g = instructions_layout(*size)
         return [
@@ -492,7 +505,7 @@ def _screen_buttons(game, layout):
             Button(g["plus"], "+", lambda: _step_volume(game, +1)),
             Button(g["sfx_minus"], "-", lambda: _step_sfx_volume(game, -1)),
             Button(g["sfx_plus"], "+", lambda: _step_sfx_volume(game, +1)),
-            Button(g["textsize"], text_level().upper(), lambda: _cycle_and_save_text_level(game)),
+            Button(g["textsize"], text_setting().upper(), lambda: _cycle_and_save_text_level(game)),
             Button(g["fullscreen"], "ON" if game.fullscreen else "OFF", game.toggle_fullscreen),
             Button(g["difficulty"], game.difficulty.upper(), lambda: _open_difficulty(game)),
             Button(g["keyfocus"], "ON" if settings_store.keyboard_focus_enabled() else "OFF",
@@ -552,7 +565,7 @@ def _screen_buttons(game, layout):
 
     if game.screen == "achievements":
         g = achievements_layout(*size)
-        total_pages = page_count(len(filtered_achievements(game)), g["per_page"])
+        total_pages = len(achievement_pages(game, size)[1])   # cards grow with their wrapped text: the screen's own page count
         page = max(0, min(game.achievement_page, total_pages - 1))   # shown page; clamp_pages stores it
 
         def set_achievement_filter(name):

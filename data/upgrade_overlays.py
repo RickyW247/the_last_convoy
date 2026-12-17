@@ -56,12 +56,12 @@ ALREADY_ARMOURED: armour plating and the gun never fit the same vehicle). Piece 
 TO DO: a vehicle that has no layout below is NOT drawn with its upgrade yet (the upgrade still works, it just looks the
 same). Layouts are only made for vehicles whose PNG has been looked at, never guessed. The vehicles still missing, per overlay,
 are in OVERLAY_TODO; run
-`python upgrade_overlays.py` to print them (and to see which picture files are missing). To add a vehicle: put its entry in
+`python data/upgrade_overlays.py` to print them (and to see which picture files are missing). To add a vehicle: put its entry in
 OVERLAY_LAYOUTS[<overlay>] (it leaves the list by itself).
 """
 import os
 
-import upgrade_data
+from . import upgrade_data
 
 # THE REGISTRY. overlay name -> {"title": the viewer's name for it, "short": its short name in the viewer's status line,
 # "upgrade": the id of the upgrade (upgrade_data.UPGRADES) that shows it, "files": {piece number: file name in
@@ -113,6 +113,11 @@ OVERLAY_TYPES = {name: tuple(upgrade_data.get_upgrade(spec["upgrade"])["types"])
 OVERLAY_SCALE_MIN = 0.9   # see SCALE RULE in the header
 OVERLAY_SCALE_MAX = 1.1
 
+# Looks that are not vehicle types but a bigger drawing of one: look name -> (the vehicle type it shows, how many times bigger its PNG is
+# than that vehicle's own PNG). They get their own layouts (copied from the vehicle's and converted by that factor, then free to be
+# adjusted); the pieces are scaled by the same factor, so the SCALE RULE range is multiplied by it for them.
+OVERLAY_LOOKS = {"Semi-Truck Trailer": ("Semi-Truck", 1.745)}
+
 # overlay name -> {vehicle sprite name: [(piece, x, y, scale), ...]}
 OVERLAY_LAYOUTS = {
     "armor_plating": {
@@ -122,6 +127,10 @@ OVERLAY_LAYOUTS = {
         "School Bus": [(1, 637, 53, 0.90), (2, 303, 50, 0.98), (3, 199, 50, 0.94), (4, 465, 54, 0.90),
                         (3, 527, 49, 1.00, True)],
         "Semi-Truck": [(6, 364, 88, 1.01), (2, 605, 147, 1.00, True), (4, 560, 149, 1.00), (3, 470, 148, 1.00)],
+        "Semi-Truck Trailer": [(6, 632, 173, 1.76), (3, 1597, 370, 1.75), (2, 1487, 374, 1.75), (4, 1396, 373, 1.75),
+                       (3, 1234, 371, 1.75), (1, 988, 246, 1.57), (1, 1141, 248, 1.57), (1, 1293, 246, 1.57),
+                       (1, 1442, 246, 1.57), (1, 1593, 244, 1.57), (1, 1743, 244, 1.57), (1, 988, 144, 1.57),
+                       (1, 1144, 146, 1.57), (1, 1297, 148, 1.57)],
         "Fuel Tanker": [(6, 135, 66, 0.90, True), (1, 518, 168, 1.00), (1, 610, 169, 0.99)],
         "Ambulance": [(5, 175, 63, 0.97)],
         "Tow/Recovery Truck": [(6, 191, 62, 0.97, True), (1, 292, 120, 1.10, True)],
@@ -155,6 +164,7 @@ OVERLAY_LAYOUTS = {
         "Passenger Van": [(1, -99, 95, 1.00)],
         "School Bus": [(2, -131, 73, 1.00)],
         "Semi-Truck": [(1, -97, 126, 1.00)],
+        "Semi-Truck Trailer": [(1, -172, 239, 1.75)],
         "Fuel Tanker": [(1, -144, 70, 1.00)],
         "Ambulance": [(1, -110, 62, 1.00)],
         "Military Humvee": [(2, -127, 46, 1.00)],
@@ -256,7 +266,8 @@ for _overlay, _layouts in OVERLAY_LAYOUTS.items():
     if _overlay not in OVERLAYS:
         raise ValueError(f"OVERLAY_LAYOUTS has layouts for {_overlay!r}, which is not in OVERLAYS")
     for _vehicle, _pieces in _layouts.items():
-        if _vehicle not in OVERLAY_TYPES[_overlay]:
+        _base, _size = OVERLAY_LOOKS.get(_vehicle, (_vehicle, 1.0))
+        if _base not in OVERLAY_TYPES[_overlay]:
             raise ValueError(f"{_overlay} / {_vehicle}: this vehicle cannot have that upgrade (see its `types` in upgrade_data.py), or its name is mistyped")
         for _entry in _pieces:
             if len(_entry) not in (4, 5):
@@ -264,9 +275,9 @@ for _overlay, _layouts in OVERLAY_LAYOUTS.items():
             _piece, _x, _y, _scale = _entry[:4]
             if _piece not in OVERLAY_FILES[_overlay]:
                 raise ValueError(f"{_overlay} / {_vehicle}: there is no piece {_piece}")
-            if not OVERLAY_SCALE_MIN <= _scale <= OVERLAY_SCALE_MAX:
+            if not OVERLAY_SCALE_MIN * _size - 0.01 <= _scale <= OVERLAY_SCALE_MAX * _size + 0.01:
                 raise ValueError(f"{_overlay} / {_vehicle}: piece {_piece} is scaled {_scale}, outside "
-                                 f"{OVERLAY_SCALE_MIN}-{OVERLAY_SCALE_MAX}")
+                                 f"{OVERLAY_SCALE_MIN * _size:.2f}-{OVERLAY_SCALE_MAX * _size:.2f}")
 
 # Vehicles that can have each overlay's upgrade but have no layout yet (see the note at the top).
 OVERLAY_TODO = {name: tuple(t for t in OVERLAY_TYPES[name] if t not in OVERLAY_LAYOUTS[name]) for name in OVERLAYS}

@@ -5,10 +5,10 @@ import math
 import random
 from operator import ge, lt
 
-from background_data import BACKGROUNDS
+from data.background_data import BACKGROUNDS
 from history_log import note as toned   # a note that knows whether it is good or bad news (history_log.Marked)
 from config import CONSTRUCTION_ABILITY_EFFECTS, TACTICAL_COMMAND_SURVIVORS_SPARED, scraps
-from vehicle_data import ABILITY_INFO, VEHICLE_ABILITIES, VEHICLE_SPECS, random_find_types
+from data.vehicle_data import ABILITY_INFO, VEHICLE_ABILITIES, VEHICLE_SPECS, random_find_types
 from .survivor_data import SPECIAL_SURVIVORS
 from .survivor_generator import MIN_SURVIVOR_AGE
 from .survivor_priority import PRIORITY_MODES

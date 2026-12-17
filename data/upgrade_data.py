@@ -16,7 +16,7 @@ at the top (ALL_TYPES, ARMOUR_TYPES, RACK_TYPES, GUN_TYPES, SEATING_TYPES, TRAIL
 
 Balance: the costs and numbers below are first guesses for playtesting; change them here and nowhere else.
 """
-from vehicle_data import VEHICLE_SPECS
+from .vehicle_data import VEHICLE_SPECS
 
 # Every vehicle in the game (VEHICLE_SPECS, in its order), so a vehicle added there is covered by the general upgrades
 # at once. The tuples below narrow that down for the upgrades that only make sense on some vehicles.

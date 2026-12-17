@@ -42,7 +42,7 @@ Each achievement is a dict:
   reward       the reward text the achievements screen shows. The reward itself is given by unlocks_vehicle / unlocks_events above
                (achievements.apply_reward has nothing to do).
 """
-from upgrade_data import ALREADY_ARMOURED
+from data.upgrade_data import ALREADY_ARMOURED
 from config import (COLLECTOR_VEHICLE_TYPES, RECOVERED_VEHICLES_TARGET, SPEED_RUN_DAYS, WINS_FOR_LONG_ROAD,
                     DIFFICULTY_ORDER, SECRET_DIFFICULTY, SPECIAL_EVENTS_GROUP, SCREENS_TO_VISIT)
 
@@ -194,7 +194,7 @@ BY_ID = {a["id"]: a for a in ACHIEVEMENTS}
 def _check_catalogue():
     ids = [a["id"] for a in ACHIEVEMENTS]
     if len(set(ids)) != len(ids):
-        raise ValueError("achievement_data.ACHIEVEMENTS has a duplicate id")
+        raise ValueError("data.achievement_data.ACHIEVEMENTS has a duplicate id")
     for a in ACHIEVEMENTS:
         if a["condition"]["kind"] not in CONDITION_KINDS:
             raise ValueError(f"achievement {a['id']!r}: unknown condition kind {a['condition']['kind']!r}")

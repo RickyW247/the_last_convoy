@@ -23,6 +23,9 @@ The table has one row per difficulty x background. Every column is an average ov
             Only winners are counted, so it is blank (nan) when a row has no wins.
   surv(w)   Average number of survivors who escaped aboard the ship in the WINNING runs (Game.survivors after boarding).
             It is capped by the ship's berths (config.EVAC_BASE_BERTHS plus berths bought or won in events).
+  gain(w)   Average number of vehicles that JOINED the convoy during the WINNING runs: recovered for scrap, found by scavenging or
+            given by events. Counted when they joined, so one later wrecked, abandoned or given up for berths still counts; the
+            starting vehicles do not.
   left      Average number of survivors LEFT ON THE DOCK in the winning runs (no berth for them). 0 means the ship had
             room for everyone who reached the port.
   lost      Average number of survivors lost per run, over ALL runs, wins and losses: every drop in the survivor count,
@@ -39,10 +42,10 @@ The table has one row per difficulty x background. Every column is an average ov
 Below the table:
 
   By difficulty       One line per difficulty, all backgrounds and map layouts together: runs, win%, then days(w),
-                      surv(w), left, lost, stops and wrecked as above, and "stuck" (see below).
+                      surv(w), gain(w), left, lost, stops and wrecked as above, and "stuck" (see below).
   By background       The same figures per starting background (Military, Police, Government, Corporate, Criminal,
                       Civilian), all map layouts together: runs, win%, then the win% of each difficulty in these runs,
-                      then days(w), surv(w), left, lost, stops and wrecked as above, and "stuck" (see below). Use it to see
+                      then days(w), surv(w), gain(w), left, lost, stops and wrecked as above, and "stuck" (see below). Use it to see
                       whether one background is clearly stronger or weaker than the others.
   By map layout       The same table per map (Classic, Northern Bypass, Southern Detour, Twin Roads, Frontier), all
                       backgrounds together. By default the runs of each difficulty and background take the layouts in
@@ -65,7 +68,11 @@ Below the table:
       missed the ship                 The convoy reached the port but nobody was aboard when the ship sailed.
       timeout (stuck)                 The bot made MAX_STEPS decisions without ending the run. This is a problem of the
                                       bot (or a dead end in the game), not a normal loss: look at these runs first.
-  Winners that left people on the dock   Winning runs where at least one survivor was left behind, out of all wins.
+  How all winners answered the harbour master's quota   A table of the winning runs in two columns: winners who left people on
+                the dock (at least one survivor left behind) and winners who took everyone. Rows: already had enough berths (nobody was short when he asked), paid
+                with supplies, paid with vehicle damage, paid with vehicles, or took the quota (the bot bought nothing: it could not
+                afford a berth, or --berth-method quota). It is the method the bot chose at the quota; the next screen, where the
+                bot picks how many places to buy, can still end with fewer than it needed.
 
 --csv writes one row per run with these columns:
   difficulty, background, layout, seed   which setup (layout is the map's name), and the random seed.
@@ -73,6 +80,11 @@ Below the table:
   day           the game day the run ended on.
   survivors     survivors at the end (for a win: those who escaped aboard; for a loss: 0, or what was left).
   vehicles      vehicles still in the convoy at the end.
+  vehicles_added       every vehicle that joined the convoy during the run (the game's own total); "gain(w)" in the tables is its average.
+  vehicles_recovered   of those, recovered for scrap at a stop.
+  vehicles_scavenged   of those, found by a search and taken (the game counts these with the recovered ones; the bot only takes them
+                       when --plain is not used).
+  vehicles_events      of those, given by events.
   stops         different stops reached (the Starting Highway counts).
   scavenges     scavenge searches the bot chose to make (searches made only because it was stuck are not counted).
   survivors_lost   every drop in the survivor count during the run, whatever caused it. For a win this includes the
@@ -81,6 +93,7 @@ Below the table:
   lost_hunger, lost_thirst, lost_injury   survivors who left because of hunger or thirst, or died of injuries.
                    (Deaths from horde attacks and events are not split out: survivors_lost minus these three.)
   left_behind   survivors left on the dock (wins only).
+  berth_method  how the bot answered the quota (any run that reached the port, winners or not): enough, resource, health, vehicle or quota (empty if the run never reached the port).
   stuck         1 if at some point the bot could neither travel nor do anything useful and had to wait a day.
   reason        the ending message the game showed.
 
@@ -88,10 +101,14 @@ What the bot does
   * Route: the shortest road to the Pacific Coast, avoiding the Mountain Pass (use --via-pass to allow it).
   * At a stop it scavenges the site that best fills what the convoy is short of (fuel for the rest of the route, food and
     water for the days left, a little scrap), but only while the horde's gap leaves room to spare (--risk km).
-  * It repairs when the convoy is badly damaged and the day is free of hunger / thirst losses.
+  * It repairs when the convoy is badly damaged (total health under --repair-below, or one vehicle under --repair-weakest:
+    damage is dealt as random hits, so one vehicle can be nearly wrecked while the total looks fine) and the day is free of
+    hunger / thirst losses.
   * It recovers a vehicle now and then when scrap is plentiful (--no-recover switches that off).
+  * At the harbour master's quota it pays for berths with whichever method (supplies, vehicle health or vehicles) can seat
+    every survivor left on the quay at the lowest cost, else with the one that buys the most places (--berth-method forces one).
   * It always picks "Protect adults" in the first event of a run (survivor priority).
-  * It answers events by scoring each choice's effects (supplies, horde gap, survivors, injuries, vehicles), takes free
+  * It answers events by scoring each choice's effects (supplies, horde gap, survivors, injuries, vehicles; damage counts as % of the convoy's total health), takes free
     vehicles it finds, and says no to "this day will cost a survivor" warnings.
 Weather is part of the rules and is ON, as in the real game (slowdowns, damage, heatwave water use, ambush odds, blizzard
 injury recovery). The bot does not plan for it: its trip-length and supply estimates assume Clear weather. --no-weather
@@ -116,13 +133,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from background_data import BACKGROUND_ORDER                               # noqa: E402
+from data.background_data import BACKGROUND_ORDER                               # noqa: E402
 from config import (DIFFICULTIES, FUEL_BASE_COST, KM_PER_SPEED_DAY,  # noqa: E402
                     MIN_TRIP_DAYS, TRAVEL_DAY_SCALE)
 from game import Game                                                      # noqa: E402
 from game.effect_handler import success_chance                              # noqa: E402
+from game.event_manager import BERTH_PRICES, berth_cost, berth_damage, berth_numbers, max_berths   # noqa: E402  (the evacuation's berth prices)
 from game.null_audio import NullAudio                                       # noqa: E402
-from map_data import ADJACENT, LAYOUTS, NODES, PACIFIC, SITES               # noqa: E402
+from data.map_data import ADJACENT, LAYOUTS, NODES, PACIFIC, SITES               # noqa: E402
 import game.state as game_state                                              # noqa: E402  (its MAP_LAYOUT picks the map)
 import game.weather as game_weather                                          # noqa: E402  (its WEATHER_ENABLED switches weather)
 
@@ -132,6 +150,14 @@ MAX_STEPS = 600          # bot decisions per run; a run that needs more is repor
 MAX_RECOVERIES = 2       # vehicles the bot recovers per run
 
 RESOURCE_WEIGHT = {"fuel": 1.2, "food": 1.0, "water": 1.0, "scrap": 1.2}
+DAMAGE_WEIGHT = 0.7      # score cost per % of the convoy's total health an event choice would damage
+INJURY_WEIGHT = 3        # score cost per survivor injured
+VEHICLE_LOSS_WEIGHT = 12   # score cost per vehicle lost
+GAP_WEIGHT = 0.7         # score per km of horde gap
+BERTH_METHODS = ("auto", "resource", "health", "vehicle", "quota")   # --berth-method
+BERTH_LABELS = (("enough", "already had enough berths"), ("resource", "paid with supplies"),
+                ("health", "paid with vehicle damage"), ("vehicle", "paid with vehicles"),
+                ("quota", "took the quota (bought nothing)"))   # report lines for the berth_method column
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -178,6 +204,12 @@ def route_needs(game, allow_pass):
     return path, fuel, days
 
 
+def weakest_vehicle_pct(game):
+    """Health % of the most damaged vehicle. Damage is dealt as random hits (front vehicles likelier), so one vehicle can be
+    nearly wrecked while the convoy average still looks fine."""
+    return min((100 * v.health / max(1, v.stats["health"]) for v in game.vehicles), default=100)
+
+
 def slack_km(game, days_left):
     """Km the horde's leading edge could still be from the Pacific Coast when the convoy gets there, if it advances at its
     fastest rate and nothing else happens. Below 0 the ship sails without the convoy (a loss, see horde.check_shore)."""
@@ -197,19 +229,19 @@ def effect_score(game, effects):
         if kind == "resource":
             score += amount * RESOURCE_WEIGHT.get(e.get("resource"), 1.0)
         elif kind == "horde_gap":
-            score += amount * 0.7
+            score += amount * GAP_WEIGHT
         elif kind == "survivors":
             score += amount * 8
         elif kind == "injury":
-            score -= amount * 3
-        elif kind == "vehicle_damage_pct":
-            score -= amount * 0.4 * max(1, len(game.vehicles)) / 2
+            score -= amount * INJURY_WEIGHT
+        elif kind in ("vehicle_damage_pct", "vehicle_damage"):
+            score -= amount * DAMAGE_WEIGHT   # a pool of % of the convoy's TOTAL health (damage_vehicles): it does not grow with the vehicle count
         elif kind == "vehicle_repair":
             score += amount * 0.3
         elif kind == "vehicle_gain":
             score += 10
         elif kind == "vehicle_loss":
-            score -= 12
+            score -= VEHICLE_LOSS_WEIGHT
         elif kind == "special_survivor":
             score += 6
         elif kind == "berths":
@@ -226,7 +258,38 @@ def choice_score(game, choice):
     return chance * good + (1 - chance) * effect_score(game, choice.get("failure_effects"))
 
 
-def answer_event(game):
+def berth_method_cost(game, method, berths):
+    """Score cost (higher = dearer) of buying `berths` places with `method`, priced like the bot prices event effects."""
+    per_unit = BERTH_PRICES["vehicle"]["berths_each"] if method == "vehicle" else 1
+    cost = berth_cost(method, math.ceil(berths / per_unit))
+    if method == "resource":
+        spent = sum(cost[r] * RESOURCE_WEIGHT[r] for r in ("food", "water", "scrap"))
+    elif method == "health":
+        spent = berth_damage(game, cost["damage"]) * DAMAGE_WEIGHT + cost["injuries"] * INJURY_WEIGHT
+    else:
+        spent = cost["vehicles"] * VEHICLE_LOSS_WEIGHT
+    return spent + cost["gap"] * GAP_WEIGHT
+
+
+def pick_berth_method(game, wanted="auto"):
+    """How the bot pays for berths at the harbour master's quota: "resource", "health" or "vehicle", or None to accept the quota
+    (nothing to buy, nothing affordable, or --berth-method quota). Among the methods that can seat EVERY survivor left on the quay
+    it takes the cheapest; when none can, the one that buys the most places (the cheaper on a tie)."""
+    _, short = berth_numbers(game)
+    if short <= 0 or wanted == "quota":
+        return None
+    methods = list(BERTH_PRICES) if wanted == "auto" else [wanted]
+    capacity = {m: max_berths(game, m) for m in methods}   # places the convoy can really pay for with each method right now
+    capacity = {m: n for m, n in capacity.items() if n > 0}
+    if not capacity:
+        return None
+    everyone = [m for m, n in capacity.items() if n >= short]
+    if everyone:
+        return min(everyone, key=lambda m: berth_method_cost(game, m, short))
+    return max(capacity, key=lambda m: (capacity[m], -berth_method_cost(game, m, capacity[m])))
+
+
+def answer_event(game, opts):
     manager = game.event_manager
     event = manager.current_event
     choices = event.get("choices", [])
@@ -235,9 +298,12 @@ def answer_event(game):
         options = [len(choices) - 1]
     event_id = event.get("id")
     if event_id == "evac_quota":
-        # how to pay for berths: with supplies if any choice allows it, else take the quota
+        # how to pay for berths: the method that seats everybody most cheaply (pick_berth_method), else take the quota
         by_method = {choices[i].get("method"): i for i in options}
-        pick = by_method.get("resource", options[-1])
+        method = pick_berth_method(game, opts.berth_method)
+        _, short = berth_numbers(game)
+        game.sim_berth_method = "enough" if short <= 0 else (method or "quota")   # for the report (berth_method column)
+        pick = by_method[method] if method in by_method else by_method.get(None, options[-1])
     elif event_id == "evac_berths":
         # the numbers are built live: take the best-scoring offer
         pick = max(options, key=lambda i: choice_score(game, choices[i]))
@@ -278,7 +344,8 @@ def decide_and_act(game, opts):
     can_spend_day = (game.horde - high >= opts.risk) and (slack_km(game, days_left) - high >= 0)
 
     # Repair when the convoy is badly damaged and the day costs nobody.
-    if (can_spend_day and game.convoy_health_pct() < opts.repair_below and game.scrap >= game.repair_cost()
+    badly_damaged = game.convoy_health_pct() < opts.repair_below or weakest_vehicle_pct(game) < opts.repair_weakest
+    if (can_spend_day and badly_damaged and game.scrap >= game.repair_cost()
             and game.needs_repair() and game.supply_forecast(1, rest=True) is None):
         before = game.day
         game.repair()
@@ -287,7 +354,7 @@ def decide_and_act(game, opts):
     # Recover a vehicle when scrap is plentiful (not at stops where it is impossible).
     if (opts.recover and can_spend_day and game.recoveries < MAX_RECOVERIES and game.can_recover_here()
             and game.adult_count() > len(game.vehicles) and game.supply_forecast(1, rest=True) is None):
-        from vehicle_data import VEHICLE_SPECS
+        from data.vehicle_data import VEHICLE_SPECS
         owned = game.owned_vehicle_types()
         options = [t for t in VEHICLE_SPECS if t not in owned and game.can_recover_type_here(t)
                    and game.recovery_price(t) + 8 <= game.scrap]
@@ -322,9 +389,9 @@ def travel_on(game, opts):
     return (game.position, game.day, game.fuel) != before
 
 
-def handle_pending(game):
+def handle_pending(game, opts):
     """Answer whatever popup is open. Returns True when something was handled."""
-    # Same priority as app/popups.popup_kind: abandon, confirm, result, event.
+    # Same priority as app/popup_draw.popup_kind: abandon, confirm, result, event.
     if game.abandon_pick_needed():
         game.abandon_marks = None            # the popup starts with the suggested (least valuable) vehicles ticked
         game.abandon_picked_vehicle()
@@ -341,7 +408,7 @@ def handle_pending(game):
         game.dismiss_result_and_offer()      # a scavenged vehicle's VEHICLE FOUND question follows the result (taken above)
         return True
     if game.event_manager.active:
-        answer_event(game)
+        answer_event(game, opts)
         return True
     return False
 
@@ -364,7 +431,7 @@ def play_run(difficulty, background, seed, opts, layout=None):
     stuck = False
     while game.status == "playing" and steps < MAX_STEPS:
         steps += 1
-        if handle_pending(game):
+        if handle_pending(game, opts):
             continue
         if game.journey:           # a journey that stopped for a popup that is already handled
             game.continue_journey()
@@ -393,10 +460,16 @@ def play_run(difficulty, background, seed, opts, layout=None):
     return {
         "difficulty": difficulty, "background": background, "layout": game.map_layout_name, "seed": seed,
         "status": status, "day": game.day, "survivors": game.survivors,
-        "vehicles": len(game.vehicles), "stops": len(game.visited), "scavenges": scavenges,
+        "vehicles": len(game.vehicles),
+        "vehicles_added": game.vehicles_added,   # every vehicle that joined during the run: recovered, scavenged and from events
+        "vehicles_recovered": game.recoveries,   # recovered for scrap at a stop (the bot's own count of its RECOVER VEHICLE days)
+        "vehicles_scavenged": max(0, game.vehicles_recovered - game.recoveries),   # found by a search and taken (the game counts them with the recovered ones)
+        "vehicles_events": game.vehicles_gained,   # given by events (effect_handler.gain_vehicle)
+        "stops": len(game.visited), "scavenges": scavenges,
         "survivors_lost": game.survivors_lost, "vehicles_wrecked": game.vehicles_wrecked,
         "lost_hunger": losses["hunger"], "lost_thirst": losses["thirst"], "lost_injury": losses["injury"],
         "left_behind": game.survivors_left_behind, "stuck": int(stuck),
+        "berth_method": getattr(game, "sim_berth_method", ""),   # how the bot answered the harbour master's quota ("" = the run never got there)
         "reason": str(game.end_reason),
     }
 
@@ -435,7 +508,7 @@ def mean(values):
 
 def group_table(rows, title, key, names, width):
     """One line per value of row[key] (a difficulty, a background or a map layout), listed in the order of `names`: runs, win%, the win%
-    of each difficulty in these runs, then days(w), surv(w), left, stops, wrecked and stuck. Skipped when the runs hold
+    of each difficulty in these runs, then days(w), surv(w), gain(w), left, stops, wrecked and stuck. Skipped when the runs hold
     only one value (then the main table already says it all)."""
     if len({r[key] for r in rows}) < 2:
         return
@@ -444,7 +517,7 @@ def group_table(rows, title, key, names, width):
         diffs = []   # the rows already are the difficulties: no per-difficulty win% columns
     print(f"\n{title}:")
     header = f"{key:<{width}} {'runs':>5} {'win%':>6}" + "".join(f" {d + '%':>{max(7, len(d) + 1)}}" for d in diffs)
-    print(header + f" {'days(w)':>8} {'surv(w)':>8} {'left':>5} {'lost':>6} {'stops':>6} {'wrecked':>8} {'stuck':>6}")
+    print(header + f" {'days(w)':>8} {'surv(w)':>8} {'gain(w)':>8} {'left':>5} {'lost':>6} {'stops':>6} {'wrecked':>8} {'stuck':>6}")
     for name in names:
         rs = [r for r in rows if r[key] == name]
         if not rs:
@@ -456,6 +529,7 @@ def group_table(rows, title, key, names, width):
             cell = max(7, len(d) + 1)
             line += f" {100 * sum(r['status'] == 'won' for r in rd) / len(rd):>{cell - 1}.0f}%" if rd else f" {'-':>{cell}}"
         line += (f" {mean(r['day'] for r in wins):>8.1f} {mean(r['survivors'] for r in wins):>8.1f} "
+                 f"{mean(r['vehicles_added'] for r in wins):>8.1f} "
                  f"{mean(r['left_behind'] for r in wins):>5.1f} {mean(r['survivors_lost'] for r in rs):>6.1f} "
                  f"{mean(r['stops'] for r in rs):>6.1f} {mean(r['vehicles_wrecked'] for r in rs):>8.1f} "
                  f"{sum(r['stuck'] for r in rs):>6}")
@@ -467,7 +541,7 @@ def report(rows):
     for row in rows:
         groups[(row["difficulty"], row["background"])].append(row)
     dw = max([10] + [len(d) for d in DIFFICULTY_ORDER])   # width of the difficulty column ("Extra Hard" is 10)
-    print(f"\n{'difficulty':<{dw}} {'background':<11} {'runs':>5} {'win%':>6} {'days(w)':>8} {'surv(w)':>8} "
+    print(f"\n{'difficulty':<{dw}} {'background':<11} {'runs':>5} {'win%':>6} {'days(w)':>8} {'surv(w)':>8} {'gain(w)':>8} "
           f"{'left':>5} {'lost':>6} {'stops':>6} {'wrecked':>8}")
     for diff in DIFFICULTY_ORDER:
         for bg in BACKGROUND_ORDER:
@@ -477,22 +551,29 @@ def report(rows):
             wins = [r for r in rs if r["status"] == "won"]
             print(f"{diff:<{dw}} {bg:<11} {len(rs):>5} {100 * len(wins) / len(rs):>5.0f}% "
                   f"{mean(r['day'] for r in wins):>8.1f} {mean(r['survivors'] for r in wins):>8.1f} "
+                  f"{mean(r['vehicles_added'] for r in wins):>8.1f} "
                   f"{mean(r['left_behind'] for r in wins):>5.1f} {mean(r['survivors_lost'] for r in rs):>6.1f} "
                   f"{mean(r['stops'] for r in rs):>6.1f} {mean(r['vehicles_wrecked'] for r in rs):>8.1f}")
     group_table(rows, "By difficulty (all backgrounds and map layouts in the runs)", "difficulty", DIFFICULTY_ORDER, dw)
     group_table(rows, "By background (all difficulties and map layouts in the runs)", "background", BACKGROUND_ORDER, 11)
     group_table(rows, "By map layout (all backgrounds and difficulties in the runs)", "layout",
                 [layout["name"] for layout in LAYOUTS], 17)
-    print("\nHow runs were lost (all runs):")
     causes = Counter(loss_cause(r) for r in rows if r["status"] != "won")
     total_lost = sum(causes.values())
+    print(f"\nHow runs were lost ({total_lost} {'run' if total_lost == 1 else 'runs'} lost):")
     for cause, count in causes.most_common():
         print(f"  {cause:<42} {count:>6}  ({100 * count / max(1, total_lost):.0f}% of losses)")
     if not causes:
         print("  (no losses)")
-    print("\nWinners that left people on the dock: "
-          f"{sum(1 for r in rows if r['status'] == 'won' and r['left_behind'] > 0)} of "
-          f"{sum(1 for r in rows if r['status'] == 'won')}")
+    wins = [r for r in rows if r["status"] == "won"]
+    dock = [r for r in wins if r["left_behind"] > 0]
+    print(f"\nHow all winners answered the harbour master's quota ({len(wins)} {'winner' if len(wins) == 1 else 'winners'}):")
+    everyone = [r for r in wins if r["left_behind"] <= 0]
+    left, took = Counter(r["berth_method"] for r in dock), Counter(r["berth_method"] for r in everyone)
+    print(f"  {'':<34} {'left people':>12} {'took everyone':>14}")
+    for key, label in BERTH_LABELS:
+        print(f"  {label:<34} {left.get(key, 0):>12} {took.get(key, 0):>14}")
+    print(f"  {'all winners':<34} {len(dock):>12} {len(everyone):>14}")
 
 
 def main():
@@ -506,6 +587,11 @@ def main():
     parser.add_argument("--risk", type=float, default=35.0,
                         help="km of horde gap the bot keeps in hand before it stops scavenging (default 35)")
     parser.add_argument("--repair-below", type=float, default=60.0, help="repair when convoy health is under this %%")
+    parser.add_argument("--repair-weakest", type=float, default=30.0,
+                        help="also repair when the most damaged vehicle is under this %% of its health (0 = only the convoy total counts)")
+    parser.add_argument("--berth-method", choices=BERTH_METHODS, default="auto",
+                        help="how the bot buys ship berths at the harbour master's quota: auto (the cheapest method that seats "
+                             "everybody, else the one that buys most), resource, health, vehicle, or quota (buy nothing)")
     parser.add_argument("--via-pass", action="store_true", help="allow the Mountain Pass on the route")
     parser.add_argument("--no-recover", dest="recover", action="store_false", help="never recover vehicles")
     parser.add_argument("--layout", type=int, choices=range(1, len(LAYOUTS) + 1), action="append", metavar="N",

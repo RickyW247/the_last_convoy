@@ -167,6 +167,8 @@ def save(options=None):
     data = {key: bool(options.get(key)) for key in KEYS}
     data.update({key: bool(_display[key]) for key in DISPLAY_KEYS})
     data.update({key: value for key, value in _values.items() if value is not None})
+    if textscale.is_auto():
+        data["text_level"] = textscale.AUTO   # the setting is Auto, whatever level the window size gives right now
     if IS_WEB:
         storage_write("settings.json", json.dumps(data))
         return
@@ -209,8 +211,8 @@ def apply_saved():
     _values["keyboard_focus"] = load_keyboard_focus()
     level = _values["text_level"]
     if level is not None:
-        if level in dict(textscale.TEXT_LEVELS):
-            textscale.set_text_level(level)   # only a level the game knows is ever applied
+        if level in dict(textscale.TEXT_LEVELS) or level == textscale.AUTO:
+            textscale.set_text_level(level)   # only a level (or Auto) the game knows is ever applied
         else:
             _values["text_level"] = None      # unknown name: ignore it (and don't save it back)
 

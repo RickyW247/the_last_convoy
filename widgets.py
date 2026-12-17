@@ -7,7 +7,7 @@ a small bounded cache (text_surface), so the same string is not rendered again e
 import pygame
 
 from history_log import Marked
-from layout_sizes import element_size
+from layout_sizes import element_size, label_pad
 from theme import (ACCESS, ANTIALIAS, BLUE, BORDER, DARK, DISABLED_BG, DISABLED_TEXT, FONT, GREEN, PANEL_LIGHT, RED, WHITE,
                    YELLOW, pixel_font)
 
@@ -351,6 +351,7 @@ class Button:
         self.action = action
         self.enabled = enabled
         self.focused = False   # set by keys.KeyNav each frame: the button the keyboard is on
+        self.icon = None   # optional: a function side -> Surface (or None) for a small square picture drawn at the button's left edge
 
     def draw(self, surface, selected=False):
         if not self.enabled:
@@ -359,12 +360,21 @@ class Button:
             color, text_color = (BLUE if selected else PANEL_LIGHT), WHITE
             raised = -1 if selected else 1   # a selected / toggled-on button looks pressed in
         draw_panel(surface, self.rect, color, raised)
+        sink = PIX if raised < 0 else 0   # the label and the icon sink with the button
+        left = 0   # the width the icon takes from the left edge; the label is centred in what is left
+        if self.icon is not None:
+            pad = max(2 * PIX, self.rect.h // 8)
+            side = self.rect.h - 2 * pad
+            image = self.icon(side) if side >= 8 else None
+            if image is not None:
+                surface.blit(image, (self.rect.x + pad, self.rect.y + pad + sink))
+                left = side + 2 * pad
         # The label never changes size: one that does not fit the button is cut short with "..." (or to nothing), so layouts
         # must make a button at least label_width(chars) wide.
-        room = max(1, self.rect.w - 8)
+        room = max(1, self.rect.w - left - label_pad())
         font = self.font if self.font is not None else self._auto_font(surface.get_size(), room)
         label = text_surface(fit_text(self.label, font, room), font, text_color)
-        centre = (self.rect.centerx, self.rect.centery + (PIX if raised < 0 else 0))   # the label sinks with the button
+        centre = (self.rect.x + left + (self.rect.w - left) // 2, self.rect.centery + sink)
         surface.blit(label, label.get_rect(center=centre))
         if self.focused and self.enabled:
             draw_frame(surface, self.rect, YELLOW)   # keyboard focus ring

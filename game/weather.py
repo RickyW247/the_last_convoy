@@ -26,7 +26,7 @@ import random
 
 from config import (DIFFICULTIES, GRITTER_SLOWDOWN_CUT, GRITTER_WEATHERS, STORM_REPAIRS_RESTORE_FRACTION, SURVIVORS_PER_WATER,
                     WEATHER, WEATHER_CHANGE_CHANCE, WEATHER_ENABLED, WEATHER_REPORT_SHOWN)
-from map_data import PACIFIC, START, scenery_for
+from data.map_data import PACIFIC, START, scenery_for
 from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 
 DEFAULT_WEATHER = "Clear"

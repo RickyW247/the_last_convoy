@@ -9,6 +9,8 @@ for touch events only (a real mouse is never touched):
   * if the finger moved more than SLOP pixels it is a swipe: the click is dropped and the movement becomes MOUSEWHEEL
     events (finger down = wheel up), so the screens that scroll or page with the wheel (instructions, history, credits,
     vehicles, upgrades, achievements) work by swiping with no change to them;
+  * a touch that goes down where `pan(pos)` says (the convoy scene) pans instead: its sideways movement is sent as TOUCHPAN events
+    (event.dx = pixels the finger moved, right is positive), so the game can slide the view along with the finger;
   * while the convoy is travelling, keeping a finger down for HOLD_MS is the same as holding SPACE (fast-forward), and
     that long press is not a click.
 
@@ -24,12 +26,14 @@ touch.reset() forgets every touch in progress (call it when the screen or the wi
 """
 import pygame
 
+TOUCHPAN = pygame.event.custom_type()   # a finger dragged sideways over a pannable area: event.dx pixels (see filter's `pan`)
+
 SLOP = 14        # pixels a finger may wander and still be a tap
 HOLD_MS = 350    # a finger down this long while travelling = fast-forward
 FINGER_GRACE_MS = 500   # a mouse event this soon after a finger event is still that finger's emulated mouse event
 CHECK_BUTTON_STATE = True   # holding() also requires the left button to still be pressed (False if a platform never reports it)
 
-_state = {"down": None, "start": None, "last_y": 0, "acc": 0.0, "dragging": False,
+_state = {"down": None, "start": None, "last_y": 0, "last_x": 0, "pan": False, "acc": 0.0, "dragging": False,
           "since": 0, "long": False, "fingers": set(), "finger_time": -10 ** 9}
 
 # Events after which a finger that is "down" can no longer be trusted: its FINGERUP / MOUSEBUTTONUP may never arrive.
@@ -50,7 +54,7 @@ def _step(size):
 
 
 def _reset():
-    _state.update(down=None, start=None, acc=0.0, dragging=False, long=False)
+    _state.update(down=None, start=None, acc=0.0, dragging=False, long=False, pan=False)
 
 
 def reset():
@@ -59,9 +63,10 @@ def reset():
     _state["fingers"].clear()
 
 
-def filter(events, size, grab=None):
+def filter(events, size, grab=None, pan=None):
     """Translate touch events (see the module docstring); every other event passes through unchanged. `grab(pos)` says whether a
-    finger going down at pos starts a drag the game handles itself: that press is passed on at once, not held back."""
+    finger going down at pos starts a drag the game handles itself: that press is passed on at once, not held back.
+    `pan(pos)` says whether a finger going down at pos pans (a sideways drag becomes TOUCHPAN events, not wheel notches)."""
     out = []
     step = _step(size)
     for event in events:
@@ -83,8 +88,8 @@ def filter(events, size, grab=None):
                 _reset()
                 out.append(event)   # with nothing held back, its motion and button-up pass through below as mouse events
                 continue
-            _state.update(down=event, start=event.pos, last_y=event.pos[1], acc=0.0, dragging=False, long=False,
-                          since=pygame.time.get_ticks())
+            _state.update(down=event, start=event.pos, last_y=event.pos[1], last_x=event.pos[0], acc=0.0, dragging=False,
+                          long=False, since=pygame.time.get_ticks(), pan=bool(pan is not None and pan(event.pos)))
             continue
         # Motion and button-up belong to the touch that is being held back (only a touch sets "down"), so they need no
         # _is_touch check: a real mouse never has "down" set, and a touch whose finger flags expired mid-press still ends cleanly.
@@ -95,6 +100,13 @@ def filter(events, size, grab=None):
                 if (x - sx) ** 2 + (y - sy) ** 2 > SLOP * SLOP:
                     _state["dragging"] = True
                     _state["last_y"] = y   # the slop itself does not scroll
+                    _state["last_x"] = x
+                continue
+            if _state["pan"]:
+                dx = x - _state["last_x"]
+                _state["last_x"] = x
+                if dx:
+                    out.append(pygame.event.Event(TOUCHPAN, dx=dx))
                 continue
             _state["acc"] += y - _state["last_y"]
             _state["last_y"] = y

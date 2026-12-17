@@ -1,7 +1,7 @@
 """Layouts of the popups: the event / result / ending popup, the SCAVENGE site picker and the "are you sure?"
 confirmation popup (no pygame).
 """
-from layout_sizes import element_size, line_gap
+from layout_sizes import element_size, layout_size, line_gap
 
 from .convoy_layout import calculate_layout
 from .geometry_layout import (button_min_h, head_box_min, LINE_H, LIST_HEAD_GAP, clamp, inset, label_width, layout_cache,
@@ -31,12 +31,12 @@ def popup_layout(width, height, kind, count=1, extra=0):
     base = calculate_layout(width, height)
     w, h, margin, gap, k = base["width"], base["height"], base["margin"], base["gap"], base["k"]
     lh = tpx(LINE_H, k)
-    pw = min(w - 2 * margin, clamp(int(w * 0.62), 520, 1000))
+    pw = min(w - 2 * margin, clamp(int(w * 0.62), layout_size("popup.event_w_min"), layout_size("popup.event_w_max")))
     if kind == "end":
-        pw = min(w - 2 * margin, clamp(int(w * 0.80), 680, 1000))   # wide enough for TITLE SCREEN / ACHIEVEMENTS and the heading
-        ph = min(h - 2 * margin, clamp(int(h * 0.92), 440, 800))
+        pw = min(w - 2 * margin, clamp(int(w * 0.80), layout_size("popup.end_w_min"), layout_size("popup.end_w_max")))   # wide enough for TITLE SCREEN / ACHIEVEMENTS and the heading
+        ph = min(h - 2 * margin, clamp(int(h * 0.92), layout_size("popup.end_h_min"), layout_size("popup.end_h_max")))
     else:
-        ph = min(h - 2 * margin, clamp(int(h * 0.80), 380, 760))
+        ph = min(h - 2 * margin, clamp(int(h * 0.80), layout_size("popup.event_h_min"), layout_size("popup.event_h_max")))
     panel = ((w - pw) // 2, (h - ph) // 2, pw, ph)
     pad = clamp(pw // 36, 12, 24)
     inner = inset(panel, pad)
@@ -44,7 +44,7 @@ def popup_layout(width, height, kind, count=1, extra=0):
     title_h = clamp(int(ih * 0.11), max(tpx(30, k), head_box_min()), max(tpx(52, k), head_box_min()))
     title = (ix, iy, iw, title_h)
     body_top = iy + title_h + gap
-    btn_gap = min(gap, 10)
+    btn_gap = min(gap, layout_size("gap.item_max"))
     btn_h = clamp(int(ih * 0.10), max(tpx(30, k), button_min_h()), max(tpx(56, k), button_min_h()))
     out = {"size": (w, h), "k": k, "panel": panel, "inner": inner, "title": title, "hint": None, "reason": None,
            "journey": None, "stats": None, "achievements": None, "row_h": 0, "rows": 0, "max_notes": 0}
@@ -52,7 +52,8 @@ def popup_layout(width, height, kind, count=1, extra=0):
 
     if kind == "event":
         count = max(1, int(count))
-        btn_h = clamp(int(ih * 0.13), max(tpx(30, k), event_btn_min()), max(tpx(68, k), event_btn_min()))   # taller options: long ones wrap onto two lines
+        btn_h = clamp(int(ih * 0.13), max(tpx(layout_size("popup.event_btn_min_h"), k), event_btn_min()),
+                      max(tpx(layout_size("popup.event_btn_max_h"), k), event_btn_min()))   # taller options: long ones wrap onto two lines
         while btn_h > max(tpx(26, k), event_btn_min()) and (iy + ih - (count * btn_h + (count - 1) * btn_gap) - gap - lh - gap
                                       - body_top) < 4 * (lh + tpx(line_gap("event.text"), k)):
             btn_h -= 2
@@ -76,12 +77,12 @@ def popup_layout(width, height, kind, count=1, extra=0):
         by = hint[1] - 6 - btn_h
         play, title_btn = (bx, by, bw, btn_h), (bx + bw + gap, by, bw, btn_h)   # PLAY AGAIN, TITLE SCREEN (HISTORY and ACHIEVEMENTS sit on the "YOUR JOURNEY" row)
         small_w = max(label_width(12), clamp(int(iw * 0.25), tpx(120, k), tpx(240, k)))   # wide enough for "ACHIEVEMENTS" in the same font as HISTORY (a narrower button picks the tiny font)
-        small_h, small_gap = max(tpx(26, k), button_min_h()), min(gap, 8)
+        small_h, small_gap = max(tpx(26, k), button_min_h()), min(gap, layout_size("gap.row_max"))
         body = (ix, body_top, iw, max(0, by - gap - body_top))
         journey_h = max(lh + 2, small_h)   # the heading row also holds the two small buttons
         notes = max(0, int(extra))
         row_h, stats_h, reason_h = tpx(20, k), rows * tpx(20, k), 0
-        for row_h in [tpx(v, k) for v in (36, 32, 28, 24, 20)]:
+        for row_h in [tpx(v, k) for v in range(layout_size("end.stat_row_max_h"), layout_size("end.stat_row_min_h") - 1, -4)]:
             stats_h = rows * row_h
             reason_h = body[3] - journey_h - LIST_HEAD_GAP - stats_h - gap
             if reason_h >= 3 * (lh + tpx(line_gap("end.reason"), k)) + 2:
@@ -115,15 +116,15 @@ def popup_layout(width, height, kind, count=1, extra=0):
     return out
 
 
-SITE_ROW_MIN_H, SITE_ROW_MAX_H = 30, 60
+SITE_ROW_MIN_H, SITE_ROW_MAX_H = layout_size("scavenge.row_min_h"), layout_size("scavenge.row_max_h")
 
 
 @layout_cache(32)
 def site_popup_layout(width, height, count):
-    """The SCAVENGE popup: a title, one row per site of the stop (a button on the left, what the site offers on
-    the right), a SCAVENGE (confirm) and a CANCEL button side by side, and a hint line, in a panel centred in the
-    window. "buttons" are the site buttons, then SCAVENGE, then CANCEL, in order; "details" are the text rectangles
-    beside the site buttons."""
+    """The SCAVENGE popup: a title, the stop's minimap ("map": a rectangle, or None when the window has no room for it),
+    one row per site of the stop (a button on the left, what the site offers on the right), a SCAVENGE (confirm) and a
+    CANCEL button side by side, and a hint line, in a panel centred in the window. "buttons" are the site buttons, then
+    SCAVENGE, then CANCEL, in order; "details" are the text rectangles beside the site buttons."""
     base = calculate_layout(width, height)
     w, h, margin, gap, k = base["width"], base["height"], base["margin"], base["gap"], base["k"]
     count = max(1, int(count))
@@ -133,14 +134,25 @@ def site_popup_layout(width, height, count):
     sgap = tpx(line_gap("scavenge.detail"), k)   # a site's description lines are spaced by layout_sizes.GAPS["scavenge.detail"]: its row is taller by that
     fixed = 2 * pad + title_h + 3 * gap + cancel_h + hint_h
     room = h - 2 * margin - fixed
-    row_h = clamp((room - (count - 1) * row_gap) // count, tpx(SITE_ROW_MIN_H, k) + sgap, tpx(SITE_ROW_MAX_H, k) + sgap)
-    ph = min(h - 2 * margin, fixed + count * row_h + (count - 1) * row_gap)
+    row_max = SITE_ROW_MAX_H + (24 if count == 1 else 0)   # a lone site (no other rows to share the height) may have a fourth line of description
+    row_h = clamp((room - (count - 1) * row_gap) // count, tpx(SITE_ROW_MIN_H, k) + sgap, tpx(row_max, k) + sgap)
+    rows_h = count * row_h + (count - 1) * row_gap
+    # The minimap of the stop sits between the title and the site rows. The rows get their height first; the map takes what
+    # is left (up to its maximum) and is left out when that is less than its minimum (a small window keeps the plain list).
+    map_spare = room - rows_h - gap
+    map_max = min(layout_size("site.map_max_h"), int((pw - 2 * pad) * layout_size("site.map_aspect")))   # (plain px)
+    map_h = min(map_max, map_spare) if map_spare >= layout_size("site.map_min_h") else 0
+    ph = min(h - 2 * margin, fixed + (map_h + gap if map_h else 0) + rows_h)
     panel = ((w - pw) // 2, (h - ph) // 2, pw, ph)
     inner = inset(panel, pad)
     ix, iy, iw, ih = inner
     title = (ix, iy, iw, title_h)
     top = iy + title_h + gap
-    btn_w = min(clamp(int(iw * 0.40), tpx(150, k), tpx(240, k)), iw // 2)
+    map_rect = None
+    if map_h:
+        map_rect = (ix, top, iw, map_h)
+        top += map_h + gap
+    btn_w = min(clamp(int(iw * 0.45), tpx(150, k), tpx(300, k)), iw // 2)   # wide enough for "1. Military Inst." at the Normal text size
     sites = tuple((ix, top + i * (row_h + row_gap), btn_w, row_h) for i in range(count))
     details = tuple((ix + btn_w + gap, r[1], iw - btn_w - gap, row_h) for r in sites)
     rows_end = top + count * row_h + (count - 1) * row_gap
@@ -150,10 +162,12 @@ def site_popup_layout(width, height, count):
     cancel = (pair_x + cancel_w + gap, rows_end + gap, cancel_w, cancel_h)
     hint = (ix, iy + ih - hint_h, iw, hint_h)
     leaves = [("title", title)]
+    if map_rect:
+        leaves.append(("map", map_rect))
     leaves += [(f"site{i}", r) for i, r in enumerate(sites)] + [(f"detail{i}", r) for i, r in enumerate(details)]
     leaves += [("scavenge", scavenge), ("cancel", cancel), ("hint", hint)]
-    return {"size": (w, h), "k": k, "panel": panel, "inner": inner, "title": title, "sites": sites, "details": details,
-            "scavenge": scavenge, "cancel": cancel, "hint": hint, "buttons": sites + (scavenge, cancel),
+    return {"size": (w, h), "k": k, "panel": panel, "inner": inner, "title": title, "map": map_rect, "sites": sites,
+            "details": details, "scavenge": scavenge, "cancel": cancel, "hint": hint, "buttons": sites + (scavenge, cancel),
             "leaves": leaves,
             "inside": [("panel", panel, (0, 0, w, h)), ("inner", inner, panel)], "groups": []}
 
@@ -174,7 +188,7 @@ def confirm_popup_layout(width, height, body_lines=CONFIRM_BODY_LINES):
     base = calculate_layout(width, height)
     w, h, margin, gap, k = base["width"], base["height"], base["margin"], base["gap"], base["k"]
     lh = tpx(LINE_H, k)
-    pw = min(w - 2 * margin, clamp(int(w * 0.52), 500, 640))   # 19 characters at 24 px (RESET ACHIEVEMENTS?) need about 460
+    pw = min(w - 2 * margin, clamp(int(w * 0.52), layout_size("popup.confirm_w_min"), layout_size("popup.confirm_w_max")))   # 19 characters at 24 px (RESET ACHIEVEMENTS?) need about 460
     pad = clamp(pw // 28, 12, 20)
     title_h, btn_h = max(tpx(32, k), head_box_min()), tpx(40, k)
     fixed = 2 * pad + title_h + btn_h + lh + 4 * gap
@@ -198,7 +212,7 @@ def confirm_popup_layout(width, height, body_lines=CONFIRM_BODY_LINES):
             "inside": [("panel", panel, (0, 0, w, h)), ("inner", inner, panel)], "groups": []}
 
 
-ABANDON_ROW_MIN_H, ABANDON_ROW_MAX_H = 40, 48   # the convoy can hold eight vehicles: the rows may be low in a small window
+ABANDON_ROW_MIN_H, ABANDON_ROW_MAX_H = layout_size("abandon.row_min_h"), layout_size("abandon.row_max_h")   # the convoy can hold eight vehicles: the rows may be low in a small window
 
 
 @layout_cache(32)

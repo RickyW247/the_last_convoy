@@ -23,7 +23,7 @@ import sys
 import tempfile
 import time
 
-import map_data
+import data.map_data
 import settings_store
 from platform_web import IS_WEB, storage_delete, storage_exists, storage_read, storage_write
 from config import DIFFICULTIES, HORDE_STATES, SHORE_WARNING_KM, TRAVEL_DAY_DELAY, WEATHER
@@ -31,9 +31,9 @@ from game import Vehicle
 from game.conditions import CONDITION_KEYS
 from game.survivor_priority import PRIORITY_MODES
 from history_log import HISTORY_LIMIT, TONES
-from map_data import NODES, load_layout
-from background_data import BACKGROUNDS
-from vehicle_data import VEHICLE_SPECS
+from data.map_data import NODES, LAYOUTS, load_layout, launch_pad_open, show_launch_pad
+from data.background_data import BACKGROUNDS
+from data.vehicle_data import VEHICLE_SPECS
 
 APP_FOLDER = "TheLastConvoy"
 GAME_VERSION = "2.0"        # the game version that wrote the file (informational)
@@ -569,7 +569,7 @@ def _check_nodes(p):
 
 def _apply_layout(name):
     """Switch the map to the predefined layout called `name`. Returns False when there is none of that name."""
-    for index, layout in enumerate(map_data.LAYOUTS):
+    for index, layout in enumerate(LAYOUTS):
         if layout["name"] == name:
             load_layout(index)
             return True
@@ -670,13 +670,21 @@ def load_into(game, data):
     """Replace the run in `game` with the saved one in `data`, or raise SaveError and leave the run as it was."""
     p = _parse(data)
     previous = game.map_layout_name
-    if not _apply_layout(p["map_layout"]):
+    pad_was_open = launch_pad_open()   # switching layouts takes the secret Launch Pad off the map: the run we may keep needs it back
+
+    def _back():
         _apply_layout(previous)
+        if pad_was_open:
+            show_launch_pad()
+
+    if not _apply_layout(p["map_layout"]):
+        _back()
         raise SaveError("This save uses a map layout that this version of the game does not have.")
+    type(game.mission_manager).show_saved_stops(p["missions"])   # a save at the launch stage has the Launch Pad on its map
     try:
         _check_nodes(p)
     except SaveError:
-        _apply_layout(previous)
+        _back()
         raise
     _commit(game, p)
 

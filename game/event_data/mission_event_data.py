@@ -645,7 +645,7 @@ MISSION_EVENTS = [
         "weight": 0,
         "dynamic": "rocket_loading",
         "title": "Who Rides the Rocket?",
-        "description": "The coast at last. The Starship stands on its pad, white against the grey sky, and Elon is already "
+        "description": "The launch pad at last. The Starship stands on its pad, white against the grey sky, and Elon is already "
                        "circling it with a clipboard. 'The capsule seats eight,' he says. 'I fly. Everyone else is weight, "
                        "and weight is a risk. Your call.' Whoever you choose leaves the convoy for good when the engines "
                        "light: they escape, they are not lost. But the more people aboard, the more can go wrong.",

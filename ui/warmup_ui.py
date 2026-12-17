@@ -89,7 +89,7 @@ def _warm_vehicle(vehicle, scale, index):
 def _make_jobs(game, scene, scenery):
     """One job for each DIFFERENT look in the convoy (two Pickup Trucks share their pictures), in convoy order."""
     from .convoy_ui import _convoy_layout
-    from upgrade_data import overlays_of
+    from data.upgrade_data import overlays_of
     vehicles = list(game.vehicles)
     _widths, index, scale, _gap, _unit = _convoy_layout(vehicles, scene, scenery)
     seen, jobs = set(), []
@@ -108,8 +108,9 @@ def warm_convoy(game, size, layout, budget_ms):
     if not game.started or game.screen == "title" or not game.vehicles:
         return 0
     from textscale import text_scale
-    from upgrade_data import overlays_of
-    from .convoy_ui import game_scenery, scene_rect
+    from data.upgrade_data import overlays_of
+    from .convoy_scene import game_scenery
+    from .convoy_ui import scene_rect
     scene = scene_rect(layout["scene"])   # the rectangle draw_scene draws the convoy in
     scenery = game_scenery(game)
     signature = (size, scenery, text_scale(),

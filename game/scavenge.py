@@ -5,11 +5,21 @@ import random
 
 from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
 from config import (SCAVENGE_CREW_BASELINE, SCAVENGE_CREW_MAX, SCAVENGE_CREW_MIN, SCAVENGE_CREW_STEP,
+                    SPECIAL_SCAVENGE_CHANCE, SPECIAL_SCAVENGE_ENABLED,
                     VEHICLE_FIND_CHANCE_SCALE, VEHICLE_FIND_HEALTH, VEHICLE_SCAVENGE_ENABLED, people, scraps)
+from .effect_handler import event_available
+from .event_data import EVENTS
+from .event_data.special_event_data import SPECIAL_SITE_EVENTS
 from .event_manager import changes, snapshot
-from map_data import RARE_FUEL, SITE_VEHICLES, SITES, SURVIVOR_FINDS
-from vehicle_data import BONUS_VEHICLES, VEHICLE_SPECS
+from data.map_data import RARE_FUEL, SITE_VEHICLES, SITES, SURVIVOR_FINDS
+from data.vehicle_data import BONUS_VEHICLES, VEHICLE_SPECS
 from .vehicle import Vehicle
+
+# Every site key of the special-event table must be a real site (a renamed or mistyped key fails loudly, like
+# config.RECOVERY_SITE_KEYS in convoy.py).
+_unknown_special_sites = [key for key in SPECIAL_SITE_EVENTS if key not in SITES]
+if _unknown_special_sites:
+    raise ValueError(f"SPECIAL_SITE_EVENTS names sites that are not in map_data.SITES: {_unknown_special_sites}")
 
 
 class ScavengeMixin:
@@ -18,6 +28,42 @@ class ScavengeMixin:
     # player is asked whether to take the vehicle (a popup); headless play and tests leave it off.
     vehicle_scavenging = False
     found_vehicle = None   # (vehicle type, site key) found by the search that is running, offered once it is over
+    # Special survivor events (SPECIAL_SITE_EVENTS) only turn up when this is True: main.setup() switches it on, because
+    # the event is a popup the player answers; headless play and tests leave it off (the balance bot never meets one).
+    special_scavenging = False
+    found_special_event = None   # id of the special event the search that is running turned up, opened once it is over
+
+    def _find_special_event(self, kind):
+        """Maybe turn up one of the special survivor events of this site (SPECIAL_SITE_EVENTS). The events are the same ones
+        the road draws, so the story, the choices, the seat checks and the vehicle bundles are all reused. Only events that
+        can fire right now are rolled (event_available: unlocked by "The Long Road Again" or sandbox, free seats, nobody of
+        them aboard, a choice the convoy can pick), and nothing is rolled at a site without one. The chance is
+        SPECIAL_SCAVENGE_CHANCE x Local Knowledge x Sightseers; crew size and difficulty do not change it. Returns True when
+        one was found: the search then finds no vehicle (one popup after the result, never two). The event opens after the
+        player dismisses the result (dismiss_result_and_offer)."""
+        self.found_special_event = None
+        if not (self.special_scavenging and SPECIAL_SCAVENGE_ENABLED):
+            return False
+        ids = SPECIAL_SITE_EVENTS.get(kind)
+        if not ids:
+            return False
+        candidates = [event for event in EVENTS if event.get("id") in ids and event_available(self, event)]
+        if not candidates:
+            return False
+        chance = SPECIAL_SCAVENGE_CHANCE * self.local_knowledge_factor() * self.special_event_factor()
+        if random.random() >= min(1.0, chance):
+            return False
+        self.found_special_event = random.choice(candidates)["id"]
+        self.say("Someone steps out as your crew searches.")
+        return True
+
+    def _offer_found_special_event(self):
+        """Hand the event the search turned up over to the result popup (like _offer_found_vehicle): the id rides on the
+        result dict ("special_event"), so it disappears with that popup if the run is restarted or loaded."""
+        found, self.found_special_event = self.found_special_event, None
+        result = self.event_manager.result
+        if found and self.status == "playing" and result is not None:
+            result["special_event"] = found
 
     def _find_vehicle(self, kind):
         """Maybe turn up an abandoned vehicle at this site (map_data.SITE_VEHICLES). Only types the convoy does not
@@ -59,10 +105,20 @@ class ScavengeMixin:
         """OK on a result popup (main.py): close it, and if it was a scavenge that found a vehicle, ask now whether to
         take it. Nothing is asked when the run ended, or another popup (an event) is already waiting."""
         result = self.event_result
+        self.sound_manager.stop_scavenge_sound()   # the search sound fades out now instead of playing on past the popup
         self.dismiss_event_result()
+        if self.status != "playing" or self.event_result or self.event_manager.active:
+            return
         vehicle_type = (result or {}).get("vehicle_offer")
-        if vehicle_type and self.status == "playing" and not self.event_result and not self.event_manager.active:
+        if vehicle_type:
             self._ask_take_vehicle(vehicle_type)
+            return
+        event_id = (result or {}).get("special_event")
+        if event_id:
+            # The day's upkeep has passed since the roll: open it only if the convoy can still act on it.
+            event = next((e for e in EVENTS if e.get("id") == event_id), None)
+            if event is not None and event_available(self, event):
+                self.event_manager.start_event(self, event_id, announce="Encounter")
 
     def _ask_take_vehicle(self, vehicle_type):
         """Open the VEHICLE FOUND popup for `vehicle_type`. The offer lives only in the popup's day_cost_pending (its "mark"
@@ -160,15 +216,13 @@ class ScavengeMixin:
         return True
 
     def start_scavenge(self):
-        """SCAVENGE button / S key: with several sites at this stop, open the popup (pick a site, then confirm with
-        its SCAVENGE button); with one site there is nothing to choose, so it is searched at once (after the day-cost
-        confirmation when the convoy is overrun or supplies would run out)."""
+        """SCAVENGE button / S key: open the site popup at every stop, also one with a single site (so the minimap is shown
+        there too). No site is chosen yet: pick one, then confirm with the popup's SCAVENGE button (selected_site is -1 until
+        then). The popup warns about the day-cost itself, and the confirmation popup follows the SCAVENGE button."""
         if self.status != "playing" or self.current_site() is None:
             return
-        if len(self.current_sites()) > 1:
-            self.site_picker = True   # the popup itself warns when the convoy is overrun (ui/sites_popup.py)
-        else:
-            self._scavenge_checked()
+        self.selected_site = -1   # nothing is chosen when the popup opens (SCAVENGE is greyed out until a site is picked)
+        self.site_picker = True   # the popup itself warns when the convoy is overrun (ui/sites_popup.py)
 
     def guaranteed_find(self, kind):
         """The least food and water a search of this site kind brings in: the low end of its range, scaled by difficulty
@@ -214,7 +268,7 @@ class ScavengeMixin:
 
     def open_site_picker(self):
         """Show the site popup again (NO on the day-cost confirmation of a search started from it)."""
-        if self.status == "playing" and len(self.current_sites()) > 1:
+        if self.status == "playing" and self.current_sites():
             self.site_picker = True
 
     def _capture(self, func, *args):
@@ -236,6 +290,7 @@ class ScavengeMixin:
         if kind is None:
             self.say(f"There is nothing to scavenge at {self.current_location}.")
             return
+        self.sound_manager.play_scavenge_sound()   # sound_data.SCAVENGE_SOUND*; scavenge() only runs once SCAVENGE was pressed and the day-cost question (if any) was answered YES
         before = snapshot(self)
         found = self._capture(self._search_site, kind)
         upkeep = self._capture(self.advance_time, 1, True)   # a rest day (Rest Stop)
@@ -245,6 +300,7 @@ class ScavengeMixin:
         self.event_manager.show_result(f"Scavenged: {name}", "", " ".join(found + upkeep) or "Nothing was found.",
                                        changes(before, self))
         self._offer_found_vehicle()   # a vehicle turned up: the YES / NO question follows the result popup (dismiss_result_and_offer)
+        self._offer_found_special_event()   # a special survivor turned up: their event follows the result popup the same way
 
     def crew_factor(self):
         """Multiplier on what a search finds, from the number of survivors in the convoy (config.SCAVENGE_*): more people
@@ -316,9 +372,11 @@ class ScavengeMixin:
         if left_behind > 0:
             self.say(compose((f"Convoy is full: {left_behind} units left behind.", "bad")))
         found_group = kind in SURVIVOR_FINDS and self.find_survivors(*SURVIVOR_FINDS[kind])
-        if not found_group and site.get("no_survivors"):
+        found_special = self._find_special_event(kind)
+        if not found_group and not found_special and site.get("no_survivors"):
             self.say(site["no_survivors"])
-        self._find_vehicle(kind)
+        if not found_special:   # a special survivor's event and a found vehicle never share a search
+            self._find_vehicle(kind)
         # Check the stock counts ("Well Fed", "Scrap Baron") now, before the day's upkeep eats into it; the unlock
         # message is then part of this search's result popup.
         self._achieve("check")

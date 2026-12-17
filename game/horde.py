@@ -6,7 +6,7 @@ import random
 from config import (HORDE_START_KM, people, APPROACHING_MIN_KM, DISTANT_MIN_KM, HORDE_ATTACK_ESCALATION, HORDE_ATTACK_MIN_FRACTION,
                     HORDE_ATTACK_SURVIVOR_KILLS, HORDE_ATTACK_VEHICLE_DAMAGE_PCT, HORDE_DAILY_ADVANCE_KM, HORDE_STATES, SHORE_WARNING_KM)
 from history_log import compose   # a message that knows its good / bad parts (history_log.Marked)
-from map_data import NODES, PACIFIC
+from data.map_data import NODES, PACIFIC
 
 class HordeMixin:
     """The horde and the convoy are on the same straight line: gap = convoy position - horde position."""

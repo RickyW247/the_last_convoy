@@ -4,7 +4,8 @@ Run it from the project folder:   python tools/overlay_viewer.py ["Vehicle Name"
 
 Two ways to work, and they can be mixed:
   * EDIT THE FILE: change the numbers in upgrade_overlays.py (OVERLAY_LAYOUTS) in your editor and save. The viewer notices the save
-    within a moment and redraws the vehicle, so there is no restart. A mistake in the file (a scale outside 0.9-1.1, a typo) is shown
+    within a moment and redraws the vehicle, so there is no restart. A mistake in the file (a scale outside 0.9-1.1, a typo; for a bigger look such as "Semi-Truck Trailer" that range times its size factor, see
+    upgrade_overlays.OVERLAY_LOOKS) is shown
     in red and the last good layout stays on screen.
   * EDIT IN THE WINDOW: click a plate to select it and drag it, or use the keys below. Press C to copy the vehicle's layout in the
     file's format and paste it over its entry in upgrade_overlays.py. Your edits of a vehicle are kept while you save the file
@@ -40,7 +41,7 @@ sys.path.insert(0, ROOT)
 
 import pygame  # noqa: E402
 
-import upgrade_overlays as overlays  # noqa: E402
+import data.upgrade_overlays as overlays  # noqa: E402
 
 try:   # the game's own file names (a few differ from the vehicle name); falls back to the usual rule
     from ui.vehicle_rendering import _SPRITE_FILES
@@ -63,6 +64,12 @@ ALL_INFO = "Every upgrade installed at once: the plates of the overlay named abo
 HINT = "A all upgrades on/off | O next overlay that fits | [ ] vehicle | click/drag plate | arrows move | - + scale | 1-9 picture | F flip | N new | DEL remove | H hide | B outlines/box | G grid | C copy | R reload | wheel zoom"
 
 
+def scale_range(vehicle):
+    """(lowest, highest) plate scale allowed on this vehicle's PNG: 0.9-1.1, times the size factor of a bigger look (OVERLAY_LOOKS)."""
+    size = overlays.OVERLAY_LOOKS.get(vehicle, (vehicle, 1.0))[1]
+    return round(overlays.OVERLAY_SCALE_MIN * size, 2), round(overlays.OVERLAY_SCALE_MAX * size, 2)
+
+
 def vehicle_path(name):
     return os.path.join(VEHICLE_DIR, _SPRITE_FILES.get(name) or name.lower().replace("/", "_").replace(" ", "_").replace("-", "_") + ".png")
 
@@ -75,6 +82,11 @@ class Viewer:
         self.vehicle_lists = {}   # overlay -> the vehicles its upgrade fits (those with a PNG): what [ ] steps through when ALL is off
         for name in REAL:
             vehicles = [t for t in overlays.OVERLAY_TYPES[name] if os.path.exists(vehicle_path(t))]
+            # the bigger looks of a vehicle (upgrade_overlays.OVERLAY_LOOKS, e.g. the Semi-Truck with its trailer) have layouts of
+            # their own: list each one right after the vehicle it shows, so [ ] steps from the one to the other
+            for look, (base, _size) in overlays.OVERLAY_LOOKS.items():
+                if base in overlays.OVERLAY_TYPES[name] and os.path.exists(vehicle_path(look)):
+                    vehicles.insert(vehicles.index(base) + 1 if base in vehicles else len(vehicles), look)
             if not vehicles:
                 sys.exit(f"No vehicle PNGs found in {VEHICLE_DIR}")
             self.vehicle_lists[name] = vehicles
@@ -274,7 +286,7 @@ class Viewer:
         plate = self.plate()
         if plate:
             info = (f"Plate {self.selected + 1} of {len(self.layout)}: picture {plate[0]}, x {plate[1]}, y {plate[2]}, scale {plate[3]:.2f}"
-                    f"{', mirrored' if plate[4] else ''} | (allowed {overlays.OVERLAY_SCALE_MIN}-{overlays.OVERLAY_SCALE_MAX})")
+                    f"{', mirrored' if plate[4] else ''} | (allowed {scale_range(self.vehicle)[0]}-{scale_range(self.vehicle)[1]})")
             lines += [(line, (255, 230, 0)) for line in self.wrap(info, width)]
         elif self.message or self.show_all:
             info = self.message or ALL_INFO
@@ -416,7 +428,8 @@ class Viewer:
     def rescale(self, delta):
         plate = self.plate()
         if plate:
-            plate[3] = round(min(overlays.OVERLAY_SCALE_MAX, max(overlays.OVERLAY_SCALE_MIN, plate[3] + delta)), 2)
+            low, high = scale_range(self.vehicle)
+            plate[3] = round(min(high, max(low, plate[3] + delta)), 2)
             self.edited()
 
     def layout_text(self):

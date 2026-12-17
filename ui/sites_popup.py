@@ -4,9 +4,11 @@ import pygame
 
 from widgets import PIX, draw_frame, draw_panel
 
+from .site_map import draw_site_map
+
 from layout_sizes import line_gap
 from layout import site_popup_layout
-from map_data import SITES
+from data.map_data import SITES
 from textscale import text_k, tpx
 from theme import MUTED, PANEL, WHITE, YELLOW
 
@@ -24,10 +26,13 @@ def draw_site_popup(surface, game, buttons):
     draw_frame(surface, g["panel"], YELLOW, 2 * PIX)
     draw_heading(surface, "SEARCH WHICH SITE?", g["title"], YELLOW, None, "center", element="scavenge.heading")
 
+    chosen = game.selected_site if 0 <= game.selected_site < len(sites) else -1   # -1: nothing chosen yet (no outline, no dimming)
+    if g["map"] is not None:   # the minimap above the rows (dropped by the layout when the window is too small)
+        draw_site_map(surface, g["map"], game.current_stop().get("name", ""), sites, chosen)
+
     font = element_font("scavenge.detail")
     gap = tpx(line_gap("scavenge.detail"), text_k(*surface.get_size()))   # layout_sizes.GAPS
     step = font.get_linesize() + gap
-    chosen = game.selected_site % len(sites) if sites else -1
     for i, (site, rect) in enumerate(zip(sites, g["details"])):
         x, y, w, h = rect
         _font, lines = fit_paragraph(SITES[site]["detail"], (font,), w, h, line_gap=gap)   # too long: the last line ends in "..."

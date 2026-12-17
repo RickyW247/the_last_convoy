@@ -8,7 +8,7 @@ from .geometry_layout import (button_min_h, head_box_min, LINE_H, buttons_in_row
 
 
 TEXT_ROW_H = 20             # a one-line text row (subtitle, note, heading): 16 px pixel text needs more than LINE_H (16)
-HEAD_GAP = 4                 # settings screen: the gap under a section heading (DISPLAY & SOUNDS, GAMEPLAY & CONTROLS, ACCESSIBILITY)
+HEAD_GAP = layout_size("gap.head_below")                 # settings screen: the gap under a section heading (DISPLAY & SOUNDS, GAMEPLAY & CONTROLS, ACCESSIBILITY)
 NOTES_GAP = layout_size("menu.notes_gap")   # extra space between the difficulty cards and the notes under them (layout_sizes.SIZES)
 NOTES_H = 4 * LINE_H         # the two difficulty notes under the menu cards
 MENU_CARD_MIN_H, MENU_CARD_MAX_H, MENU_CARD_MAX_W = (layout_size("menu.card_min_h"), layout_size("menu.card_max_h"),
@@ -22,10 +22,23 @@ MENU_ITEM_MAX_H = layout_size("menu.item_max_h")   # layout_sizes.SIZES
 
 # ---- Menu --------------------------------------------------------------------------------------------------------
 @layout_cache(64)
-def menu_card_layout(card, k=1.0):
-    """Inside one difficulty card: the name, the body for the stats text and the select button."""
+def menu_card_layout(card, k=1.0, stacked=False):
+    """Inside one difficulty card: the name, the body for the stats text and the select button.
+
+    `stacked` is the narrow (portrait) layout of the difficulty screen, where each card is wide and short: the name and the
+    select button share one row at the top of the card, and the body (stats + blurb) gets the full width below it."""
     x, y, w, h = card
     cp = tpx(10, k)
+    if stacked:
+        name_h = max(tpx(26, k), head_box_min())
+        btn_h = max(tpx(layout_size("menu.stack_button_h"), k), button_min_h())
+        head_h = max(name_h, btn_h)
+        bw = max(1, min(max(tpx(160, k), label_width(10)), w // 2))   # wide enough for "Extra Hard" (10 letters), but never over half the card
+        name = (x + cp, y + cp, max(1, w - 3 * cp - bw), head_h)
+        button = (x + w - cp - bw, y + cp + (head_h - btn_h) // 2, bw, btn_h)
+        body_y = rect_bottom(name) + 4
+        body = (x + cp, body_y, w - 2 * cp, max(0, y + h - cp - body_y))
+        return {"name": name, "body": body, "button": button}
     name_h = max(tpx(34 if h >= tpx(230, k) else 26, k), head_box_min())
     name = (x + cp, y + cp, w - 2 * cp, name_h)
     btn_h = clamp(int(h * 0.15), max(tpx(26, k), button_min_h()), max(tpx(layout_size("menu.card_button_max_h"), k), button_min_h()))   # grows with the card
@@ -37,8 +50,6 @@ def menu_card_layout(card, k=1.0):
 
 
 SETUP_SANDBOX_W = 200       # the SANDBOX button of the new-game step (text-scaled px)
-SETUP_START_W = 230         # the START GAME button of the new-game step (text-scaled px)
-SETUP_START_GROW = 1.35     # START GAME is this much taller than the other buttons, so it stands out
 
 
 @layout_cache(16)
@@ -52,12 +63,19 @@ def difficulty_layout(width, height, setup=False):
     f = screen_frame(width, height)
     gap, inner, header, panel, k = f["gap"], f["inner"], f["header"], f["panel"], f["k"]
     lh, notes_h = tpx(TEXT_ROW_H, k), tpx(NOTES_H, k) + 4 * tpx(line_gap("difficulty.text"), k)   # the notes are up to four lines, spaced by layout_sizes.GAPS["difficulty.text"]
-    card_w = max(1, min((inner[2] - 2 * gap) // 3, tpx(MENU_CARD_MAX_W, k)))
-    x0 = inner[0] + (inner[2] - (3 * card_w + 2 * gap)) // 2
-    cards_right = x0 + 3 * card_w + 2 * gap
+    # A narrow window (taller than it is wide) stacks the cards: EASY, then NORMAL, then HARD, each as wide as the panel.
+    stacked = height > width
+    if stacked:
+        card_w = max(1, min(inner[2], tpx(MENU_CARD_MAX_W, k)))
+        x0 = inner[0] + (inner[2] - card_w) // 2
+        cards_right = x0 + card_w
+    else:
+        card_w = max(1, min((inner[2] - 2 * gap) // 3, tpx(MENU_CARD_MAX_W, k)))
+        x0 = inner[0] + (inner[2] - (3 * card_w + 2 * gap)) // 2
+        cards_right = x0 + 3 * card_w + 2 * gap
 
     sandbox = start = hint = setup_back = None
-    row_y = rect_bottom(header) + 2
+    row_y = rect_bottom(header) + layout_size("gap.subtitle_offset")
     if setup:
         from . import lore_layout   # (imported here: the layout package imports this module first)
         row_h = max(lh, f["btn_h"])
@@ -79,13 +97,21 @@ def difficulty_layout(width, height, setup=False):
     avail = bottom - top
 
     notes_gap = gap + tpx(NOTES_GAP, k)   # more room between the cards and the two notes than between other items
-    with_notes = avail - notes_h - notes_gap >= tpx(MENU_CARD_MIN_H, k)
-    card_h = min(avail - (notes_h + notes_gap if with_notes else 0), tpx(MENU_CARD_MAX_H, k))
-    card_h = max(0, card_h)
-    cards = tuple((x0 + i * (card_w + gap), top, card_w, card_h) for i in range(3))
-    notes = (inner[0], top + card_h + notes_gap, inner[2], notes_h) if with_notes else None
+    if stacked:
+        stack_h = lambda with_n: (avail - 2 * gap - (notes_h + notes_gap if with_n else 0)) // 3   # one card's height
+        with_notes = stack_h(True) >= tpx(layout_size("menu.stack_card_min_h"), k)
+        card_h = max(0, min(stack_h(with_notes), tpx(layout_size("menu.stack_card_max_h"), k)))
+        cards = tuple((x0, top + i * (card_h + gap), card_w, card_h) for i in range(3))
+        notes_y = top + 3 * card_h + 2 * gap + notes_gap
+        notes = (inner[0], notes_y, inner[2], notes_h) if with_notes else None
+    else:
+        with_notes = avail - notes_h - notes_gap >= tpx(MENU_CARD_MIN_H, k)
+        card_h = min(avail - (notes_h + notes_gap if with_notes else 0), tpx(MENU_CARD_MAX_H, k))
+        card_h = max(0, card_h)
+        cards = tuple((x0 + i * (card_w + gap), top, card_w, card_h) for i in range(3))
+        notes = (inner[0], top + card_h + notes_gap, inner[2], notes_h) if with_notes else None
 
-    _, right = buttons_in_row(f["button_row"], [], [tpx(135, k)], gap)
+    _, right = buttons_in_row(f["button_row"], [], [tpx(layout_size("button.back_w"), k)], gap)
     leaves = [("header", header), ("subtitle", subtitle)]
     leaves += [(f"card{i}", c) for i, c in enumerate(cards)]
     if notes:
@@ -94,11 +120,11 @@ def difficulty_layout(width, height, setup=False):
     leaves.append(("back", back))
     if setup:
         leaves += [("sandbox", sandbox), ("start", start), ("hint", hint)]
-    difficulty_buttons = tuple(menu_card_layout(c, k)["button"] for c in cards)
+    difficulty_buttons = tuple(menu_card_layout(c, k, stacked)["button"] for c in cards)
     inside = [(f"card{i}_button", b, cards[i]) for i, b in enumerate(difficulty_buttons)]
     return {
         "size": f["size"], "k": k, "hud": f["hud"], "panel": panel, "header": header, "subtitle": subtitle,
-        "cards": cards, "difficulty_buttons": difficulty_buttons, "notes": notes,
+        "cards": cards, "stacked": stacked, "difficulty_buttons": difficulty_buttons, "notes": notes,
         "back": back, "sandbox": sandbox, "start": start, "hint": hint,
         "leaves": leaves, "inside": inside,
     }
@@ -113,14 +139,14 @@ def menu_layout(width, height, in_run=False):
     gap, inner, header, body, panel, k = f["gap"], f["inner"], f["header"], f["body"], f["panel"], f["k"]
     names = MENU_ITEMS + (MENU_RUN_ITEMS if in_run else MENU_TITLE_ITEMS) + MENU_LAST_ITEMS
     count = len(names)
-    item_gap = min(gap, 10)
+    item_gap = min(gap, layout_size("gap.item_max"))
     item_h = clamp((body[3] - (count - 1) * item_gap) // count, tpx(20, k), tpx(MENU_ITEM_MAX_H, k))
     item_w = min(body[2], clamp(int(body[2] * 0.45), tpx(200, k), tpx(340, k)))
     column_h = count * item_h + (count - 1) * item_gap
     x = body[0] + (body[2] - item_w) // 2
     y0 = body[1] + max(0, (body[3] - column_h) // 2)
     items = tuple((x, y0 + i * (item_h + item_gap), item_w, item_h) for i in range(count))
-    _, right = buttons_in_row(f["button_row"], [], [tpx(135, k)], gap)
+    _, right = buttons_in_row(f["button_row"], [], [tpx(layout_size("button.back_w"), k)], gap)
     leaves = [("header", header)] + list(zip(names, items)) + [("back", right[0])]
     inside = [(name, rect, body) for name, rect in zip(names, items)]
     return {
@@ -141,13 +167,13 @@ def saves_layout(width, height):
     gap, header, body, panel, k = f["gap"], f["header"], f["body"], f["panel"], f["k"]
     lh = tpx(LINE_H, k)
     note = (body[0], rect_bottom(body) - lh, body[2], lh)
-    card_gap = min(gap, 10)
+    card_gap = min(gap, layout_size("gap.item_max"))
     top = body[1]
     avail = max(0, note[1] - gap - top)
-    card_h = clamp((avail - (SAVE_SLOTS - 1) * card_gap) // SAVE_SLOTS, tpx(28, k), tpx(110, k))
+    card_h = clamp((avail - (SAVE_SLOTS - 1) * card_gap) // SAVE_SLOTS, tpx(28, k), tpx(layout_size("saves.card_max_h"), k))
     pad = tpx(8, k)
-    btn_h = max(1, min(tpx(40, k), card_h - 2 * pad))
-    btn_w = max(label_width(6), clamp(int(body[2] * 0.14), tpx(70, k), tpx(110, k)))   # DELETE
+    btn_h = max(1, min(tpx(layout_size("saves.button_h"), k), card_h - 2 * pad))
+    btn_w = max(label_width(7), clamp(int(body[2] * 0.14), tpx(layout_size("saves.button_min_w"), k), tpx(layout_size("saves.button_max_w"), k)))   # CONFIRM (7 letters, the longest label these buttons show)
     slots, leaves, inside = [], [("header", header)], []
     for i in range(SAVE_SLOTS):
         card = (body[0], top + i * (card_h + card_gap), body[2], card_h)
@@ -159,14 +185,14 @@ def saves_layout(width, height):
         slots.append({"card": card, "info": info, "save": save, "load": load, "delete": delete})
         inside.append((f"card{i}", card, body))
         leaves += [(f"info{i}", info), (f"save{i}", save), (f"load{i}", load), (f"delete{i}", delete)]
-    _, right = buttons_in_row(f["button_row"], [], [tpx(135, k)], gap)
+    _, right = buttons_in_row(f["button_row"], [], [tpx(layout_size("button.back_w"), k)], gap)
     leaves += [("note", note), ("back", right[0])]
     inside.append(("note", note, body))
     return {"size": f["size"], "k": k, "hud": f["hud"], "panel": panel, "header": header, "body": body,
             "slots": tuple(slots), "note": note, "back": right[0], "leaves": leaves, "inside": inside}
 
 
-SETTINGS_COMPACT_ROW_H = 30  # settings: below this single-column row height (text-scaled px) the compact two-column layout is used
+SETTINGS_COMPACT_ROW_H = layout_size("settings.compact_row_h")  # settings: below this single-column row height (text-scaled px) the compact two-column layout is used
 
 
 def _compact_settings_layout(f, lh):
@@ -180,8 +206,8 @@ def _compact_settings_layout(f, lh):
     section_gap = min(gap, 3)
     for section_gap, min_row in ((gap, tpx(24, k)), (min(gap, 4), tpx(22, k)), (min(gap, 4), tpx(18, k)),
                                  (min(gap, 3), tpx(14, k))):
-        fixed = 4 * section_gap + 4 * lh + 3 * (HEAD_GAP + 4)
-        row_h = clamp((body[3] - fixed) // 4, min_row, tpx(40, k))
+        fixed = 4 * section_gap + 4 * lh + 3 * (HEAD_GAP + layout_size("pad.head_text"))
+        row_h = clamp((body[3] - fixed) // 4, min_row, tpx(layout_size("settings.row_max_h"), k))
         if (body[3] - fixed) // 4 >= min_row:
             break
 
@@ -210,7 +236,7 @@ def _compact_settings_layout(f, lh):
         bar = (bar_x, row[1] + (row_h - bar_h) // 2, max(1, plus[0] - gap - bar_x), bar_h)
         return label, minus, bar, plus
 
-    display_head = (body[0], body[1], body[2], lh + 4)
+    display_head = (body[0], body[1], body[2], lh + layout_size("pad.head_text"))
     row, sfx_row = halves(rect_bottom(display_head) + HEAD_GAP)
     label, minus, bar, plus = volume_row(row)
     sfx_label, sfx_minus, sfx_bar, sfx_plus = volume_row(sfx_row)
@@ -222,19 +248,19 @@ def _compact_settings_layout(f, lh):
     textsize_label, textsize = label_and_button(textsize_row, size_w)
     fullscreen_label, fullscreen = label_and_button(fullscreen_row, toggle_w)
 
-    gameplay_head = (body[0], rect_bottom(textsize_row) + section_gap, body[2], lh + 4)
+    gameplay_head = (body[0], rect_bottom(textsize_row) + section_gap, body[2], lh + layout_size("pad.head_text"))
     difficulty_row, keyfocus_row = halves(rect_bottom(gameplay_head) + HEAD_GAP)
     difficulty_label, difficulty = label_and_button(difficulty_row, size_w)
     keyfocus_label, keyfocus = label_and_button(keyfocus_row, toggle_w)
 
-    access = (body[0], rect_bottom(difficulty_row) + section_gap, body[2], lh + 4)
+    access = (body[0], rect_bottom(difficulty_row) + section_gap, body[2], lh + layout_size("pad.head_text"))
     contrast_row, colorblind_row, motion_row = thirds(rect_bottom(access) + HEAD_GAP)
     access_w = clamp(int(third_w * 0.26), tpx(54, k), tpx(90, k))
     contrast_label, contrast = label_and_button(contrast_row, access_w)
     colorblind_label, colorblind = label_and_button(colorblind_row, access_w)
     motion_label, motion = label_and_button(motion_row, access_w)
 
-    _, right = buttons_in_row(f["button_row"], [], [tpx(135, k)], gap)
+    _, right = buttons_in_row(f["button_row"], [], [tpx(layout_size("button.back_w"), k)], gap)
     back = right[0]
 
     parts = {
@@ -279,7 +305,7 @@ def settings_layout(width, height):
 
     # A short window: when the single-column rows would get smaller than SETTINGS_COMPACT_ROW_H they are put side by
     # side instead (see _compact_settings_layout), which leaves room for taller, readable rows.
-    single_column_row = (body[3] - (4 * gap + 5 * min(gap, 8) + 4 * lh + 3 * (HEAD_GAP + 4))) // 9
+    single_column_row = (body[3] - (4 * gap + 5 * min(gap, layout_size("gap.row_max")) + 4 * lh + 3 * (HEAD_GAP + layout_size("pad.head_text")))) // 9
     if single_column_row < tpx(SETTINGS_COMPACT_ROW_H, k):
         return _compact_settings_layout(f, lh)
 
@@ -291,17 +317,17 @@ def settings_layout(width, height):
     # A short window gives way in steps, the first that fits wins: comfortable gaps and rows of at least 20, tighter
     # gaps, smaller rows (16), and finally the smallest rows (14). Only the last step can leave the page overflowing.
     row_h = None
-    for section_gap, row_gap, min_row in ((gap, min(gap, 8), tpx(20, k)),
+    for section_gap, row_gap, min_row in ((gap, min(gap, layout_size("gap.row_max")), tpx(20, k)),
                                           (min(gap, 4), min(gap, 3), tpx(20, k)),
                                           (min(gap, 4), min(gap, 3), tpx(16, k)),
                                           (min(gap, 3), min(gap, 2), tpx(14, k))):
-        fixed = 4 * section_gap + 5 * row_gap + 4 * lh + 3 * (HEAD_GAP + 4)
-        row_h = clamp((body[3] - fixed) // 9, min_row, tpx(40, k))
+        fixed = 4 * section_gap + 5 * row_gap + 4 * lh + 3 * (HEAD_GAP + layout_size("pad.head_text"))
+        row_h = clamp((body[3] - fixed) // 9, min_row, tpx(layout_size("settings.row_max_h"), k))
         if (body[3] - fixed) // 9 >= min_row:
             break
 
     # DISPLAY & SOUNDS HEADING
-    display_head = (body[0], body[1], body[2], lh + 4)
+    display_head = (body[0], body[1], body[2], lh + layout_size("pad.head_text"))
 
     # MUSIC VOLUME ROW
     row = (body[0], rect_bottom(display_head) + HEAD_GAP, body[2], row_h)
@@ -334,7 +360,7 @@ def settings_layout(width, height):
     textsize_label = (textsize_row[0], textsize_row[1], textsize_row[2] - size_w - gap, row_h)
     textsize = (rect_right(textsize_row) - size_w, textsize_row[1], size_w, row_h)
 
-    toggle_w = clamp(int(row[2] * 0.14), tpx(70, k), tpx(110, k))
+    toggle_w = clamp(int(row[2] * 0.14), tpx(layout_size("settings.toggle_min_w"), k), tpx(layout_size("settings.toggle_max_w"), k))
 
     # FULLSCREEN ROW: label on the left, an ON / OFF button on the right
     fullscreen_row = (body[0], rect_bottom(textsize_row) + row_gap, body[2], row_h)
@@ -342,7 +368,7 @@ def settings_layout(width, height):
     fullscreen = (rect_right(fullscreen_row) - toggle_w, fullscreen_row[1], toggle_w, row_h)
 
     # GAMEPLAY & CONTROLS: heading, then the difficulty row
-    gameplay_head = (body[0], rect_bottom(fullscreen_row) + section_gap, body[2], lh + 4)
+    gameplay_head = (body[0], rect_bottom(fullscreen_row) + section_gap, body[2], lh + layout_size("pad.head_text"))
     difficulty_row = (body[0], rect_bottom(gameplay_head) + HEAD_GAP, body[2], row_h)
     difficulty_label = (difficulty_row[0], difficulty_row[1], difficulty_row[2] - size_w - gap, row_h)
     difficulty = (rect_right(difficulty_row) - size_w, difficulty_row[1], size_w, row_h)
@@ -353,7 +379,7 @@ def settings_layout(width, height):
     keyfocus = (rect_right(keyfocus_row) - toggle_w, keyfocus_row[1], toggle_w, row_h)
 
     # ACCESSIBILITY
-    access = (body[0], rect_bottom(keyfocus_row) + section_gap, body[2], lh + 4)
+    access = (body[0], rect_bottom(keyfocus_row) + section_gap, body[2], lh + layout_size("pad.head_text"))
 
     rows = []
     y = rect_bottom(access) + HEAD_GAP
@@ -374,7 +400,7 @@ def settings_layout(width, height):
     motion = (rect_right(motion_row) - toggle_w, motion_row[1], toggle_w, row_h)
 
     # BACK BUTTON
-    _, right = buttons_in_row(f["button_row"], [], [tpx(135, k)], gap)
+    _, right = buttons_in_row(f["button_row"], [], [tpx(layout_size("button.back_w"), k)], gap)
 
     leaves = [
         ("header", header),
@@ -474,14 +500,14 @@ def settings_layout(width, height):
 
 @layout_cache(16)
 def credits_layout(width, height):
-    """Rectangles of the credits screen: header, the text area (centred, at most 700 px wide) and the button row:
+    """Rectangles of the credits screen: header, the text area (centred, at most 850 px wide) and the button row:
     PREVIOUS / NEXT (they turn the credits pages, buttons.py shows them only when there is more than one page) and BACK."""
     f = screen_frame(width, height)
     inner, header, body, panel, k = f["inner"], f["header"], f["body"], f["panel"], f["k"]
-    text_w = min(body[2], tpx(850, k))
+    text_w = min(body[2], tpx(layout_size("credits.text_max_w"), k))
     text = (body[0] + (body[2] - text_w) // 2, body[1], text_w, body[3])
     bw = clamp(int(inner[2] * 0.22), tpx(110, k), tpx(170, k))
-    _, right = buttons_in_row(f["button_row"], [], [bw, bw, tpx(135, k)], f["gap"])
+    _, right = buttons_in_row(f["button_row"], [], [bw, bw, tpx(layout_size("button.back_w"), k)], f["gap"])
     leaves = [("header", header), ("text", text), ("prev", right[0]), ("next", right[1]), ("back", right[2])]
     return {
         "size": f["size"], "k": k, "hud": f["hud"], "panel": panel, "header": header, "body": body, "text": text,
@@ -497,15 +523,15 @@ def instructions_layout(width, height):
     """
     f = screen_frame(width, height)
     gap, inner, header, body, k = f["gap"], f["inner"], f["header"], f["body"], f["k"]
-    page_w = tpx(170, k)   # "Page 1 / 5" is 160 px wide in the 16 px font
+    page_w = tpx(layout_size("instructions.page_w"), k)   # "Page 1 / 5" is 160 px wide in the 16 px font
     title = (header[0], header[1], header[2] - page_w - gap, header[3])
     page = (rect_right(title) + gap, header[1], page_w, header[3])
-    bw = max(label_width(13), clamp(int(inner[2] * 0.22), tpx(220, k), tpx(260, k)))   # PREVIOUS PAGE in 16 px text, at every text size
-    backw = clamp(int(inner[2] * 0.15), tpx(80, k), tpx(140, k))
+    bw = max(label_width(13), clamp(int(inner[2] * 0.22), tpx(layout_size("instructions.button_min_w"), k), tpx(layout_size("instructions.button_max_w"), k)))   # PREVIOUS PAGE in 16 px text, at every text size
+    backw = clamp(int(inner[2] * layout_size("button.std_share")), tpx(layout_size("button.std_min_w"), k), tpx(layout_size("button.std_max_w"), k))
     _, right = buttons_in_row(f["button_row"], [], [bw, bw, backw], gap)
 
-    left_w = int(body[2] * 0.46)
-    col_gap = 28
+    left_w = int(body[2] * layout_size("instructions.left_share"))
+    col_gap = layout_size("instructions.col_gap")
     columns = ((body[0], left_w), (body[0] + left_w + col_gap, body[2] - left_w - col_gap))
     leaves = [("title", title), ("page", page), ("body", body),
               ("prev", right[0]), ("next", right[1]), ("back", right[2])]

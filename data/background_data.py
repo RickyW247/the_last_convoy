@@ -10,8 +10,8 @@ recovery_price() (game/convoy.py), _search_site() / find_survivors() (game/scave
 per type). Where the design doc names a specific vehicle, that vehicle is used; a comment beside it says which design doc
 vehicle it is, and which background still uses a stand-in (the Criminal "armoured van").
 """
-from vehicle_data import VEHICLE_SPECS, MILITARY_VEHICLES
-from upgrade_data import get_upgrade
+from .vehicle_data import VEHICLE_SPECS, MILITARY_VEHICLES
+from .upgrade_data import get_upgrade
 
 DEFAULT_BACKGROUND = "Civilian"
 

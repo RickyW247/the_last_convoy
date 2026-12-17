@@ -1,6 +1,6 @@
 """Map and minimap rendering for THE LAST CONVOY. Drawing only.
 
-The map data and pathfinding live in map_data.py (no pygame); this module only draws them.
+The map data and pathfinding live in data/map_data.py (no pygame); this module only draws them.
 
 The map screen is drawn straight onto the window from map_layout (the layout/ package): the terrain fills the map rectangle,
 the stops sit where map_layout puts them (the same positions layout.node_at uses for clicks) and circles, labels,
@@ -13,11 +13,11 @@ import pygame
 from widgets import PIX, draw_frame, draw_panel
 import os
 
-import map_data
 from config import MAP_BG_PIXEL_ART
 from layout_sizes import line_gap
 from layout import calculate_layout, map_point_in
-from map_data import NODES, PACIFIC, ROAD_EDGES, SITES, START
+from data import map_data   # LAYOUT_VERSION must be read as map_data.LAYOUT_VERSION (an imported copy never changes)
+from data.map_data import NODES, PACIFIC, ROAD_EDGES, SITES, START
 from .pixel_art import ART_BLOCK, pixelate
 from textscale import text_k, tpx
 from layout_sizes import element_size

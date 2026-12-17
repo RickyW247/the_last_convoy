@@ -2,21 +2,23 @@
 
 The sizes below are for the default text; every function multiplies the rows that hold text by the frame's k.
 """
+from layout_sizes import layout_size
+
 from .frame_layout import screen_frame
 from .geometry_layout import (
-    LINE_H, LIST_HEAD_GAP, TABLE_HEADER_H, buttons_in_row, clamp, fraction_columns, inset, layout_cache, page_count,
+    LINE_H, LIST_HEAD_GAP, buttons_in_row, clamp, fraction_columns, inset, layout_cache, page_count,
     rect_bottom, tpx, label_width,
 )
 
 
 LIST_PAD = 6                               # padding inside a list panel
-SUBTITLE_H = 20                            # the subtitle row under the title (16 px pixel text needs more than LINE_H)
-LIST_FOOTER_H = 24                         # the "Showing 1-8 of 12" / "PAGE 1/2" row at the bottom of a list
-SURVIVOR_ROW_MIN_H, SURVIVOR_ROW_MAX_H = 30, 36
+SUBTITLE_H = layout_size("list.subtitle_h")                            # the subtitle row under the title (16 px pixel text needs more than LINE_H)
+LIST_FOOTER_H = layout_size("list.footer_h")                         # the "Showing 1-8 of 12" / "PAGE 1/2" row at the bottom of a list
+SURVIVOR_ROW_MIN_H, SURVIVOR_ROW_MAX_H = layout_size("survivors.row_min_h"), layout_size("survivors.row_max_h")
 SURVIVOR_COLUMNS = (0.34, 0.16, 0.10, 0.40)   # NAME, GENDER, AGE, VEHICLE as fractions of the list width
-MISSION_CARD_MIN_H, MISSION_CARD_MAX_H = 114, 144   # the pitch (card height + gap) of the mission cards
-MISSION_CARD_GAP = 6
-MISSION_LINE_H = 22                        # one objective line in a mission card
+MISSION_CARD_MIN_H, MISSION_CARD_MAX_H = layout_size("missions.card_min_h"), layout_size("missions.card_max_h")   # the pitch (card height + gap) of the mission cards
+MISSION_CARD_GAP = layout_size("missions.card_gap")
+MISSION_LINE_H = layout_size("missions.line_h")                        # one objective line in a mission card
 
 
 def _list_panel(inner, top, bottom, k=1.0):
@@ -45,7 +47,7 @@ def survivors_layout(width, height):
     gap, inner, header, panel, k = f["gap"], f["inner"], f["header"], f["panel"], f["k"]
     lh = tpx(LINE_H, k)
     sub_h = tpx(SUBTITLE_H, k)
-    info_y = rect_bottom(header) + 2
+    info_y = rect_bottom(header) + layout_size("gap.subtitle_offset")
     sub_w = int(inner[2] * 0.62)
     subtitle = (inner[0], info_y, sub_w, sub_h)
     total = (inner[0] + sub_w + gap, info_y, inner[2] - sub_w - gap, sub_h)
@@ -56,11 +58,16 @@ def survivors_layout(width, height):
     top = rect_bottom(subtitle) + 2 + sub_h + gap
     list_rect, content, footer = _list_panel(inner, top, f["button_row"][1] - gap, k)
 
-    heading = (content[0], content[1], content[2], tpx(TABLE_HEADER_H, k))
+    heading = (content[0], content[1], content[2], tpx(layout_size("table.head_h"), k))   # layout_sizes.py: "table.head_h", shared by every table
     rows_top = rect_bottom(heading) + LIST_HEAD_GAP
     area_h = max(0, footer[1] - LIST_HEAD_GAP - rows_top)
     row_min, row_max = tpx(SURVIVOR_ROW_MIN_H, k), tpx(SURVIVOR_ROW_MAX_H, k)
-    per_page = max(1, area_h // row_min)
+    # Tall window: rows are row_max tall while at least comfort_min_rows of them fit on a page. Shorter window: the rows shrink to
+    # row_min and as many as fit are shown (the same as before).
+    if area_h // row_max >= layout_size("survivors.comfort_min_rows"):
+        per_page = area_h // row_max
+    else:
+        per_page = max(1, area_h // row_min)
     row_h = clamp(area_h // per_page, row_min, row_max)
     row_h = max(1, min(row_h, area_h)) if area_h else 1
     rows = (content[0], rows_top, content[2], per_page * row_h)
@@ -68,7 +75,7 @@ def survivors_layout(width, height):
     columns = fraction_columns(content[0], content[2], SURVIVOR_COLUMNS)
 
     pw = max(label_width(8), clamp(int(inner[2] * 0.15), tpx(90, k), tpx(130, k)))   # PREVIOUS
-    bw = clamp(int(inner[2] * 0.15), tpx(80, k), tpx(140, k))
+    bw = clamp(int(inner[2] * layout_size("button.std_share")), tpx(layout_size("button.std_min_w"), k), tpx(layout_size("button.std_max_w"), k))
     _, right = buttons_in_row(f["button_row"], [], [pw, pw, bw], gap)
 
     leaves = [("header", header), ("subtitle", subtitle), ("total", total), ("list", list_rect),
@@ -127,7 +134,7 @@ def missions_layout(width, height):
     fw = max(label_width(9), clamp(int(inner[2] * 0.17), tpx(90, k), tpx(150, k)))   # COMPLETED
     _, filters = buttons_in_row(header, [], [fw, fw], gap)
     title = (header[0], header[1], max(1, filters[0][0] - gap - header[0]), header[3])
-    subtitle = (inner[0], rect_bottom(header) + 2, inner[2], tpx(SUBTITLE_H, k))
+    subtitle = (inner[0], rect_bottom(header) + layout_size("gap.subtitle_offset"), inner[2], tpx(SUBTITLE_H, k))
     top = rect_bottom(subtitle) + gap
     list_rect, content, footer = _list_panel(inner, top, f["button_row"][1] - gap, k)
 
@@ -142,7 +149,7 @@ def missions_layout(width, height):
     card_parts = tuple(mission_card_layout(c, k) for c in cards)
 
     pw = max(label_width(8), clamp(int(inner[2] * 0.15), tpx(90, k), tpx(130, k)))   # PREVIOUS
-    bw = clamp(int(inner[2] * 0.15), tpx(80, k), tpx(140, k))
+    bw = clamp(int(inner[2] * layout_size("button.std_share")), tpx(layout_size("button.std_min_w"), k), tpx(layout_size("button.std_max_w"), k))
     _, right = buttons_in_row(f["button_row"], [], [pw, pw, bw], gap)
 
     leaves = [("title", title), ("active", filters[0]), ("completed", filters[1]), ("subtitle", subtitle),

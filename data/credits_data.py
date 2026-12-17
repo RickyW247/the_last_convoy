@@ -135,6 +135,9 @@ CREDITS = [
             "Night Ambience w/ Crickets by clif_creates",
             Link("Source: Freesound", "https://freesound.org/people/clif_creates/sounds/253664/"),
 
+            "Zipper by AntumDeluge",
+            Link("Source: OpenGameArt", "https://opengameart.org/content/zipper"),
+
             "Some clips were cut shorter, had their volume adjusted, or were converted to OGG; the crowd recording was cut into sections with loops cross-faded. No other changes were made.",
         ]
     ),
@@ -151,6 +154,10 @@ CREDITS = [
             "Roll Up by Yubatake",
             "Changes: shortened to the first 30 seconds and converted to OGG.",
             Link("Source: OpenGameArt", "https://opengameart.org/content/roll-up"),
+
+            "Toolbox Wrench Drawer Rummage 2 by j_soundeffects",
+            "Changes: converted to OGG.",
+            Link("Source: Freesound", "https://freesound.org/people/j_soundeffects/sounds/847738/"),
         ]
     ),
 

@@ -1,5 +1,7 @@
 """Layout of the event history screen: header, a subtitle row, one list panel (the rows are drawn by ui/history_screen.py,
 which wraps long messages) with a footer, and NEWER / OLDER / BACK (no pygame)."""
+from layout_sizes import layout_size
+
 from .frame_layout import screen_frame
 from .geometry_layout import (
     LIST_HEAD_GAP, buttons_in_row, clamp, layout_cache, rect_bottom, tpx,
@@ -14,13 +16,13 @@ def history_layout(width, height):
     f = screen_frame(width, height)
     gap, inner, header, panel, k = f["gap"], f["inner"], f["header"], f["panel"], f["k"]
     lh = tpx(20, k)   # the subtitle row: 16 px pixel text needs more than LINE_H (16)
-    subtitle = (inner[0], rect_bottom(header) + 2, inner[2], lh)
+    subtitle = (inner[0], rect_bottom(header) + layout_size("gap.subtitle_offset"), inner[2], lh)
     top = rect_bottom(subtitle) + gap
     list_rect, content, footer = _list_panel(inner, top, f["button_row"][1] - gap, k)
     rows = (content[0], content[1], content[2], max(0, footer[1] - LIST_HEAD_GAP - content[1]))
     showing, hint = _split_footer(footer, 0.32)   # the hint is the longer text
 
-    bw = clamp(int(inner[2] * 0.15), tpx(80, k), tpx(140, k))
+    bw = clamp(int(inner[2] * layout_size("button.std_share")), tpx(layout_size("button.std_min_w"), k), tpx(layout_size("button.std_max_w"), k))
     _, right = buttons_in_row(f["button_row"], [], [bw, bw, bw], gap)
 
     leaves = [("header", header), ("subtitle", subtitle), ("list", list_rect),

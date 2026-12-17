@@ -23,7 +23,7 @@ for folder, _dirs, files in os.walk(ROOT):
     if any(part in (".git", "__pycache__", "assets") for part in folder.split(os.sep)):
         continue
     for name in files:
-        if name.endswith(".py") and name not in ("layout_sizes.py", "text_sizes.py", os.path.basename(__file__)):
+        if name.endswith(".py") and name not in ("layout_sizes.py", os.path.basename(__file__)):
             with open(os.path.join(folder, name), encoding="utf-8") as handle:
                 source = handle.read()
             for match in PATTERN.finditer(source):

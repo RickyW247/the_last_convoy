@@ -1,7 +1,7 @@
 """Vehicles of THE LAST CONVOY: the owned-vehicle class and the scrap cost of recovering one."""
 from config import DEFAULT_RECOVERY_COST
-from upgrade_data import apply_effects, conflicting_upgrade, fits, get_upgrade, look_for, trailer_for
-from vehicle_data import RECOVERY_COSTS, VEHICLE_SPECS
+from data.upgrade_data import apply_effects, conflicting_upgrade, fits, get_upgrade, look_for, trailer_for
+from data.vehicle_data import RECOVERY_COSTS, VEHICLE_SPECS
 
 
 def recovery_cost(vehicle_type):

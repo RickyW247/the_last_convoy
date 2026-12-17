@@ -1,10 +1,10 @@
 """Screens, menus and popups of THE LAST CONVOY: which screen is showing, the pause menu, credits, instructions,
 the "are you sure?" popup and fullscreen. Rules only: main.py draws and reads the keys.
 """
-from background_data import BACKGROUNDS
+from data.background_data import BACKGROUNDS
 from config import LORE_PARAGRAPH_PAUSE, LORE_TYPING_CPS
-from instructions_data import PAGE_COUNT
-from story_data import LORE
+from data.instructions_data import PAGE_COUNT
+from data.story_data import LORE
 
 # The lore text as it is typed: whitespace normalised, exactly what widgets.wrap_pixels reassembles from its lines.
 LORE_PARAGRAPHS = [" ".join(paragraph.split()) for paragraph in LORE]
@@ -71,17 +71,25 @@ class NavigationMixin:
             if manager is not None:
                 manager._refresh_availability()   # locked missions may have become available
 
-    def open_upgrade_screen(self):
-        """UPGRADE VEHICLE (vehicles screen): the upgrades of the selected, owned vehicle. BACK returns to the vehicles screen."""
+    upgrade_return = "vehicles"   # the screen the upgrade screen was opened from (BACK returns there)
+
+    def open_upgrade_screen(self, vehicle_type=None, return_to="vehicles"):
+        """UPGRADE VEHICLE (vehicles screen, or the + button next to the selected vehicle's name on the convoy screen, which
+        passes that vehicle's type and return_to="convoy"): the upgrades of the selected, owned vehicle. BACK returns to
+        the screen it was opened from."""
+        if vehicle_type is not None and vehicle_type in self.owned_vehicle_types():
+            self.selected_vehicle_type = vehicle_type
         if self.status == "playing" and self.selected_vehicle_type in self.owned_vehicle_types():
             self.selected_upgrade = None   # the first upgrade is highlighted
             self.upgrade_turned = None   # the table follows the selection again (see paging.upgrade_page)
+            self.upgrade_return = return_to
             self.screen = "upgrade"
 
     def close_upgrade_screen(self):
         """BACK / ESC on the upgrade screen."""
         if self.screen == "upgrade":
-            self.screen = "vehicles"
+            self.screen = self.upgrade_return
+            self.upgrade_return = "vehicles"
 
     def toggle_map(self):
         """M key: the map from any screen of a run in progress, and back to the convoy from the map. Nothing from the
@@ -424,4 +432,5 @@ class NavigationMixin:
 
     def turn_instructions_page(self, step):
         """Move to the next (+1) or previous (-1) instructions page, staying within the pages."""
-        self.instructions_page = max(0, min(PAGE_COUNT - 1, self.instructions_page + step))
+        total = getattr(self, "instructions_total", PAGE_COUNT)   # set once a frame by paging.clamp_pages: sections can continue over several pages
+        self.instructions_page = max(0, min(total - 1, self.instructions_page + step))

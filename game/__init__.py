@@ -42,8 +42,8 @@ A new rule goes in the mixin of its area; a method may call methods of the other
 """
 import random   # noqa: F401  (old code and tests reach the random module as game.random)
 
-from map_data import NODES, SITES, START, SURVIVOR_FINDS, shortest_path   # noqa: F401  (names game.py used to have)
-from vehicle_data import RECOVERY_COSTS, VEHICLE_SPECS   # noqa: F401
+from data.map_data import NODES, SITES, START, SURVIVOR_FINDS, shortest_path   # noqa: F401  (names game.py used to have)
+from data.vehicle_data import RECOVERY_COSTS, VEHICLE_SPECS   # noqa: F401
 
 from .core import Game
 from .vehicle import Vehicle, recovery_cost

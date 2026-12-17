@@ -8,7 +8,7 @@ from config import (AMBUSH_CHANCE, TRAVEL_DAILY_FACTOR, AMBUSH_DAMAGE_PCT, AMBUS
                     MIN_TRIP_DAYS, ROUTE_WEAR, SCRAP_FIND_CHANCE, TRAVEL_DAY_DELAY, TRAVEL_DAY_SCALE,
                     TRAVEL_EVENT_CHANCE, TRAVEL_EVENT_DELAY, TRAVEL_START_DELAY, people, scraps)
 from achievements import event_id_of
-from map_data import ADJACENT, NODES, PACIFIC, START, scenery_for, shortest_path
+from data.map_data import ADJACENT, NODES, PACIFIC, START, scenery_for, shortest_path
 from .weather import WeatherMixin
 
 
@@ -203,6 +203,10 @@ class TravelMixin(WeatherMixin):
                 "leave": forecast["leave"], "vehicles": forecast["vehicles"]}
 
     def ambush(self):
+        """The PLAIN road ambush: automatic damage and injuries, no popup and no choices. It is only a FALLBACK: a road ambush
+        normally opens an ambush event (a popup from the events with "trigger": "ambush", see continue_journey), and this runs only
+        when no such event can be shown (EventManager.start_for_arrival returns None). A Scout or Experimental Armor stops
+        both kinds before they start, so they never reach this method."""
         base = random.randint(*AMBUSH_DAMAGE_PCT) * self.diff().get("ambush_harm", 1.0)   # Hard hits harder, Easy softer
         reduction = self.defense_reduction()
         after_defense = self.escort_damage_percent(base * (100 - reduction) / 100)   # Armored Escort (the Tank) cuts it further
@@ -210,7 +214,8 @@ class TravelMixin(WeatherMixin):
         hurt = self.injure_in_ambush(reduction)   # survivors wounded in the attack (conditions.py)
         self.say(compose(f"Road ambush! Defense absorbed {reduction}%. ", (f"Convoy took {damage}% damage.", "bad"),
                          *((" ", (f"{hurt} injured.", "bad")) if hurt else ())))
-        self.damage_vehicles(damage)   # after the message, so a wreck is logged below it
+        self.sound_manager.play_ambush_sound()   # gunshots (sound_data.AMBUSH_SOUND*); this ambush has no popup, so no event sound
+        self.damage_vehicles(damage, after_ambush=True)   # after the message, so a wreck is logged below it; its sound waits for the ambush sound
 
     def travel(self):
         """Set off for the selected stop (it must be connected to the current one). The journey then runs day by day
@@ -311,6 +316,7 @@ class TravelMixin(WeatherMixin):
         self._weather_day()   # the weather may change, delay the journey by a day and damage the vehicles (weather.py)
         if self.status != "playing":
             return
+        self.solar_charge_day()   # Solar Charge (the Moon Rover): a little fuel on a sunny day (convoy.py)
         factor = TRAVEL_DAILY_FACTOR
         ambush_chance = NODES[journey["dest"]].get("ambush", AMBUSH_CHANCE) * factor * self.diff().get("ambush", 1.0)   # difficulty
         ambush_chance *= self.weather_ambush_factor()   # poor visibility (Fog, Storm: weather.py)

@@ -2,6 +2,8 @@
 """
 import math
 
+from layout_sizes import layout_size
+
 from .convoy_layout import calculate_layout
 from .geometry_layout import button_min_h, head_box_min, as_ints, clamp, inset, layout_cache, rect_bottom, tpx
 
@@ -23,8 +25,10 @@ def screen_frame(width, height):
     panel = (margin, top, w - 2 * margin, h - margin - top)
     pad = clamp(panel[2] // 60, 8, 16)
     inner = inset(panel, pad)
-    title_h = clamp(int(inner[3] * 0.09), max(tpx(22, k), head_box_min()), max(tpx(34, k), head_box_min()))   # a 24 px heading fits
-    btn_h = clamp(int(inner[3] * 0.085), max(tpx(28, k), button_min_h()), max(tpx(42, k), button_min_h()))   # a 16 px label fits
+    title_h = clamp(int(inner[3] * 0.09), max(tpx(layout_size("frame.header_min_h"), k), head_box_min()),
+                   max(tpx(layout_size("frame.header_max_h"), k), head_box_min()))   # a 24 px heading fits
+    btn_h = clamp(int(inner[3] * 0.085), max(tpx(layout_size("frame.button_min_h"), k), button_min_h()),
+                 max(tpx(layout_size("frame.button_max_h"), k), button_min_h()))   # a 16 px label fits
     header = (inner[0], inner[1], inner[2], title_h)
     button_row = (inner[0], rect_bottom(inner) - btn_h, inner[2], btn_h)
     body_y = rect_bottom(header) + gap

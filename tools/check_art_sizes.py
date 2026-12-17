@@ -20,9 +20,9 @@ pygame.init()
 pygame.display.set_mode((1, 1))   # convert_alpha() needs a display
 
 from ui.vehicle_rendering import art_rig_size, get_rig_sprite  # noqa: E402
-from upgrade_data import TRAILER_SCENE_SIZE  # noqa: E402
-from upgrade_overlays import OVERLAY_LAYOUTS  # noqa: E402
-from vehicle_data import VEHICLE_LOOKS  # noqa: E402
+from data.upgrade_data import TRAILER_SCENE_SIZE  # noqa: E402
+from data.upgrade_overlays import OVERLAY_LAYOUTS  # noqa: E402
+from data.vehicle_data import VEHICLE_LOOKS  # noqa: E402
 
 
 def main():
